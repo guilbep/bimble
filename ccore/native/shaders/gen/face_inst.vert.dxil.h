@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/face_inst.vert (no defines); sha1 1264d69495cf4000 common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from face_inst.vert.h sha1 ec094d5d0e2dc7bb */
+/* native/build.sh shaders: native/shaders/face_inst.vert (no defines); sha1 661e6df6bad61c5d common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from face_inst.vert.h sha1 6a3cd07b573c5715 */
 {
 0x44,0x58,0x42,0x43,0x74,0xdb,0xe6,0xa4,0x2c,0x26,0xd9,0x1c,0xe8,0x43,0x8f,0x45,
 0xa2,0xde,0xda,0xe3,0x01,0x00,0x00,0x00,0xf8,0x14,0x00,0x00,0x07,0x00,0x00,0x00,
