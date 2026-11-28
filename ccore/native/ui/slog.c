@@ -332,7 +332,6 @@ int slog_open(App *a) {
     slog("bimble %s (native), build id %s, pid %d, executable base 0x%lx (crash addresses are relative to it: native/symbolize.sh); SDL %d.%d.%d (%s)",
          CC_RELEASE_VERSION, build_id[0] ? build_id : "none", (int)getpid(), (unsigned long)eb, SDL_VERSIONNUM_MAJOR(sv), SDL_VERSIONNUM_MINOR(sv), SDL_VERSIONNUM_MICRO(sv), SDL_GetRevision());
     slog("this log stays on this machine (%s); it names the files opened", dir);
-    slog("power: %s (compare runs in one power state only)", a->power[0] ? a->power : "unknown");
     sec_t0 = app_now(), next_report = sec_t0 + 10000;
     return 1;
 }

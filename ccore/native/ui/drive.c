@@ -648,6 +648,7 @@ static void pct(double *v, int n, double *med, double *p95, double *mx) {
 
 void drive_finish(App *a) {
     if (!a->flog) return;
+    for (int i = 0; i < 200 && !strncmp(a->power, "unknown (being", 14); i++) power_take(a), SDL_Delay(5); /* NUI4: its thread's answer */
     if (a->sdl_asserts) expect(a, 0, "no SDL assertion during the run (see stderr)");
     { Buf rb; buf_init(&rb); perf_report(a, &rb); buf_free(&rb); } /* the settings' line, as the report says it */
     fclose(a->flog), fclose(a->ilog), fclose(a->mlog);
