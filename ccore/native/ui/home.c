@@ -337,8 +337,11 @@ static void raw_settings_load(App *a) {
 static double opt_num(App *a, const char *key, double dflt) {
     const JrVal *v = a->settings.root ? jr_get(a->settings.root, "values") : NULL, *x = v ? jr_get(v, key) : NULL;
     if (x && raw_settings.root && raw_settings.root->type == JR_OBJ && !jr_get(raw_settings.root, key) &&
-        (!strcmp(key, "draw_visible") || !strcmp(key, "still_px") || !strcmp(key, "cull_back") || !strcmp(key, "moving_fps")))
+        (!strcmp(key, "draw_visible") || !strcmp(key, "still_px") || !strcmp(key, "cull_back")))
         x = NULL; /* never set by the user: the native default (the A/B tables), not the page's */
+    /* NUI4: the shared file writes these on every save, set or not (session/settings.c FIELDS, Rust's format): their value
+     * there says nothing of the user's choice; the native app's are native.json's (the user's) or its default */
+    if (!strcmp(key, "moving_fps") || !strcmp(key, "moving_proxies") || !strcmp(key, "gpu_cull") || !strcmp(key, "memory_share")) x = NULL;
     double run = nset_num(key, NAN);
     const char *nv = nset_get(key);
     if (!isnan(run) && nv) return run; /* a run's --set or the app's own file first: the A/B runs set any key */
@@ -359,12 +362,10 @@ static int opt_str_is(const char *key, const char *val, int dflt) {
 #define D_OCCLUSION 1
 #define D_TILES 1
 void optimisations_apply(App *a) {
-    const JrVal *v = a->settings.root ? jr_get(a->settings.root, "values") : NULL;
     raw_settings_load(a);
     a->moving_fps = (int)opt_num(a, "moving_fps", 60); /* NUI2: the owner's target (60 fps) when he never set it */
     a->adaptive = a->moving_fps > 0;
-    a->hlod = !v || !jr_get(v, "moving_proxies") || jb(v, "moving_proxies");
-    if (nset_get("moving_proxies")) a->hlod = nset_num("moving_proxies", 1) != 0;
+    a->hlod = nset_num("moving_proxies", 1) != 0; /* NUI4: native.json's, else on */
     nv_render_set_hlod(a->r, a->hlod, 0);
     const char *g = getenv("BIMBLE_LINK_GPU_MB"); /* a run's own */
     double mb = g && *g ? atof(g) : opt_num(a, "link_gpu_mb", 768);
@@ -410,6 +411,43 @@ static void set_opt(App *a, const char *key, const char *json) {
     optimisations_apply(a);
 }
 
+/* NUI4: the native app's settings that differ from the defaults (native.json: only what the user set), each with its default
+ * and "Reset to default" */
+static const struct { const char *key, *dflt; } NDEF[] = {
+    {"anim_ms", "250"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"loaders", "4"}, {"lod", "true"},
+    {"moving_fps", "60"}, {"moving_proxies", "true"}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
+    {"pick_quick", "true"}, {"renderer_path", "\"tiles\""}, {"section_cull", "true"}, {"session_log", "true"}, {"shell_mode", "\"off\""},
+    {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"auto\""},
+};
+static void settings_differ_ui(App *a) {
+    float s = a->scale;
+    const char *k, *v;
+    int n = 0;
+    for (int i = 0; nset_user(i, &k, &v); i++) n++;
+    igSpacing();
+    igTextColored(col4(C_STONE), "%s", a->lang_en ? "Set by you (native.json; everything else follows the defaults)" : "Réglés par vous (native.json ; le reste suit les valeurs par défaut)");
+    if (!n) { igTextUnformatted(a->lang_en ? "nothing: every setting is its default" : "rien : chaque réglage a sa valeur par défaut", NULL); return; }
+    char del[40] = "";
+    for (int i = 0; nset_user(i, &k, &v); i++) {
+        const char *d = "?";
+        for (size_t j = 0; j < sizeof NDEF / sizeof *NDEF; j++) if (!strcmp(NDEF[j].key, k)) d = NDEF[j].dflt;
+        igText("%s = %s  (%s %s)", k, v, a->lang_en ? "default" : "défaut", d);
+        igSameLine(0, 10 * s);
+        char id[64];
+        snprintf(id, sizeof id, "%s##r%d", a->lang_en ? "Reset to default" : "Valeur par défaut", i);
+        if (igSmallButton(id)) snprintf(del, sizeof del, "%s", k);
+    }
+    if (del[0]) slog("settings: %s reset to its default", del), nset_del(del), optimisations_apply(a);
+}
+/* the session log: what differs from the defaults (each open) */
+void settings_differ_log(void) {
+    const char *k, *v;
+    char line[600] = "";
+    size_t o = 0;
+    for (int i = 0; nset_user(i, &k, &v) && o + 80 < sizeof line; i++) o += (size_t)snprintf(line + o, sizeof line - o, "%s%s=%s", o ? ", " : "", k, v);
+    slog("settings set by the user (native.json): %s", o ? line : "none (every setting is its default)");
+}
+
 void optimisations_ui(App *a) {
     float s = a->scale;
     if (!a->settings.root) core_query(a, "settings", NULL, &a->settings);
@@ -423,10 +461,10 @@ void optimisations_ui(App *a) {
         snprintf(nb, sizeof nb, "%d", FPS[k]);
         const char *l = FPS[k] ? Tf(a, lab, sizeof lab, "settings.moving.fps", "{fps}", nb) : T(a, "settings.moving.0");
         if (k) igSameLine(0, 10 * s);
-        if (igRadioButton_Bool(l, fps == FPS[k])) set_setting(a, "moving_fps", nb), nset_set("moving_fps", nb, 0), optimisations_apply(a);
+        if (igRadioButton_Bool(l, fps == FPS[k])) nset_set("moving_fps", nb, 0), optimisations_apply(a); /* NUI4: native.json only */
     }
-    bool px = !v || !jr_get(v, "moving_proxies") || jb(v, "moving_proxies");
-    if (igCheckbox(T(a, "settings.proxies"), &px)) set_setting(a, "moving_proxies", px ? "true" : "false"), optimisations_apply(a);
+    bool px = a->hlod;
+    if (igCheckbox(T(a, "settings.proxies"), &px)) nset_set("moving_proxies", px ? "true" : "false", 0), optimisations_apply(a);
     int mbv = (int)jnum(v, "link_gpu_mb", 768);
     bool lim = mbv < LINK_GPU_OFF;
     if (igCheckbox(T(a, "settings.linkGpu"), &lim)) {
@@ -476,20 +514,21 @@ void optimisations_ui(App *a) {
         if (igIsItemDeactivatedAfterEdit()) { char q[32]; snprintf(q, sizeof q, "%.2f", m); set_opt(a, "still_px", q); }
     }
     igTextColored(col4(C_STONE), "%s", T(a, "native.cullAlways"));
+    settings_differ_ui(a);
 }
 
 static void optimisations_report(App *a, Buf *b) {
-    char t[900];
+    char t[900], grp[96], f1[40], f2[40]; /* NUI4: the pieces in buffers of their own (they were written inside t while t was written) */
     buf_puts(b, "optimisations: exterior shell (shell_mode) "), buf_puts(b, a->topts.priority ? "priority" : "off (the native default)"), buf_puts(b, "; "); /* SHELL1, NUI4 */
     snprintf(t, sizeof t, "moving budget (moving_fps) %s; far parts as proxies (moving_proxies) %s; links' GPU budget (link_gpu_mb) %s; edges (action edges) %s; cull pass on the GPU (no setting) on\n",
-             a->moving_fps > 0 ? (snprintf(t + 300, 40, "%d fps", a->moving_fps), t + 300) : "off", a->hlod ? "on" : "off",
-             a->gpu_budget ? (snprintf(t + 340, 40, "%llu MB", (unsigned long long)(a->gpu_budget >> 20)), t + 340) : "off (no limit)",
+             a->moving_fps > 0 ? (snprintf(f1, sizeof f1, "%d fps", a->moving_fps), f1) : "off", a->hlod ? "on" : "off",
+             a->gpu_budget ? (snprintf(f2, sizeof f2, "%llu MB", (unsigned long long)(a->gpu_budget >> 20)), f2) : "off (no limit)",
              nv_render_edges(a->r) == NV_EDGES_SCREEN ? "screen" : nv_render_edges(a->r) == NV_EDGES_LINES ? "lines" : "off");
     t[strcspn(t, "\n")] = 0;
     size_t k = strlen(t);
     if (a->use_tiles)
         snprintf(t + k, sizeof t - k, "; tiles (renderer_path) on: occlusion (draw_visible) %s%s, error (error_px) %.2g px, levels of detail (lod) %s, small elements (still_px) %.2g px, back faces (cull_back) %s\n",
-                 a->topts.occlusion ? "on" : "off", a->topts.occlusion ? (a->topts.groups ? " to groups of 8 elements (occlusion_groups)" : " by tile (occlusion_groups off)") : "", a->topts.error_px, a->topts.lod ? "on" : "off", a->still_cut, a->topts.cull_back ? "culled" : "drawn");
+                 a->topts.occlusion ? "on" : "off", a->topts.occlusion ? (a->topts.groups ? (snprintf(grp, sizeof grp, " to groups of %d elements (occlusion_groups, occlusion_group)", (int)opt_num(a, "occlusion_group", 2)), grp) : " by tile (occlusion_groups off)") : "", a->topts.error_px, a->topts.lod ? "on" : "off", a->still_cut, a->topts.cull_back ? "culled" : "drawn");
     else snprintf(t + k, sizeof t - k, "; tiles (renderer_path) off: parts\n");
     buf_puts(b, t);
     snprintf(a->settings_line, sizeof a->settings_line, "%.*s", (int)strcspn(t + 15, "\n"), t + 15);

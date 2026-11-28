@@ -302,6 +302,7 @@ static void opening_tick(App *a) {
         Buf sb;
         buf_init(&sb);
         if (core_call(a, "query", "settings", "", &sb) == CC_OK) slog("settings in force: %.*s", (int)(sb.len < 1500 ? sb.len : 1500), sb.p ? sb.p : "");
+        settings_differ_log(); /* NUI4 */
         buf_free(&sb);
     }
     a->view_name[0] = 0, a->cam.ortho = 0, a->view_clip = 0;
@@ -962,6 +963,7 @@ int main(int argc, char **argv) {
         slog_open(a);
     }
     slog_sdl_hooks(a);
+    nset_migrate(); /* NUI4: an older build's native.json, once (logged) */
     if (model) slog("asked to open %s", model);
 
     /* the window and the GPU */

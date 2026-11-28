@@ -410,6 +410,10 @@ void palette_ui(App *a);
 const char *nset_get(const char *key);
 double nset_num(const char *key, double dflt);
 void nset_set(const char *key, const char *json, int run);
+void nset_del(const char *key);                          /* NUI4: back to the default */
+int nset_user(int i, const char **key, const char **val); /* NUI4: the keys the user set */
+void nset_migrate(void);
+void settings_differ_log(void); /* NUI4: the session log's line of what the user set */                                 /* NUI4: an older build's file, once (settings_version) */
 /* compare.c */
 int compare_main(int argc, char **argv);
 /* app.c */

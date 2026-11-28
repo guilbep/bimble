@@ -82,6 +82,47 @@ double nset_num(const char *key, double dflt) {
     double d = strtod(v[0] == '"' ? v + 1 : v, &end);
     return end != v ? d : dflt;
 }
+/* NUI4: a key the user set no more: the default again (written) */
+void nset_del(const char *key) {
+    Kv *e = find(key);
+    if (!e) return;
+    *e = kv[--nkv];
+    save();
+}
+/* NUI4: the file's keys the user set (not a run's --set): i-th key and value, 0 past the end */
+int nset_user(int i, const char **key, const char **val) {
+    for (int k = 0, n = 0; k < nkv; k++)
+        if (!kv[k].run && strcmp(kv[k].key, "settings_version") && n++ == i) { *key = kv[k].key, *val = kv[k].val; return 1; }
+    return 0;
+}
+
+/* NUI4, the rule: native.json holds a key only when the user set it (the panel writes the key it changed, nothing else); a
+ * default is never written, so a better default reaches everyone. Files of older builds (no settings_version) are migrated
+ * once: their keys equal to the default those builds had are dropped (they may have been written as defaults), logged. */
+static const struct { const char *key, *old; } OLD_DEFAULTS[] = {
+    {"moving_fps", "30"},          /* NUI1 (60 since NUI2) */
+    {"shell_mode", "\"priority\""}, /* NUI3 (off since NUI4) */
+    {"occlusion_group", "8"},      /* NUI2's groups of 8 elements */
+    {"loaders", "2"},              /* NUI2 (4 since NUI3) */
+    {"frames_in_flight", "2"},     /* the default, never a choice */
+};
+#define NSET_VERSION 2
+void nset_migrate(void) {
+    if (nset_num("settings_version", 1) >= NSET_VERSION) return;
+    for (size_t i = 0; i < sizeof OLD_DEFAULTS / sizeof *OLD_DEFAULTS; i++) {
+        Kv *e = find(OLD_DEFAULTS[i].key);
+        if (e && !e->run && !strcmp(e->val, OLD_DEFAULTS[i].old)) slog("settings: native.json migrated: %s = %s dropped (an older build's default)", e->key, e->val), *e = kv[--nkv];
+    }
+    char v[16];
+    snprintf(v, sizeof v, "%d", NSET_VERSION);
+    Kv *e = put("settings_version", v);
+    if (e) e->run = 0;
+    if (path[0]) {
+        FILE *f = fopen(path, "rb"); /* written only when there was a file (no file: nothing to migrate, nothing written) */
+        if (f) fclose(f), save();
+    }
+}
+
 /* set and written (UI); `run` 1: this run only (--set) */
 void nset_set(const char *key, const char *json, int run) {
     Kv *e = put(key, json);
