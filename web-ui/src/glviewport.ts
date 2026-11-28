@@ -809,6 +809,10 @@ interface GlStats {
   linkDraw?: { name: string; visible: boolean; colour: number; xf: ModelXf }[];
   /** LNK3D (E): the notes on linked elements as last drawn (client px of the anchor) and the selected one. */
   notes?: { link: string; element: string; text: string; drawn: boolean; x: number; y: number }[];
+  /** VIS2: the selection the last frame shows (selection ids | link | linked id) and when the viewport applied it. */
+  selDrawn?: { key: string; at: number };
+  /** VIS2: selection changes drawn first, the host told after the frame. */
+  selectsAfterFrame?: number;
   /** VIS2: canvas resizes put off until the GPU had finished the last frame (a new drawing buffer waits for it). */
   resizeDeferred?: number;
   /** VIS2: the key the viewport last asked `link_notes` with (the links' count, the mesh's rev and size): a test tells a
@@ -1529,6 +1533,13 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   let seenSwitches = ""; // VIEWSHEET: the pressed switches the viewport draws with
   // ---- end Q2 ----
   let selKey = "";
+  // VIS2 (28 Nov): a selection change drawn at once, the host told after that frame (viewportKeys.selectAfterFrame): the
+  // click's or Escape's three synchronous host requests (select, its change, the panels' query batch) and the panel's
+  // DOM came before the frame (55 to 274 ms of a press on 2 cores with a CPU rasteriser); until the host's state has it,
+  // the viewport colours this one
+  let localSel: { selection: string[]; linked: { link: string; id: string } | null } | null = null;
+  const selNow = () => localSel ?? { selection: state.value.selection, linked: state.value.linked ?? null };
+  let selAppliedAt = 0, selFull = "";
   // Camera (bimble-render Camera): orbit around `target` at `distance`, z up.
   let yaw = HOME_YAW + projectNorth(), pitch = HOME_PITCH, distance = 10000;
   /** A view-cube turn in progress (lib.rs `turn`). */
@@ -1799,9 +1810,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   const colours = (): void => {
     const m = mesh;
     if (!m) return;
-    const linked = state.value.linked ?? null;
+    const now = selNow(), linked = now.linked;
     // A linked element selected: its id is the selection; the open model's same id is not selected.
-    const sel = new Set(linked ? [] : state.value.selection);
+    const sel = new Set(linked ? [] : now.selection);
     const colourOf = (e: number) => {
       const k = m.model?.[e] ?? 0;
       return k > 0
@@ -1961,6 +1972,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (tgt) tgt.present(scr, E0, E1); // VIS1
     drawOverlay();
     stats.frames++;
+    stats.selDrawn = { key: selFull, at: selAppliedAt }; // VIS2
     perfFrame(false, tOver, gl); // GPU1
     stats.overpaints = (stats.overpaints ?? 0) + 1;
     return true;
@@ -3393,6 +3405,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       ? `${key}|${canvas.width}x${canvas.height}|${visGen}` : null;
     drawOverlay();
     stats.frames++;
+    stats.selDrawn = { key: selFull, at: selAppliedAt }; // VIS2: the selection this frame shows, applied at
     const rec: FrameRec = { at: tNow, kind: movingNow ? "m" : slice ? "s" : "w", js: performance.now() - tNow, draws: fDraws, tris: fTris, culled, batches: dbs.length,
       proxied: prxCells.length + linkCut.reduce((n, c) => n + c.cells.length, 0), outlines: unfinished.length, linkPrxTris, budget, gpu: null, fence: null };
     ftime.end(rec); // VIS1: the frame log
@@ -4310,9 +4323,24 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     const op = link === null && state.value.editable !== false ? openingAt(rayAt(e.clientX - r.left, e.clientY - r.top)) : null;
     selectedOpening.value = op;
     const pickId = op ? op.host : id;
-    const err = pickId && link !== null && !op ? selectLinked(link, pickId) : select(pickId ? [pickId] : []);
-    if (err) console.warn("gl viewport: select:", err);
+    if (pickId && link !== null && !op) { if (!selectAfterFrame(link, [pickId])) { const err = selectLinked(link, pickId); if (err) console.warn("gl viewport: select:", err); } }
+    else if (!selectAfterFrame(null, pickId ? [pickId] : [])) { const err = select(pickId ? [pickId] : []); if (err) console.warn("gl viewport: select:", err); }
   };
+  /** VIS2: the selection drawn at once (localSel), the host told after that frame (a frame callback after the viewport's,
+   *  then a task); the host's own answer replaces it. False with no model drawn (the caller selects at once). */
+  const selectAfterFrame = (link: string | null, ids: string[]): boolean => {
+    if (!mesh || plan) return false;
+    const mine = { selection: link === null ? ids : [], linked: link !== null && ids.length ? { link, id: ids[0]! } : null };
+    localSel = mine;
+    stats.selectsAfterFrame = (stats.selectsAfterFrame ?? 0) + 1;
+    requestAnimationFrame(() => setTimeout(() => {
+      const err = link !== null ? selectLinked(link, ids[0] ?? null) : select(ids);
+      if (err) console.warn("gl viewport: select:", err);
+      queueMicrotask(() => { if (localSel === mine) localSel = null; }); // (after the host's change, applied in a microtask too)
+    }, 0));
+    return true;
+  };
+  viewportKeys.selectAfterFrame = selectAfterFrame;
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -4882,9 +4910,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (gridAxesLayer.refresh(gKey, (plan !== null && !isSection(plan)) || (!plan && !gridHidden))) dirty = true; // SEC1: plans
     // ---- end G2 ----
     if (tool && placing.value?.active !== true) showTool(null); // placing stopped elsewhere
-    const key = mesh ? `${state.value.selection.join(",")}|${state.value.linked?.link ?? ""}` : "";
+    const sn = selNow(), key = mesh ? `${sn.selection.join(",")}|${sn.linked?.link ?? ""}|${sn.linked?.id ?? ""}` : "";
     if (mesh && key !== selKey) {
-      selKey = key;
+      selKey = key, selAppliedAt = performance.now(), selFull = key;
       const tc = performance.now();
       colours(); // LNK3D: the state texture
       if (stats.loadSteps && !stats.loadSteps.colours) stats.loadSteps.colours = performance.now() - tc; // 3D2 (step 5)

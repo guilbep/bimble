@@ -984,6 +984,16 @@ on his data; every optimisation a setting with a good default and an off value).
    Escape's main thread on 2 cores with SwiftShader (the properties panel opens and closes with the selection).
    `lab_links_3d`'s hide feedback (the panel closes): 72.6 and 123.7 ms against 252.7 ms on the code before, at load
    3.6-7.1. **Alternative:** the panel over the canvas (no resize at all): a design change, left to step 2's ticket.
+76. **A selection change is drawn first, the host told after that frame** (28 Nov 2026): a click on the viewport and
+   Escape colour the new selection at once (the viewport's own copy, `localSel`, over the kept picture or in a feedback
+   frame), then, in a frame callback after the viewport's and a task, call the host (`select`: its POST, the change read
+   at once, the panels' query batch, all synchronous on the native host) and the panels follow; the host's state replaces
+   the copy when it arrives. Before, those three requests and the properties panel's DOM came before the frame: a press
+   took 55 to 274 ms of page on 2 cores with SwiftShader. After: a press 20 to 69 ms, Escape 4 to 17 ms (same 2 cores, the
+   page instrumented). The frame that ends a selection's page part in `lab_inputs_links` must show that selection,
+   applied after the input (`__bbGl.selDrawn`): a refill of the change before no longer ends it (the "click 60 ms after
+   Escape" read 1.3 to 6.8 ms in half the runs that way). **Alternative:** one host request instead of three (the change
+   and the batch in the select's answer): a protocol change in `server.c`, outside this ticket's files.
 
 ### Evidence (ticket VIS2)
 

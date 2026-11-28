@@ -1217,6 +1217,9 @@ export const viewportKeys: {
   dropAnnotation?: () => void;
   /** SLAB1: Enter closes the polygon slab being clicked (edit.rs close_polygon). True if one was. */
   enterTool?: () => boolean;
+  /** VIS2: a selection change drawn by the viewport at once, the host told after that frame (`link` null: the open model's
+   *  `ids`; else that link's one id or none). False when the viewport cannot (no model drawn): the caller selects itself. */
+  selectAfterFrame?: (link: string | null, ids: string[]) => boolean;
 } = {};
 // ---- end KEY1 ----
 
