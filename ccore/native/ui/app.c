@@ -85,6 +85,23 @@ uint64_t app_rss(uint64_t *peak) {
     return rss;
 }
 
+/* NUI4: the resident memory split: anonymous (the heap: what grows) and file-backed (the link caches read in place: the
+ * system's page cache, given back under pressure). 0 when unknown (macOS). */
+void app_rss_split(uint64_t *anon, uint64_t *file) {
+    *anon = *file = 0;
+#ifdef __linux__
+    FILE *f = fopen("/proc/self/status", "r");
+    char line[256];
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long v;
+        if (sscanf(line, "RssAnon: %llu kB", &v) == 1) *anon = v << 10;
+        if (sscanf(line, "RssFile: %llu kB", &v) == 1) *file = v << 10;
+    }
+    fclose(f);
+#endif
+}
+
 void app_fit(App *a) {
     double lo[3], hi[3];
     if (!scene_box(a, lo, hi)) return;
@@ -117,6 +134,7 @@ static void input_start(App *a, const SDL_Event *ev, const char *what) {
     double t = ev->common.timestamp ? sdl_base + ev->common.timestamp / 1e6 : app_now();
     double now = app_now();
     a->input_t = t > now || t < now - 1000 ? now : t;
+    a->last_input_t = now;
     snprintf(a->input_what, sizeof a->input_what, "%s", what);
     InQueue *q = &a->in_q; /* NUI4: where the main thread was between the event and now */
     memset(q, 0, sizeof *q);
@@ -568,7 +586,10 @@ static void frame(App *a) {
     int drew3d = 0, pick = a->pick_pending, qpick = 0;
     /* NUI3: tiles arriving (or wanted) draw again only when no 3D frame is left on the GPU (pace_tiles): such frames never
      * queue behind each other (a still frame's time is its own, not two frames'), and an input finds the GPU free */
-    if (a->dirty_tiles && !a->dirty) {
+    /* NUI4 (input_quiet_ms, 200): tiles arriving draw no full still frame within that time of an input, so the next input
+     * (a click after a click) finds the GPU free instead of behind a frame drawn only because a tile came */
+    int quiet = a->last_input_t && app_now() - a->last_input_t < nset_num("input_quiet_ms", 200);
+    if (a->dirty_tiles && !a->dirty && !quiet) {
         if (a->pend.f && SDL_QueryGPUFence(a->dev, a->pend.f)) app_finish_frame(a);
         if (!a->pace_tiles || !a->pend.f) a->dirty = 1, a->dirty_tiles = 0;
     } else if (a->dirty) a->dirty_tiles = 0;

@@ -414,7 +414,7 @@ static void set_opt(App *a, const char *key, const char *json) {
 /* NUI4: the native app's settings that differ from the defaults (native.json: only what the user set), each with its default
  * and "Reset to default" */
 static const struct { const char *key, *dflt; } NDEF[] = {
-    {"anim_ms", "250"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"loaders", "4"}, {"lod", "true"},
+    {"anim_ms", "250"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"input_quiet_ms", "200"}, {"loaders", "4"}, {"lod", "true"},
     {"moving_fps", "60"}, {"moving_proxies", "true"}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
     {"pick_quick", "true"}, {"renderer_path", "\"tiles\""}, {"section_cull", "true"}, {"session_log", "true"}, {"shell_mode", "\"off\""},
     {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"auto\""},
@@ -605,7 +605,10 @@ void perf_report(App *a, Buf *b) {
     snprintf(t, sizeof t, "last frame: %llu triangles, %u draw calls; parts %u, commands %u; proxies drawn %u\n", (unsigned long long)st.tris, st.draws,
              st.parts, st.commands, st.proxies), buf_puts(b, t);
     uint64_t peak = 0, rss = app_rss(&peak);
-    snprintf(t, sizeof t, "memory: GPU buffers %.1f MB, process %.1f MB (peak %.1f MB)\n", st.gpu_bytes / 1048576.0, rss / 1048576.0, peak / 1048576.0), buf_puts(b, t);
+    uint64_t an, fl;
+    app_rss_split(&an, &fl);
+    snprintf(t, sizeof t, "memory: GPU buffers %.1f MB, process %.1f MB (peak %.1f MB; now %.0f MB heap, %.0f MB of files read in place)\n", st.gpu_bytes / 1048576.0,
+             rss / 1048576.0, peak / 1048576.0, an / 1048576.0, fl / 1048576.0), buf_puts(b, t);
     uint32_t nel = 0;
     uint64_t tris = 0;
     for (uint32_t k = 0; k < nv_render_nparts(a->r); k++) nel += nv_part_scene(nv_render_part(a->r, k))->nelements, tris += nv_part_scene(nv_render_part(a->r, k))->tris_total;

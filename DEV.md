@@ -114,6 +114,17 @@ make native-test                  # = ccore/ci/run.sh native (the CI job ccore-n
   `drop`, `box_numbers`. The desktop: `desktop/install.sh` in the archive (menu entry, icon, .bimble/.bimbleview/.ifc for
   the user only; app id `ch.bimble.bimble`), Ctrl+K the command palette. `ccore/test/native_geo_test.mjs`: a building at
   2,600 km draws as at 0.
+- **NUI4** (ADR 0084 decisions 26-33): `inputs.csv` (offscreen and the session log) splits each input: `start_ms` (event ->
+  its frame started), where the main thread was before (`q_fence_ms` a previous frame's fence, `q_acquire_ms` the swapchain:
+  vsync, `q_sleep_ms`, `q_other_ms`), `handler_ms`, `cpu_ms`, `acquire_ms`, `record_ms`, `fence_wait_ms`, `gpu_ms`,
+  `frame_kind`, `triangles`; `app_ms` is the input's own frame's (it was the next frame's). The power source and profile
+  (`/sys/class/power_supply`, `powerprofilesctl`) are in the session log, the report and `summary.md`; `--compare` warns
+  when the runs' power states differ: compare in one state only. frames.csv (session): `frame_ms_*` over 3D frames,
+  `frames_ui`/`ui_ms_*` the UI alone, `frames_3d_still`, `missed_vblanks`, `anon_mb`/`file_mb` (the heap / the caches read
+  in place). Settings (native.json, only what the user set; Settings › Optimisations lists them with Reset):
+  `pick_quick` (on), `anim_ms` (250), `section_cull` (on), `shell_mode` (native: off), `wheel_mode` (auto|zoom|pan).
+  Driver steps `cube face|home|fit`, `fit_far`, `expect_fit_left n`, `log_pick`. `BIMBLE_TILES` (the bake's settings, as
+  bimble-ccore's) is read by the native app too. `ccore/test/native_pick_test.mjs`: every quick pick against the full frame's.
 - A crash: `ccore/native/symbolize.sh [session folder]` turns the session log's raw stack into functions and
   lines with `ccore/out/app/debug/<build id>.debug` (kept by `native/build.sh app`, the last 20 builds).
 

@@ -318,7 +318,7 @@ int slog_open(App *a) {
     /* NUI4: frame_ms_* over the 3D frames only (the frames of the UI alone, idle redraws among them: ui_*), the 3D still frames
      * counted apart, the vblanks missed while moving (a swapchain image later than the display's period) */
     static const char FH[] = "t_s,frames,frames_3d,frame_ms_median,frame_ms_p95,frame_ms_max,input_ms_median,input_ms_max,triangles,draws,tiles,gpu_mb,rss_mb,state,"
-                             "frames_ui,ui_ms_median,ui_ms_max,frames_3d_still,missed_vblanks\n",
+                             "frames_ui,ui_ms_median,ui_ms_max,frames_3d_still,missed_vblanks,anon_mb,file_mb\n",
                       IH[] = "t_s,what,app_ms,frame_ms," INPUT_SPLIT_HEAD "\n";
     if (f_frames) out(f_frames, FH, sizeof FH - 1); /* the header's newline (it was cut: the first row glued to it) */
     if (f_inputs) out(f_inputs, IH, sizeof IH - 1);
@@ -380,11 +380,12 @@ void slog_frame(App *a, double now, int drew3d, double frame_ms) {
         pct(sec_ms, sec_n3d < 4096 ? sec_n3d : 4096, &m, &p, &x), pct(sec_in, sec_nin < 512 ? sec_nin : 512, &im, &ip, &ix);
         pct(sec_ui, sec_nui < 4096 ? sec_nui : 4096, &um, &up, &ux);
         nv_render_stats st = nv_render_get_stats(a->r);
-        uint64_t rss = app_rss(NULL);
+        uint64_t rss = app_rss(NULL), an, fl;
+        app_rss_split(&an, &fl);
         char row[480];
-        int k = snprintf(row, sizeof row, "%.0f,%d,%d,%.2f,%.2f,%.2f,%.1f,%.1f,%llu,%u,%u,%.1f,%.1f,%s,%d,%.2f,%.2f,%d,%d\n", (now - a->t_start) / 1000, sec_n, sec_n3d, m, p, x, im, ix,
+        int k = snprintf(row, sizeof row, "%.0f,%d,%d,%.2f,%.2f,%.2f,%.1f,%.1f,%llu,%u,%u,%.1f,%.1f,%s,%d,%.2f,%.2f,%d,%d,%.1f,%.1f\n", (now - a->t_start) / 1000, sec_n, sec_n3d, m, p, x, im, ix,
                          (unsigned long long)st.tris, st.draws, st.tiles, st.gpu_bytes / 1048576.0, rss / 1048576.0, a->moving ? "moving" : "still", sec_nui, um, ux,
-                         sec_still3d, sec_missed);
+                         sec_still3d, sec_missed, an / 1048576.0, fl / 1048576.0);
         out(f_frames, row, (size_t)k);
         sec_n = sec_n3d = sec_nui = sec_nin = sec_still3d = sec_missed = 0, sec_t0 = now;
     }

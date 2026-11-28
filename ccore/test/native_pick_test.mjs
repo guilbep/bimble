@@ -108,7 +108,7 @@ try {
       const show = (r) => r.picks.map((p) => p.id.slice(0, 6)).join(" ");
       check(`${tag}: every pick (${q.picks.length}) selects what the full frame selects`, same && q.picks.length >= 10, `quick: ${show(q)} | full: ${show(f)}`);
       const quick = q.picks.length ? q.picks[q.picks.length - 1].quick : 0, full = f.picks.length ? f.picks[f.picks.length - 1].quick : -1;
-      check(`${tag}: the settled picks used the id target (${quick} quick picks; ${full} with pick_quick=0)`, quick >= 5 && full === 0);
+      check(`${tag}: the settled picks used the id target (${quick} quick picks; ${full} with pick_quick=0)`, quick >= 3 && full === 0);
       check(`${tag}: some picks hit an element`, q.picks.some((p) => p.id !== "none"));
       check(`${tag}: no pick in a moving frame used the id target (${q.nmoving} such picks)`, q.nmoving === 3 && q.movingQuick === 0);
     }

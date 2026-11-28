@@ -107,7 +107,7 @@ int drive_setup(App *a) {
     if (!a->flog || !a->ilog || !a->mlog) { fprintf(stderr, "bimble: cannot write in %s\n", a->out_dir ? a->out_dir : "."); return -1; }
     fprintf(a->flog, "t_ms,kind,frame_ms,ui_ms,triangles,draws,tiles,logic_ms,acquire_ms,uibuild_ms,rec3d_ms,recui_ms,gpu_ms,missing,ties,missing_small,interval_ms\n");
     fprintf(a->ilog, "t_ms,what,app_ms,frame_ms," INPUT_SPLIT_HEAD "\n");
-    fprintf(a->mlog, "t_ms,rss_mb,gpu_mb\n");
+    fprintf(a->mlog, "t_ms,rss_mb,gpu_mb,anon_mb,file_mb\n");
     if (a->preset) {
         if (strcmp(a->preset, "orbit-zoom")) { fprintf(stderr, "bimble: preset %s unknown (orbit-zoom)\n", a->preset); return -1; }
         return parse(a, PRESET_ORBIT_ZOOM);
@@ -598,7 +598,9 @@ void drive_frame(App *a, double now, int drew3d) {
             a->st_recui, a->st_gpu, a->truth_missing, a->truth_missing >= 0 ? a->truth_ties : -1, a->truth_missing >= 0 ? a->truth_small : -1, drew3d ? a->interval_ms : 0.0);
     if (now >= a->next_mem) {
         uint64_t peak = 0, rss = app_rss(&peak);
-        fprintf(a->mlog, "%.0f,%.1f,%.1f\n", now - a->t_start, rss / 1e6, st.gpu_bytes / 1e6);
+        uint64_t an, fl;
+        app_rss_split(&an, &fl);
+        fprintf(a->mlog, "%.0f,%.1f,%.1f,%.1f,%.1f\n", now - a->t_start, rss / 1e6, st.gpu_bytes / 1e6, an / 1e6, fl / 1e6);
         a->next_mem = now + 250;
     }
 }
@@ -659,6 +661,8 @@ void drive_finish(App *a) {
     enum { NSTAGE = 6 };
     double *stg[NSTAGE], *tri_m = malloc(sizeof(double) * 200000), *tri_s = malloc(sizeof(double) * 200000), *til = malloc(sizeof(double) * 200000);
     for (int k = 0; k < NSTAGE; k++) stg[k] = malloc(sizeof(double) * 200000);
+    double *sstg[NSTAGE]; /* NUI4: the still frames' stages too */
+    for (int k = 0; k < NSTAGE; k++) sstg[k] = malloc(sizeof(double) * 200000);
     long miss_total = 0, ties_total = 0, small_total = 0;
     double *ivl = malloc(sizeof(double) * 200000);
     int niv = 0;
@@ -684,6 +688,7 @@ void drive_finish(App *a) {
             mv[nm++] = fm, nst = nm;
         }
         if (!strcmp(kind, "still") && ns < 200000) {
+            for (int k = 0; k < NSTAGE && sstg[k]; k++) sstg[k][ns] = sv[k];
             if (tri_s) tri_s[ns] = tr;
             st[ns++] = fm;
         }
@@ -760,6 +765,12 @@ void drive_finish(App *a) {
             fprintf(f, "| triangles moving / still (median) | %.0f / %.0f |\n| tiles drawn moving (median) | %.0f |\n| GPU peak | %.0f MB |\n", m5, m6, m7, gmax);
             fprintf(f, "| moving frame by stage, median ms: logic / acquire / UI build / 3D record / UI record / GPU | %.2f / %.2f / %.2f / %.2f / %.2f / %.2f |\n", sm[0], sm[1], sm[2], sm[3],
                     sm[4], sm[5]);
+            { /* NUI4 */
+                double qm[NSTAGE], qp[NSTAGE], qx[NSTAGE];
+                for (int k = 0; k < NSTAGE; k++) pct(sstg[k], sstg[k] ? ns : 0, &qm[k], &qp[k], &qx[k]);
+                fprintf(f, "| still frame by stage, median / p95 ms: logic / acquire / UI build / 3D record / UI record / GPU | %.2f/%.2f / %.2f/%.2f / %.2f/%.2f / %.2f/%.2f / %.2f/%.2f / %.2f/%.2f |\n",
+                        qm[0], qp[0], qm[1], qp[1], qm[2], qp[2], qm[3], qp[3], qm[4], qp[4], qm[5], qp[5]);
+            }
             fprintf(f, "| truth test: frames, with ids missing, ids missing | %d / %d / %ld |\n| truth test: coplanar ties (another element at the same depth won the pixel) | %ld |\n| truth test: of the missing, 8 pixels or fewer in the reference (edge-on) | %ld |\n", truth_frames, miss_frames, miss_total, ties_total, small_total);
             fprintf(f, "| settings | %s |\n", a->settings_line);
             if (truth_frames && miss_total) expect(a, 0, "the truth test: no element missing with occlusion");
@@ -770,5 +781,5 @@ void drive_finish(App *a) {
             a->t_first_picture ? a->t_first_picture - a->t_start : -1.0, a->t_complete ? a->t_complete - a->t_start : -1.0, m1, p1, m2, p2, m3, p3, x3, m4, p4, x4,
             peak / 1e6, fails);
     free(mv), free(st), free(in), free(ap), free(tri_m), free(tri_s), free(til), free(ivl), free(sta);
-    for (int k = 0; k < NSTAGE; k++) free(stg[k]);
+    for (int k = 0; k < NSTAGE; k++) free(stg[k]), free(sstg[k]);
 }

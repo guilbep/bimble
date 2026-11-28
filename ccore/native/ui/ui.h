@@ -240,6 +240,7 @@ struct App {
     uint32_t fit_far_uid;      /* one of them (uid + 1): "fit it alone" */
     uint32_t fit_only;         /* while set (uid + 1): a fit takes that link alone */
     int nqpick;                /* NUI4: picks answered from the id target (pick_quick) */
+    double last_input_t;       /* NUI4: the last input event polled (input_quiet_ms) */
     char input_what[48];
     float ring_move[2048], ring_still[2048], ring_ui[2048];
     int nui;
@@ -418,6 +419,7 @@ void settings_differ_log(void); /* NUI4: the session log's line of what the user
 int compare_main(int argc, char **argv);
 /* app.c */
 void app_fit(App *a);
+void app_rss_split(uint64_t *anon, uint64_t *file); /* NUI4 */
 void app_fit_anim(App *a);  /* NUI4: Fit all, Top, Home as a camera move (anim_ms) */
 void fit_far_alone(App *a); /* NUI4: the link left out of the last fit, fitted alone */
 void view_top_anim(App *a);
