@@ -43,6 +43,9 @@ SH+=("face_id.frag.h|native/shaders/face.frag|-DWITH_ID" "face_id_nodiscard.frag
 for v in face_world face_inst face_proxy; do SH+=("${v}_clip.vert.h|native/shaders/$v.vert|-DCLIP"); done
 # WINAPP: the id buffer read as a storage texture where a device cannot sample R32_UINT (Direct3D 12)
 SH+=("screen_edges_ids.frag.h|native/shaders/screen_edges.frag|-DIDS_STORAGE" "seen_ids.comp.h|native/shaders/seen.comp|-DIDS_STORAGE")
+# WINAPP: the instance (and the proxy's vertex) index from attributes where SV_InstanceID omits the first instance (Direct3D 12)
+for v in face_inst edge_inst face_proxy; do SH+=("${v}_ba.vert.h|native/shaders/$v.vert|-DBASE_ATTR"); done
+for v in face_inst face_proxy; do SH+=("${v}_clip_ba.vert.h|native/shaders/$v.vert|-DCLIP -DBASE_ATTR"); done
 SUMS=$(sha1_each native/shaders/*.vert native/shaders/*.frag native/shaders/*.comp native/shaders/common.glsl)
 # (WINAPP: MSYS2's sha1sum marks binary mode with a '*' before the name)
 sum_of() { echo "$SUMS" | awk -v f="$1" '{ n = $2; sub(/^\*/, "", n) } n == f {print substr($1, 1, 16)}'; }

@@ -1,4 +1,4 @@
-/* native/build.sh shaders: native/shaders/face_inst.vert (no defines); sha1 1264d69495cf4000 common d1779543cdf14ec2 */
+/* native/build.sh shaders: native/shaders/face_inst.vert (no defines); sha1 661e6df6bad61c5d common d1779543cdf14ec2 */
 /* 2026.4 */
 {0x07230203,0x00010000,0x000d000b,0x000000da,
 0x00000000,0x00020011,0x00000001,0x0006000b,

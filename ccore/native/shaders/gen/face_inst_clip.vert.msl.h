@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/face_inst.vert -DCLIP; sha1 1264d69495cf4000 common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from face_inst_clip.vert.h sha1 194a2c603434c785 */
+/* native/build.sh shaders: native/shaders/face_inst.vert -DCLIP; sha1 661e6df6bad61c5d common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from face_inst_clip.vert.h sha1 8e7621d449ea9166 */
 "#include <metal_stdlib>\n"
 "#include <simd/simd.h>\n"
 "\n"

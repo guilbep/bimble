@@ -102,6 +102,9 @@ struct nv_render {
     uint32_t *colour_base, *colour_cpu;
     int colour_dirty;
     SDL_GPUTexture *color, *ids, *depth;
+    int base_attr;       /* WINAPP: the instanced shaders take the copy (and the proxies their indices) from attributes */
+    SDL_GPUBuffer *iota; /* WINAPP: 0, 1, 2... (uint32), the proxies' index attributes (base_attr) */
+    uint32_t iota_cap;
     int ids_storage; /* WINAPP: the id target read as a storage texture, not sampled (a device without R32_UINT sampling: D3D12) */
     SDL_GPUSampler *nearest;
     SDL_GPUTransferBuffer *rb; /* read-back: 16 bytes of counters per part, then the picked pixel */
@@ -127,6 +130,8 @@ struct nv_render {
     float last_vp[16];
 };
 
+/* WINAPP: r->iota holds at least `need` entries (0, 1, 2...; uploaded on its own command buffer): 0, -1 refused */
+int nv_iota(struct nv_render *r, uint32_t need);
 void nv_tiles_init(struct nv_render *r);
 int nv_tiles_targets(struct nv_render *r, uint32_t w, uint32_t h);
 int nv_tiles_prepare(struct nv_render *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const double eye[3], const float pl[5][4], double kpx, int ortho, float cut_px);

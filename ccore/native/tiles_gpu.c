@@ -33,11 +33,17 @@
 static const uint32_t SPV_PROXY[] =
 #include "face_proxy.vert.h"
     ;
+static const uint32_t SPV_PROXY_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_ba.vert.h"
+    ;
 static const uint32_t SPV_FACE_WORLD2[] =
 #include "face_world.vert.h"
     ;
 static const uint32_t SPV_FACE_INST2[] =
 #include "face_inst.vert.h"
+    ;
+static const uint32_t SPV_FACE_INST2_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.h"
     ;
 static const uint32_t SPV_FACE_ID_FRAG2[] =
 #include "face_id.frag.h"
@@ -48,8 +54,14 @@ static const uint32_t SPV_FACE_WORLD_C[] =
 static const uint32_t SPV_FACE_INST_C[] =
 #include "face_inst_clip.vert.h"
     ;
+static const uint32_t SPV_FACE_INST_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_clip_ba.vert.h"
+    ;
 static const uint32_t SPV_PROXY_C[] =
 #include "face_proxy_clip.vert.h"
+    ;
+static const uint32_t SPV_PROXY_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_clip_ba.vert.h"
     ;
 static const uint32_t SPV_FACE_ND[] =
 #include "face_id_nodiscard.frag.h"
@@ -79,11 +91,17 @@ static const uint32_t SPV_GATE[] =
 static const char MSL_PROXY[] =
 #include "face_proxy.vert.msl.h"
     ;
+static const char MSL_PROXY_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_ba.vert.msl.h"
+    ;
 static const char MSL_FACE_WORLD2[] =
 #include "face_world.vert.msl.h"
     ;
 static const char MSL_FACE_INST2[] =
 #include "face_inst.vert.msl.h"
+    ;
+static const char MSL_FACE_INST2_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.msl.h"
     ;
 static const char MSL_FACE_ID_FRAG2[] =
 #include "face_id.frag.msl.h"
@@ -94,8 +112,14 @@ static const char MSL_FACE_WORLD_C[] =
 static const char MSL_FACE_INST_C[] =
 #include "face_inst_clip.vert.msl.h"
     ;
+static const char MSL_FACE_INST_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_clip_ba.vert.msl.h"
+    ;
 static const char MSL_PROXY_C[] =
 #include "face_proxy_clip.vert.msl.h"
+    ;
+static const char MSL_PROXY_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_clip_ba.vert.msl.h"
     ;
 static const char MSL_FACE_ND[] =
 #include "face_id_nodiscard.frag.msl.h"
@@ -126,11 +150,17 @@ static const char MSL_GATE[] =
 static const unsigned char DXIL_PROXY[] =
 #include "face_proxy.vert.dxil.h"
     ;
+static const unsigned char DXIL_PROXY_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_ba.vert.dxil.h"
+    ;
 static const unsigned char DXIL_FACE_WORLD2[] =
 #include "face_world.vert.dxil.h"
     ;
 static const unsigned char DXIL_FACE_INST2[] =
 #include "face_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST2_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.dxil.h"
     ;
 static const unsigned char DXIL_FACE_ID_FRAG2[] =
 #include "face_id.frag.dxil.h"
@@ -141,8 +171,14 @@ static const unsigned char DXIL_FACE_WORLD_C[] =
 static const unsigned char DXIL_FACE_INST_C[] =
 #include "face_inst_clip.vert.dxil.h"
     ;
+static const unsigned char DXIL_FACE_INST_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_clip_ba.vert.dxil.h"
+    ;
 static const unsigned char DXIL_PROXY_C[] =
 #include "face_proxy_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_PROXY_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_clip_ba.vert.dxil.h"
     ;
 static const unsigned char DXIL_FACE_ND[] =
 #include "face_id_nodiscard.frag.dxil.h"
@@ -933,10 +969,23 @@ static SDL_GPUGraphicsPipeline *gpipe(R *r, SDL_GPUShader *vs, SDL_GPUShader *fs
         {.location = 1, .buffer_slot = 0, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 12},
     };
     SDL_GPUColorTargetDescription ct[2] = {{.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM}, {.format = SDL_GPU_TEXTUREFORMAT_R32_UINT}};
+    /* WINAPP: base_attr: the instanced pipeline reads its copy per instance at slot 1 (the instance list); the proxies their
+     * vertex and instance indices from the identity buffer (r->iota) at slots 0 (per vertex) and 1 (per instance) */
+    SDL_GPUVertexBufferDescription vbs[2] = {vb, {.slot = 1, .pitch = 4, .input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE}};
+    int nb = nattr ? 1 : 0;
+    if (r->base_attr && nattr == 1) {
+        va[1] = (SDL_GPUVertexAttribute){.location = 1, .buffer_slot = 1, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
+        nb = 2, nattr = 2;
+    } else if (r->base_attr && nattr == 0) {
+        vbs[0] = (SDL_GPUVertexBufferDescription){.slot = 0, .pitch = 4, .input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX};
+        va[0] = (SDL_GPUVertexAttribute){.location = 0, .buffer_slot = 0, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
+        va[1] = (SDL_GPUVertexAttribute){.location = 1, .buffer_slot = 1, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
+        nb = 2, nattr = 2;
+    }
     SDL_GPUGraphicsPipelineCreateInfo ci = {
         .vertex_shader = vs,
         .fragment_shader = fs,
-        .vertex_input_state = {.vertex_buffer_descriptions = &vb, .num_vertex_buffers = nattr ? 1 : 0, .vertex_attributes = va, .num_vertex_attributes = (Uint32)nattr},
+        .vertex_input_state = {.vertex_buffer_descriptions = vbs, .num_vertex_buffers = (Uint32)nb, .vertex_attributes = va, .num_vertex_attributes = (Uint32)nattr},
         .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
         .rasterizer_state = {.fill_mode = SDL_GPU_FILLMODE_FILL, .cull_mode = cull, .front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE,
                              .enable_depth_bias = true, .depth_bias_constant_factor = -1.0f, .depth_bias_slope_factor = -1.5f},
@@ -958,15 +1007,15 @@ void nv_tiles_init(R *r) {
     nv_tiles_r *T = &r->tl;
     SDL_GPUDevice *d = r->dev;
     SDL_GPUShader *fw = shader(d, NV_SHADER(FACE_WORLD2), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-    SDL_GPUShader *fi = shader(d, NV_SHADER(FACE_INST2), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *fp = shader(d, NV_SHADER(PROXY), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *fi = shader(d, (r->base_attr ? NV_SHADER(FACE_INST2_BA) : NV_SHADER(FACE_INST2)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *fp = shader(d, (r->base_attr ? NV_SHADER(PROXY_BA) : NV_SHADER(PROXY)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
     SDL_GPUShader *ff = shader(d, NV_SHADER(FACE_ID_FRAG2), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
     T->face_w_back = gpipe(r, fw, ff, 16, 2, SDL_GPU_CULLMODE_BACK);
     T->face_i_back = gpipe(r, fi, ff, 12, 1, SDL_GPU_CULLMODE_BACK);
     T->proxy = gpipe(r, fp, ff, 0, 0, SDL_GPU_CULLMODE_NONE);
     SDL_GPUShader *cw = shader(d, NV_SHADER(FACE_WORLD_C), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-    SDL_GPUShader *ci = shader(d, NV_SHADER(FACE_INST_C), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *cp2 = shader(d, NV_SHADER(PROXY_C), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *ci = shader(d, (r->base_attr ? NV_SHADER(FACE_INST_C_BA) : NV_SHADER(FACE_INST_C)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *cp2 = shader(d, (r->base_attr ? NV_SHADER(PROXY_C_BA) : NV_SHADER(PROXY_C)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
     SDL_GPUShader *fn = shader(d, NV_SHADER(FACE_ND), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
     T->c_face_w = gpipe(r, cw, fn, 16, 2, SDL_GPU_CULLMODE_NONE), T->c_face_w_back = gpipe(r, cw, fn, 16, 2, SDL_GPU_CULLMODE_BACK);
     T->c_face_i = gpipe(r, ci, fn, 12, 1, SDL_GPU_CULLMODE_NONE), T->c_face_i_back = gpipe(r, ci, fn, 12, 1, SDL_GPU_CULLMODE_BACK);
@@ -1531,6 +1580,15 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
         for (int q = 0; q < NPAGE; q++)
             for (int k = 0; k < NKIND; k++) bk[ps][q][k].n = 0;
     T->ntests = 0, T->read_vis = 0, T->read_vis_planned = 0, T->nmap = 0, T->seen_planned = 0;
+    if (r->base_attr) { /* WINAPP: the identity buffer covers every page's proxy vertices and table rows (instance = row << 3 | category) */
+        uint32_t need = 0;
+        for (int q = 0; q < npg; q++) {
+            uint32_t a = pg[q].cap[B_P] * 2, b = pg[q].cap[B_TT] * 8;
+            if (a > need) need = a;
+            if (b > need) need = b;
+        }
+        if (need) nv_iota(r, need);
+    }
     if (!T->nsets) return 0;
     int ref = T->o.reference, occl = T->o.occlusion && !ref && T->test && T->gate && T->hiz0 && T->hiz;
     cold_now = cold_on == 2 || (cold_on == 1 && !T->o.tri_budget); /* NUI3: moving frames (a budget) keep their small groups */
@@ -1698,7 +1756,7 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
     if (buf_room(r, &T->cmd_a, &T->cap_cmd, bc + 20, IND | CR) || buf_room(r, &T->gidx, &T->cap_gates, bg + 4, CR) ||
         buf_room(r, &T->gates, &T->cap_tests, bga + 4, CR | CW) || buf_room(r, &T->tests, &T->cap_inst, bt + 48, CR)) return 0;
     static uint32_t cap_b, cap_vis, cap_in;
-    if (buf_room(r, &T->cmd_b, &cap_b, bc + 20, IND | CW) || buf_room(r, &T->inst, &cap_in, bi + 4, USE_S)) return 0;
+    if (buf_room(r, &T->cmd_b, &cap_b, bc + 20, IND | CW) || buf_room(r, &T->inst, &cap_in, bi + 4, USE_S | USE_V)) return 0;
     if (buf_room(r, &tres, &tres_cap, F.ntest * 4 + 4, CR | CW)) return 0; /* NUI3: the tests' answers */
     (void)cap_vis;
     uint32_t total = bc + bg + bga + bt + bi + 80;
@@ -1757,6 +1815,12 @@ void nv_tiles_draw(R *r, SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, int p
                     SDL_BindGPUGraphicsPipeline(rp, P_P);
                     SDL_GPUBuffer *st[3] = {r->colour, pp->b[B_P], pp->b[B_TT]};
                     SDL_BindGPUVertexStorageBuffers(rp, 0, st, 3);
+                    if (r->base_attr) { /* WINAPP: the vertex and instance indices from the identity buffer */
+                        uint32_t nv = pp->cap[B_P] * 2, nt = pp->cap[B_TT] * 8;
+                        if (nv_iota(r, nv > nt ? nv : nt) || !r->iota) continue; /* (a page made this frame: grown now) */
+                        SDL_GPUBufferBinding io[2] = {{.buffer = r->iota, .offset = 0}, {.buffer = r->iota, .offset = 0}};
+                        SDL_BindGPUVertexBuffers(rp, 0, io, 2);
+                    }
                 } else if (k == K_MERGED || k == K_MERGED_BACK) {
                     SDL_BindGPUGraphicsPipeline(rp, k == K_MERGED_BACK && P_WB ? P_WB : P_W);
                     SDL_GPUBuffer *st[1] = {r->colour};
@@ -1767,8 +1831,8 @@ void nv_tiles_draw(R *r, SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, int p
                     SDL_BindGPUGraphicsPipeline(rp, k == K_SHAPES_BACK && P_IB ? P_IB : P_I);
                     SDL_GPUBuffer *st[3] = {r->colour, pp->b[B_PL], T->inst};
                     SDL_BindGPUVertexStorageBuffers(rp, 0, st, 3);
-                    SDL_GPUBufferBinding vb = {.buffer = pp->b[B_SV], .offset = 0};
-                    SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
+                    SDL_GPUBufferBinding vb[2] = {{.buffer = pp->b[B_SV], .offset = 0}, {.buffer = T->inst, .offset = 0}};
+                    SDL_BindGPUVertexBuffers(rp, 0, vb, r->base_attr ? 2 : 1); /* WINAPP: the copies per instance */
                 }
                 SDL_BindGPUIndexBuffer(rp, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
                 SDL_DrawGPUIndexedPrimitivesIndirect(rp, cb, b->at * (Uint32)sizeof(Cmd), b->n);
