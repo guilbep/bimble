@@ -125,6 +125,7 @@ frames 3
 expect_fit_left 1
 fit_far
 wait 500
+shot fitfar.png
 click 0.41 0.5
 frames 5
 expect_link a-local.ifc

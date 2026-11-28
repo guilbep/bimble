@@ -78,9 +78,9 @@ case $(uname -s) in
 MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*)
     # WINAPP: MSYS2's ln -s copies the folder (no symbolic link without the privilege): imgui.h is then two files and
     # #pragma once includes it twice. A junction (no privilege needed) is the same folder.
-    [[ -e "$D/cimgui/imgui" && ! -L "$D/cimgui/imgui" ]] && rm -rf "$D/cimgui/imgui"
-    # (PowerShell, not cmd's mklink: MSYS2 turns mklink's "/J" into a path)
-    [[ -e "$D/cimgui/imgui" ]] || powershell -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w "$PWD/$D/cimgui/imgui")' -Target '$(cygpath -w "$PWD/$D/imgui")' | Out-Null" ;;
+    # Made again each time (PowerShell, not cmd's mklink: MSYS2 turns mklink's "/J" into a path): a cache restored the
+    # link as something clang cannot open ("Permission denied"); a link is removed as a link (its target untouched)
+    powershell -NoProfile -Command "\$p = '$(cygpath -w "$PWD/$D/cimgui/imgui")'; if (Test-Path -LiteralPath \$p) { \$i = Get-Item -LiteralPath \$p -Force; if (\$i.LinkType) { \$i.Delete() } else { Remove-Item -LiteralPath \$p -Recurse -Force } }; New-Item -ItemType Junction -Path \$p -Target '$(cygpath -w "$PWD/$D/imgui")' | Out-Null" ;;
 *) [[ -e "$D/cimgui/imgui" ]] || ln -s ../imgui "$D/cimgui/imgui" ;;
 esac
 command -v pkg-config > /dev/null && pkg-config --exists 'sdl3 >= 3.4.0' freetype2 || {

@@ -179,9 +179,16 @@ native_suites() {
     suite native_geo env CCORE_NATIVE_REQUIRED=1 node test/native_geo_test.mjs
     suite native_pick env CCORE_NATIVE_REQUIRED=1 node test/native_pick_test.mjs
     # WINAPP (ADR 0089): Direct3D 12's paths forced on this device too: the id buffer a read-only storage texture, the
-    # instance (and the proxy's vertex) index from attributes
-    suite native_app_d3d env CCORE_NATIVE_REQUIRED=1 BIMBLE_IDS_STORAGE=1 BIMBLE_BASE_ATTR=1 node test/native_app_test.mjs
-    suite native_pick_d3d env CCORE_NATIVE_REQUIRED=1 BIMBLE_IDS_STORAGE=1 BIMBLE_BASE_ATTR=1 node test/native_pick_test.mjs
+    # instance (and the proxy's vertex) index from attributes. Lavapipe (VK_DRIVER_FILES naming lvp: ccore-native) crashes
+    # in its JIT on read-only storage images (NUI3's note in shaders/ttest.comp; Mesa 26.0.8 and 26.2.5 measured: a jump
+    # to address 0): there the id-buffer part says SKIP and the index part runs
+    local d3d='if [[ ${VK_DRIVER_FILES:-} == *lvp* ]]; then
+            echo "SKIP the id buffer as a storage texture (BIMBLE_IDS_STORAGE): lavapipe crashes in its JIT on read-only storage images ($VK_DRIVER_FILES)"
+            exec env CCORE_NATIVE_REQUIRED=1 BIMBLE_BASE_ATTR=1 node "$1"
+        fi
+        exec env CCORE_NATIVE_REQUIRED=1 BIMBLE_IDS_STORAGE=1 BIMBLE_BASE_ATTR=1 node "$1"'
+    suite native_app_d3d bash -c "$d3d" _ test/native_app_test.mjs
+    suite native_pick_d3d bash -c "$d3d" _ test/native_pick_test.mjs
     suite build-native-asan native/build.sh asan
     suite native_app_asan env CCORE_NATIVE_REQUIRED=1 NATIVE_BIN=out/app-asan/bimble ASAN_OPTIONS=detect_leaks=0 node test/native_app_test.mjs
 }
