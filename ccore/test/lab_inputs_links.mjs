@@ -15,7 +15,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Drive, GEOREF } from "../tools/drive.mjs";
+import { Drive, GEOREF, GPU_DONE } from "../tools/drive.mjs";
+import { powerState } from "../tools/power.mjs";
 import { LAB_GPU } from "./lib/chromium.mjs";
 import { CCORE } from "./lib/lab.mjs";
 import { adapter, readTimes, verdict, watchSource } from "./lib/input_time.mjs";
@@ -39,23 +40,28 @@ const timed = async (label) => { const v = verdict(await readTimes((e) => d.ev(e
 
 async function main() {
   await d.open();
-  // (each measured input starts after the last frame has finished on the GPU too: gl.finish() on the page's own context, after
-  // the page is idle; the claim under test is the input's own cost, not a GPU-process backlog left by the frame before)
-  const still = ["wait idle", "sleep 400", "wait idle", "js document.getElementById('bimble').getContext('webgl2').finish()"];
+  // (each measured input starts after the last frame has finished on the GPU too: a fence on the page's own context, after
+  // the page is idle (WebGL's finish() is a flush in Chromium); the claim under test is the input's own cost, not a
+  // GPU-process backlog left by the frame before)
+  const still = ["wait idle", "sleep 400", "wait idle", "wait gpu"];
   await d.gesture(["wait ready", ...still]);
   // before each measured input, a settled machine as far as the page can see it, waited for within a bound: no frame drawn,
-  // gl.finish() back within 30 ms (the GPU process has no backlog) and the main thread answering every message within
-  // 50 ms over 300 ms; tried again after a still picture up to 20 times (on a loaded runner a link's late work or the GPU
-  // process's backlog can land just before the input); the assertion itself is unchanged
-  const probe = `(async () => { const g = window.__bbGl, gl = document.getElementById('bimble').getContext('webgl2'), n0 = g.frames, t0 = performance.now(); gl.finish(); const fin = performance.now() - t0; let last = performance.now(), gap = 0; const end = last + 300; await new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = () => { const t = performance.now(); gap = Math.max(gap, t - last); last = t; if (t < end) ch.port2.postMessage(0); else { ch.port1.close(); res(); } }; ch.port2.postMessage(0); }); return { fin, gap, frames: g.frames - n0 }; })()`;
+  // the page's GL commands done on the GPU within 30 ms (a fence), the main thread answering every 4 ms timer within 50 ms
+  // over 300 ms and (Linux) the GPU process using under a tenth of a core meanwhile (a CPU rasteriser's GPU process can
+  // draw a late frame for seconds while the page's frame counter is quiet); tried again after a still picture up to 20
+  // times (on a loaded runner a link's late work can land just before the input); the assertions are unchanged
+  const probe = `(async () => { const g = window.__bbGl, n0 = g.frames, fin = await ${GPU_DONE}; let last = performance.now(), gap = 0; const end = last + 300; await new Promise((res) => { const tick = () => { const t = performance.now(); gap = Math.max(gap, t - last); last = t; if (t < end) setTimeout(tick, 0); else res(); }; setTimeout(tick, 0); }); return { fin, gap, frames: g.frames - n0 }; })()`;
   const settle = async () => {
-    let p = null;
+    let p = null, cpu = null;
     for (let i = 0; i < 20; i++) {
+      const c0 = d.gpuCpuMs();
       p = await d.ev(probe);
-      if (p.frames === 0 && p.fin < 30 && p.gap < 50) { if (i) console.log(`  (settled after ${i} more still pictures)`); return; }
+      const c1 = d.gpuCpuMs();
+      cpu = c0 === null || c1 === null ? null : c1 - c0;
+      if (p.frames === 0 && p.fin < 30 && p.gap < 50 && (cpu === null || cpu <= 40)) { if (i) console.log(`  (settled after ${i} more still pictures)`); return; }
       await d.gesture(still);
     }
-    console.log(`  (not settled after 20 still pictures: the last frames ${p.frames}, gl.finish ${p.fin.toFixed(1)} ms, the main thread's longest gap ${p.gap.toFixed(1)} ms)`);
+    console.log(`  (not settled after 20 still pictures: the last frames ${p.frames}, the GPU's fence ${p.fin.toFixed(1)} ms, the main thread's longest gap ${p.gap.toFixed(1)} ms, the GPU process's CPU ${cpu} ms)`);
   };
   const whole = await d.ev("({ tris: window.__bbGl.frameTris, ms: window.__bbGl.frameMs ?? null })");
   console.log(`  a still picture: ${whole.tris.toLocaleString("en-US")} triangles, the last frame ${Math.round(whole.ms ?? 0)} ms (draw start to the GPU's end)`);
@@ -81,7 +87,9 @@ async function main() {
   const k0 = await linksNow();
   gpu = await adapter((e) => d.ev(e));
   console.log(`  adapter: ${gpu.renderer} (${gpu.software ? "a software rasteriser" : "a hardware GPU"})`);
+  console.log(`  ${powerState().line}`);
   for (const [name, kind, g] of steps) {
+    if (kind === "wheel") await d.gesture(["move centre", ...still]); // (a user's pointer rests where the wheel turns: its readout)
     await settle();
     await arm(kind);
     await d.gesture(g);
@@ -94,9 +102,10 @@ async function main() {
       else check("a selection and Escape ask the host nothing that does not depend on the selection (the links' tree, levels, notes: synchronous, 90 ms each on a real project)", again.length === 0, again.length ? `asked again: ${again.map((k) => `${k} ${q0[k] ?? 0} -> ${q1[k]}`).join(", ")}` : "");
     }
     if (kind === "wheel") { // the pivot without a scan of every element and without waiting for the GPU: the readout, or the plane at
-      // once while the GPU still draws ("gpu busy"); here the GPU was idle before the wheel (gl.finish): the readout
+      // once while the GPU still draws ("gpu busy"); here the pointer rested at the wheel's place and the GPU was idle: its
+      // readout, made then, or (a late frame after it) the pixel read at the wheel
       const nav = await d.ev("window.__bbGl.nav");
-      check("the wheel's pivot read from the last picture's element attachment (the GPU idle before it: no scan of every element, no wait)", nav.pivotPick === "readout", `${nav.pivotPick ?? "not recorded"} (${nav.zoomFrom})`);
+      check("the wheel's pivot from the last picture's element attachment (the pointer's readout, or read then with the GPU idle: no scan of every element, no wait)", nav.pivotPick === "readout" || nav.pivotPick === "readout read now", `${nav.pivotPick ?? "not recorded"} (${nav.zoomFrom})`);
     }
     await timed(name);
   }
@@ -126,6 +135,7 @@ async function main() {
     await d.S("Emulation.setCPUThrottlingRate", { rate });
     try {
       for (const [name, kind, g] of [["press (a click that selects)", "click", [`click ${at3[0]} ${at3[1]}`]], ["Escape", "key", ["key Escape"]], ["wheel (a zoom step)", "wheel", ["zoom 1 50"]], ["drag (an orbit starts)", "drag", ["orbit 200 0 400"]]]) {
+        if (kind === "wheel") await d.gesture(["move centre", ...still]);
         await settle();
         await arm(kind);
         await d.gesture([...g, ...still]);

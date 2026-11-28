@@ -182,3 +182,44 @@ controls, strictly, and reports what the GPU process adds, separately.
 - Numbers (load 2.7-3.9): `lab_first_input` 18 of 18 (page 18 to 90 ms, presented 18 to 95 ms on
   SwiftShader); `lab_quantity_lists` 28 of 28 (the first click: page 24.0 ms, presented 30.2 ms);
   `lab_boot` 5 of 5, `lab_keys` 88 of 88.
+
+## The page's part on a software rasteriser: the compositor's starvation left out (ticket VIS2, 28 Nov 2026)
+
+Problem: GitHub's `ccore-lab` failed `lab_inputs_links` once in three runs of the same code on `main`: a wheel step's page
+part 426 ms. Measured on 2 cores (`taskset -c 0,1` on the whole test, the runner's count), the same scene, 24 wheels with
+the page instrumented: the wheel's own handler 0.1-3.4 ms, the frame drawn for it 2-33 ms of script, no synchronous GL
+call over 16 ms in it; the rest (up to 2 s) before the event reached the page, its main thread idle meanwhile (a timer
+chain kept ticking, no long task). SwiftShader draws in the GPU process, whose eight worker threads take both cores while
+they rasterise the page's last frame (2.7 M triangles, one to two seconds of CPU on 2 cores); the browser's and the
+compositor's threads wait for a core, and a wheel, aligned to frames, waits for the next frame signal. That is the GPU
+process's time, not the page's.
+
+Decision (Claude, on the orchestrator's instruction "make the measurement honest for a CPU rasteriser"):
+`ccore/test/lib/input_time.mjs` records, from its arming, the main thread's idle stretches (a 0 ms timer chain: a tick
+within 8 ms of the last means nothing else ran) and the animation frames. In each stretch between two frames after the
+input (once the page has painted), the idle time beyond one frame interval (16.7 ms) is `starved_ms`. On a software
+adapter the page's part is the wall time minus `starved_ms`; the line prints both. What the page runs (handlers, its
+frame, a synchronous GL call that waits for the GPU process, a long task) keeps the thread busy and counts; a page that
+defers its own work while frames keep coming counts too. On a hardware GPU the page's part stays the wall time, and the
+presented time is asserted at 200 ms as before. The presented time on a software rasteriser is unchanged (printed, fails
+above 1,000 ms).
+
+Also found on the way, and fixed in the product (ADR 0078 amendment 9, decision 74): the wheel's pivot (and the orbit's)
+read one pixel of the element attachment at the input when the page's own last frame was done; that read waited behind
+any other work of the GPU process (another canvas: 1.6 s). The pivot now comes from the pointer's readout made while it
+rested. `lab_input_time.mjs`: a wheel while another canvas keeps the GPU process busy for 1.5 s is answered in 28-41 ms
+(1,562 ms on the code before: the check fails there); the page's own 250 ms of script in a wheel listener counts (276-286
+ms, over the limit, on any adapter); the read at the input when the pointer did not rest counts too (1,597 ms). WebGL's
+`finish()` is a flush in Chromium: the tests' "GPU settled" waits use a fence (`drive.mjs` `wait gpu`, `GPU_DONE`).
+The same holds for a canvas resize (decision 75): a click's or an Escape's properties panel resized the canvas, and the
+new drawing buffer waited behind the frames still drawn (190 to 815 ms on 2 cores); the resize now waits for the last
+frame's fence.
+
+Not tested deterministically: the starvation itself (a second canvas's work does not starve the compositor; the runner's
+case needs the page's own heavy frame on 2 busy cores). Its evidence is `lab_inputs_links` on 2 cores
+(`ccore/results/inputs.md`).
+
+Power: every measuring tool prints the power source and profile (`ccore/tools/power.mjs`; `ci/run.sh`'s header, `drive.mjs`
+and its summaries and `--compare`, `frames.mjs`, `perf.mjs`, `ux.mjs`, `bench/lab_loop.mjs`, `lab_inputs_links.mjs`) with
+a warning on battery: the same build answered a hide in 219-269 ms on battery and 141-147 ms on mains. Two runs taken in
+different power states are not compared.
