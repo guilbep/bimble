@@ -13,6 +13,7 @@ import { editableModel, has } from "./shell/capability";
 // ---- WAVE1B (B2): the host's openings, one selected, its sizes changed (verb opening_set) ----
 import { openingSet, openingsOf, selectedOpening, type OpeningInfo, type OpeningPatch } from "./bimble";
 import { noteAdd, type PropertySet } from "./bimble"; // M1LINKS
+import { selectionPending } from "./bimble"; // VIS2
 
 // Rendered inside `.props` (LeftPanel): rows as fr/View3D.html (view) and fr/SelectModify.html (element).
 const detail = ref<ElementDetail | null>(null);
@@ -306,7 +307,10 @@ const grouped = (n: number) => groupDigits(n); // QTY1: format.ts (the integer p
 </script>
 
 <template>
-  <p v-if="state.selection.length > 1" class="pn" style="display:flex;align-items:center;gap:8px">
+  <!-- VIS2: the viewport drew another selection first; the host's answer and this element's data come next -->
+  <p v-if="selectionPending === 'select'" class="pn" data-bb="props-reading" role="status">{{ t('props.reading') }}</p>
+  <template v-else-if="selectionPending === 'clear'" />
+  <p v-else-if="state.selection.length > 1" class="pn" style="display:flex;align-items:center;gap:8px">
     <span class="dot" style="background:var(--bb-selection)" aria-hidden="true" />{{ t('props.selected', { n: state.selection.length }) }}
   </p>
   <!-- A file open as it is: scene_element answers its elements (FIXUI); an error stays an error. -->
@@ -331,7 +335,7 @@ const grouped = (n: number) => groupDigits(n); // QTY1: format.ts (the integer p
     </div>
     <p v-if="renameError" id="el-name-error" role="alert" class="error">{{ t('props.error', { msg: renameError }) }}</p>
     <div class="row"><span class="k">{{ t('props.class') }}</span><span class="mono">{{ detail.class }}</span></div>
-    <div class="row"><span class="k">GlobalId</span><span class="mono"><span style="font-size:11.5px">{{ detail.id }}</span></span></div>
+    <div class="row"><span class="k">GlobalId</span><span class="mono"><span style="font-size:11.5px" data-bb="props-id">{{ detail.id }}</span></span></div>
     <div class="row"><span class="k">{{ t('props.storey') }}</span><span>{{ detail.storey_name ?? "—" }}</span></div>
     <!-- FIXUI: read only (a file open as it is, a linked model): the rows Rust's viewer shows (lib.rs:4570). -->
     <template v-if="readOnly">

@@ -73,7 +73,7 @@ import {
   viewportKeys, // KEY1: Esc and Delete in the viewport (shell/keys.ts)
   pointer, coordinates, // KEY1: the status bar's pointer coordinates
   runAction, viewAdd, // VIEWSHEET: the section tool
-  annotate, annotateCall, boxTool, deleteAnnotation, moveAnnotation, openViews, placing, select, selectLinked, state, toolCall,
+  annotate, annotateCall, boxTool, deleteAnnotation, moveAnnotation, openViews, placing, select, selectLinked, selectionPending, state, toolCall,
   viewAnnotations, viewClip, visibility, visibilitySets, measure, measureCall, type MeasureState,
   settingOut, // SETOUT
   userSettings, // 3D1: moving_fps
@@ -811,8 +811,9 @@ interface GlStats {
   notes?: { link: string; element: string; text: string; drawn: boolean; x: number; y: number }[];
   /** VIS2: the selection the last frame shows (selection ids | link | linked id) and when the viewport applied it. */
   selDrawn?: { key: string; at: number };
-  /** VIS2: selection changes drawn first, the host told after the frame. */
+  /** VIS2: selection changes drawn first, the host told after the frame; those the host refused. */
   selectsAfterFrame?: number;
+  selectRefused?: number;
   /** VIS2: canvas resizes put off until the GPU had finished the last frame (a new drawing buffer waits for it). */
   resizeDeferred?: number;
   /** VIS2: the key the viewport last asked `link_notes` with (the links' count, the mesh's rev and size): a test tells a
@@ -1539,6 +1540,11 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // the viewport colours this one
   let localSel: { selection: string[]; linked: { link: string; id: string } | null } | null = null;
   const selNow = () => localSel ?? { selection: state.value.selection, linked: state.value.linked ?? null };
+  const stateSelKey = () => `${state.value.selection.join(",")}|${state.value.linked?.link ?? ""}|${state.value.linked?.id ?? ""}`;
+  /** The copy let go: the host's selection drawn from the next loop (within one frame), the panels read it. */
+  const dropLocalSel = () => { localSel = null, hostWait = null, selectionPending.value = false; };
+  // (a select whose change the host did not give at once: the copy stays until the host's selection changes, at most 1 s)
+  let hostWait: { before: string; until: number } | null = null;
   let selAppliedAt = 0, selFull = "";
   // Camera (bimble-render Camera): orbit around `target` at `distance`, z up.
   let yaw = HOME_YAW + projectNorth(), pitch = HOME_PITCH, distance = 10000;
@@ -4331,12 +4337,20 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   const selectAfterFrame = (link: string | null, ids: string[]): boolean => {
     if (!mesh || plan) return false;
     const mine = { selection: link === null ? ids : [], linked: link !== null && ids.length ? { link, id: ids[0]! } : null };
-    localSel = mine;
+    localSel = mine, hostWait = null, selectionPending.value = ids.length ? "select" : "clear";
     stats.selectsAfterFrame = (stats.selectsAfterFrame ?? 0) + 1;
     requestAnimationFrame(() => setTimeout(() => {
+      const before = stateSelKey();
       const err = link !== null ? selectLinked(link, ids[0] ?? null) : select(ids);
-      if (err) console.warn("gl viewport: select:", err);
-      queueMicrotask(() => { if (localSel === mine) localSel = null; }); // (after the host's change, applied in a microtask too)
+      if (err) console.warn("gl viewport: select:", err), stats.selectRefused = (stats.selectRefused ?? 0) + 1;
+      // (after the host's change, applied in a microtask too: refused, or answered (the same selection or another one the
+      // core chose), the host's is drawn; not answered yet, the copy waits for it)
+      queueMicrotask(() => {
+        if (localSel !== mine) return;
+        const now = stateSelKey(), want = `${mine.selection.join(",")}|${mine.linked?.link ?? ""}|${mine.linked?.id ?? ""}`;
+        if (err || now !== before || now === want) dropLocalSel();
+        else hostWait = { before, until: performance.now() + 1000 };
+      });
     }, 0));
     return true;
   };
@@ -4910,6 +4924,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (gridAxesLayer.refresh(gKey, (plan !== null && !isSection(plan)) || (!plan && !gridHidden))) dirty = true; // SEC1: plans
     // ---- end G2 ----
     if (tool && placing.value?.active !== true) showTool(null); // placing stopped elsewhere
+    if (hostWait && (stateSelKey() !== hostWait.before || performance.now() > hostWait.until)) dropLocalSel(); // VIS2
     const sn = selNow(), key = mesh ? `${sn.selection.join(",")}|${sn.linked?.link ?? ""}|${sn.linked?.id ?? ""}` : "";
     if (mesh && key !== selKey) {
       selKey = key, selAppliedAt = performance.now(), selFull = key;
