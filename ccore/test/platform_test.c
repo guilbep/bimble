@@ -151,6 +151,8 @@ int main(int argc, char **argv) {
         char data2[7000];
         memset(data2, 'Z', sizeof data2);
         check_true("write_file over the mapped file succeeds", put(DIR "/cache.bin", data2, sizeof data2) == 0);
+        /* WINAPP: on Windows, how: the POSIX rename replaced the mapped file in one step (no set-aside name), or not */
+        printf("replace of a mapped file: %s\n", count_names(".old-") ? "the mapped file set aside, then replaced (two steps)" : "in one step");
         check_true("the old view still reads the old bytes", !memcmp(mp, data, sizeof data));
         char *rp = NULL;
         size_t rn = 0;

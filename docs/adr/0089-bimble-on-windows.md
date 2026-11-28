@@ -37,9 +37,11 @@ cross-compiles the same code on the dev machine before each round.
    - `spawn`: `CreateThread`, 8 MiB of stack reserved (the IFC reader recurses), detached.
    - `map_file`: `CreateFileMappingW` and `MapViewOfFile`, the file handle closed once the section exists. Windows
      refuses to replace or delete a file while a view of it is mapped, where POSIX keeps the old inode; the link cache
-     rewrites a cache it has mapped (`link_cache.c` index_run). So a replace whose target this process maps first renames
-     the target aside (`<path>.old-<pid>-<n>`; a mapped file may be renamed) and the last `unmap_file` of it deletes that
-     name. `test/platform_test.c` checks this on every system.
+     rewrites a cache it has mapped (`link_cache.c` index_run). A replace tries the POSIX rename below first (one step:
+     the name is never missing; with the two-step fallback a reader saw a cache gone for a moment); when it fails and this
+     process maps the target, the target is renamed aside (`<path>.old-<pid>-<n>`; a mapped file may be renamed) and the
+     last `unmap_file` of it deletes that name. `test/platform_test.c` checks this on every system and prints which way
+     the replace went.
    - Replacing a file: `SetFileInformationByHandle(FileRenameInfoEx)` with POSIX semantics, which replaces a target
      another handle holds open with `FILE_SHARE_DELETE` (the session file's append handle); `MoveFileExW` as the
      fallback (older systems, FAT, network shares), retried 10 × 20 ms on a sharing error (a scanner).

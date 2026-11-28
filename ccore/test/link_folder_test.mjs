@@ -110,8 +110,9 @@ let rows = await a.models();
 check("four rows at once, in name order (the stray .txt left out)", rows.map((m) => m.name).join() === "a_frame.ifc,b_frame2.ifc,c_mapped.ifc,d_column.ifc", JSON.stringify(rows.map((m) => [m.name, m.state])));
 rows = await settle(a);
 check("each becomes ready", rows.every((m) => m.state === "ready"), JSON.stringify(rows.map((m) => [m.name, m.state, m.message])));
-check("caches and reports beside each IFC", Object.keys(FILES).every((n) => existsSync(join(dir, `${n}.bimbleview`)) && existsSync(join(dir, `${n}.log.txt`))),
-  Object.keys(FILES).map((n) => `${n}: ${existsSync(join(dir, `${n}.bimbleview`))} ${existsSync(join(dir, `${n}.log.txt`))}`).join(" ") +
+const present = Object.keys(FILES).map((n) => [n, existsSync(join(dir, `${n}.bimbleview`)), existsSync(join(dir, `${n}.log.txt`))]); // WINAPP: one look, reported as seen
+check("caches and reports beside each IFC", present.every(([, c, l]) => c && l),
+  present.map(([n, c, l]) => `${n}: ${c} ${l}`).join(" ") +
   ` | ${readdirSync(dir).join(" ")} | ${rows.map((m) => `${m.name} ${m.state} ${m.indexing ? "indexing" : ""} ${m.message ?? ""}`).join("; ")}`); // WINAPP: which file, and the rows
 const total = rows.reduce((s, m) => s + m.elements, 0);
 check("the panel's elements: the sum of the four", total > 72 && rows.every((m) => m.elements > 0), rows.map((m) => `${m.name} ${m.elements}`).join(", "));
