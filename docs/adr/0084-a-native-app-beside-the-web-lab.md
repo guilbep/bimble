@@ -297,6 +297,49 @@ The still frame: fewer commands (an element-level list built on the GPU needs an
 in one dispatch. Back-face culling with the element-level occlusion (decision 23: a loss not yet explained). Baked
 occluders after a camera jump (not built). The section box at national coordinates (MEAS3's `base`). A session in a real window on the owner's machine (Wayland, Hyprland): the portal dialog, the clipboard, pinch events.
 
+## Amendment (28 Nov 2026, ticket NUI4): what the owner's real session showed
+
+The owner's first session in a real window: Wayland/Hyprland, display scale 2, on battery, his 17-link project. Choices
+by Claude under the owner's delegation. Numbers on his project: the ticket's report. Synthetic numbers:
+`ccore/results/native/nui4.md`.
+
+26. **The input instrument.** "Event -> app work done" was measured to the UI build of the frame AFTER the input's frame.
+    With two frames in flight, that included the next frame's swapchain acquire, which waits for the GPU. While idle, the
+    loop also slept up to 100 ms with a frame on the GPU. A still frame's time was then the idle tick's, and so was a
+    pick's answer. Each frame also logged the stages of the frame before it (MACAPP's stale columns). Now, for each
+    input, `inputs.csv` gives: event -> its frame started; where the main thread was before (a previous fence, the
+    swapchain, asleep, other work); its handler, CPU, record, fence wait and GPU. A frame in flight is polled every 2 ms.
+    The power source and profile are in every log, the report and `summary.md`. `--compare` warns across power states
+    (battery against mains: tens of percent).
+27. **What the slow inputs were.** On his project, a view-cube click was a camera JUMP followed by a full-detail still
+    frame (7-24 M triangles, 100-150 ms of GPU on battery). A pick drew the whole scene again to read one pixel. Main-thread
+    CPU was not the cause. Now:
+    - the view cube, Home, Fit all and Top are a camera move (`anim_ms` 250): its first frame is a moving frame;
+    - a pick reads the id target of the last frame when that frame is what a full frame drawn now would be (`pick_quick`:
+      a complete still frame, this camera and size, nothing changed since; otherwise the full frame, checked pick by pick
+      in `native_pick_test`);
+    - tiles arriving draw no full still frame within 200 ms of an input (`input_quiet_ms`);
+    - a section box's drag no longer resets every element's state at each move.
+28. **The fit takes a group of links** (`cc_links_fit_group`, session/m1links.c). Drawn links and the open scene whose
+    boxes chain within 5 km form groups. The group with the most triangles is fitted, or the selection's group when an
+    element is selected. Others are left out and named in the status line, with one click to fit one of them alone. Links
+    read in place are boxed by their header, so the far fit decodes nothing (it decoded every link: the RSS of 1.4 GB right
+    after his first section box). Both products get the same box.
+29. **The section box culls tiles** (`section_cull`, on): a tile wholly outside it is neither drawn nor loaded.
+30. **The cross-link shell is off in the native app** (`shell_mode` is native.json's, default off). Its key no longer
+    depends on the links' eyes: an eye turned off or on recomputed it (~27 s of a core each time). The per-link shell
+    bake stays on (`BIMBLE_TILES`): it adds 73 % to re-indexing his project (55 s without, 95 s with). It is shared with
+    the web lab's caches, so a different default for one product would make the two re-index each other's caches.
+31. **Settings hold what the user set.** native.json is written only for a key the user changed. Older files are migrated
+    once (`settings_version` 2: keys equal to an older build's default are dropped, and the session log says so). The
+    shared file's always-written keys (`moving_fps`, `moving_proxies`) are no choice and are not read. Settings lists what
+    the user set, with Reset to default.
+32. **The wheel by its values.** SDL 3.4 has no axis source. Whole steps and 1/120 steps (Wayland's value120: a
+    high-resolution mouse wheel) zoom; continuous amounts (a touchpad) pan, and a touchpad's stream stays one for 400 ms.
+    `wheel_mode` (auto|zoom|pan) overrides it.
+33. **Memory.** The resident memory is split into the heap and the files read in place (memory.csv, the session log, the
+    report). 10 minutes of scripted section boxes and orbits on his project: see the ticket's report.
+
 ## Revisit when
 
 - The tile pyramid (TILE1) lands: the parts become tiles (Decision 4).

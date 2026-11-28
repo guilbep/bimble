@@ -1227,6 +1227,8 @@ void nv_tiles_seen_step(uint32_t s) { seen_step = s < 1 ? 1 : s > 4 ? 4 : s; }
 static int tile_gate = 1; /* NUI3 occlusion_tiles: a loaded leaf hidden last frame tested by its box alone */
 void nv_tiles_tile_gate(int on) { tile_gate = on != 0; }
 static uint32_t CLN = 2; /* occlusion_group: elements a group (the A/B: 1, 2, 4, 8, 16, 32, 64) */
+static uint32_t gap_fill; /* NUI4 pass1_gap: triangles at most of an element joining the pass-1 run before it (0 off) */
+void nv_tiles_pass1_gap(uint32_t t) { gap_fill = t; }
 void nv_tiles_group_size(uint32_t n) { CLN = n < 1 ? 1 : n > 256 ? 256 : n; }
 static void emit_leaf_elems(nv_tiles_r *T, nv_gtile *g, uint64_t fr, const Cut *cut) {
     int back = T->o.cull_back && !T->o.reference, pgi = g->page;
@@ -1257,6 +1259,13 @@ static void emit_leaf_elems(nv_tiles_r *T, nv_gtile *g, uint64_t fr, const Cut *
                     if (pn) add_cmd(1, pgi, kind, pn, 1, g->off[B_I] + p0, (int32_t)g->off[B_V], 0, 0), F.tris1 += pn / 3;
                     p0 = e->first, pn = e->n;
                 }
+                continue;
+            }
+            if (gap_fill && pn && p0 + pn == e->first && e->n / 3 <= gap_fill) { /* NUI4 (pass1_gap): a small element right after a
+                                                                                    * run seen last frame joins it, untested: one
+                                                                                    * command fewer, never a loss (drawn) */
+                grec_add(cur_slot, g, i, i + 1, -1, 1, 0);
+                pn += e->n;
                 continue;
             }
             if (!gn) gate = new_gate(), gt = 0;

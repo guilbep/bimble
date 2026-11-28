@@ -391,8 +391,10 @@ void shell_status(App *a) {
     for (int i = 0; i < a->nlinks; i++) loading += a->links_s[i].detail_state != 2 && a->links_s[i].detail_state != 3;
     char perf[300], ld[64] = "";
     if (loading || a->links_busy) snprintf(ld, sizeof ld, " · %s %d", T(a, "native.loading"), loading);
-    snprintf(perf, sizeof perf, "%u el · 3D %.1f ms · %.2f M tri · %u draws · GPU %.0f MB%s · %s", nel, a->last3d_ms, st.tris / 1e6, st.draws,
-             st.gpu_bytes / 1e6, ld, a->moving ? T(a, "perf.moving") : T(a, "status.idle"));
+    char vb[48] = ""; /* NUI4: the 3D frame's kind (a still frame apart from the UI's idle redraws) and the vblanks missed while moving */
+    if (a->refresh_hz > 0 && a->missed_vbl) snprintf(vb, sizeof vb, " · %llu vblank%s missed", (unsigned long long)a->missed_vbl, a->missed_vbl > 1 ? "s" : "");
+    snprintf(perf, sizeof perf, "%u el · 3D %s %.1f ms · %.2f M tri · %u draws · GPU %.0f MB%s%s · %s", nel, a->last3d_moving ? "moving" : "still", a->last3d_ms, st.tris / 1e6,
+             st.draws, st.gpu_bytes / 1e6, ld, vb, a->moving ? T(a, "perf.moving") : T(a, "status.idle"));
     igPushFont(a->f_mono, 12.5f);
     ImVec2 ps = igCalcTextSize(perf, NULL, false, -1);
     igPopFont();

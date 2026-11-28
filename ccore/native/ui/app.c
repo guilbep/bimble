@@ -689,7 +689,7 @@ static void frame_done(App *a, Pend *p, double t1) {
     if (drew3d) last3d_done = t1;
     if (!drew3d) a->ring_ui[a->nui++ % 2048] = (float)a->gpu_ms; /* NUI4: frames of the UI alone (idle redraws among them), apart */
     if (drew3d) {
-        a->last3d_ms = a->frame_ms;
+        a->last3d_ms = a->frame_ms, a->last3d_moving = p->moving;
         if (p->moving) a->ring_move[a->nmove++ % 2048] = (float)a->frame_ms;
         else a->ring_still[a->nstill++ % 2048] = (float)a->frame_ms;
     }

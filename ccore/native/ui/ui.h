@@ -217,6 +217,7 @@ struct App {
     /* numbers */
     double frame_ms, ui_ms, gpu_ms;     /* the last frame: 3D record->fence, UI build, whole frame */
     double last3d_ms;
+    int last3d_moving;         /* NUI4: the last 3D frame was a moving one */
     uint64_t frames;
     double t_ui_done;          /* the last frame's UI and core work done (before the GPU) */
     double input_t;            /* time of the oldest input not yet answered by a frame (ms), 0 none */
