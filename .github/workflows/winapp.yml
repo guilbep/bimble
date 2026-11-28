@@ -179,7 +179,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (v4 on 26 Nov 2026)
-      - run: scripts/apt-install.sh clang cmake ninja-build pkg-config
+      # the packages ccore-native builds SDL 3 with (ci/sdl3.sh: its video drivers' headers)
+      - run: scripts/apt-install.sh clang cmake ninja-build pkg-config libwayland-dev libxkbcommon-dev wayland-protocols libdecor-0-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libegl1-mesa-dev libdrm-dev libgbm-dev libvulkan-dev
         timeout-minutes: 12
       - name: SDL 3 (cache; shadercross links it)
         id: sdl3

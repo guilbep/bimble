@@ -872,6 +872,8 @@ static int slog_open(void) {
     if (x && *x) snprintf(base, sizeof base, "%s/bimble/web-sessions", x);
     else if (la && *la) snprintf(base, sizeof base, "%s/bimble/Logs/web-sessions", la);
     else return -1;
+    for (char *q = base; *q; q++)
+        if (*q == '\\') *q = '/'; /* the core's separator on Windows too (platform.h real_path) */
     const cc_platform *pf = cc_platform_native();
     char d[900];
     snprintf(d, sizeof d, "%s", base);

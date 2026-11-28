@@ -11,7 +11,7 @@
 // unreadable: the reopened project loads every link from its cache; one IFC rewritten: reload
 // reads it again (not from its cache). On the code before LINKF link_folder is an unknown action.
 // Prints "N passed, M failed"; exits non-zero on a failure. Kills what it starts.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -34,9 +34,23 @@ const home = mkdtempSync(join(tmpdir(), "ccore-link-folder-"));
 const dir = join(home, "consultants");
 mkdirSync(dir);
 const hosts = [];
+// WINAPP: Windows' paths as the host names them ('/'), and a file made unreadable by a deny entry (a mode does not lock
+// a file there); when this account still reads it (the entry not enforced for it), the check says SKIP
+const WIN = process.platform === "win32";
+const SL = (p) => (WIN ? p.replace(/\\/g, "/") : p);
+let locked = true;
+function lock(f) {
+  if (!WIN) return chmodSync(f, 0o000);
+  execFileSync("icacls", [f, "/deny", "*S-1-1-0:(R)"], { stdio: "ignore" });
+  try { readFileSync(f); locked = false; console.log("SKIP the unreadable one says its cache serves: this account reads a file that denies it here"); } catch { locked = true; }
+}
+function unlock(f) {
+  if (!WIN) return chmodSync(f, 0o644);
+  execFileSync("icacls", [f, "/remove:d", "*S-1-1-0"], { stdio: "ignore" });
+}
 process.on("exit", () => {
   for (const h of hosts) try { h.kill("SIGKILL"); } catch { /* gone */ }
-  try { chmodSync(join(dir, "b_frame2.ifc"), 0o644); } catch { /* gone */ }
+  try { unlock(join(dir, "b_frame2.ifc")); } catch { /* gone */ }
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -140,7 +154,7 @@ check("load: from its cache", r.status === 200 && rows.find((m) => m.name === "d
 // the conversion report, by the link's name
 r = await a.call("query", "link_log", JSON.stringify({ name: "a_frame.ifc" }));
 let lg = r.status === 200 ? JSON.parse(r.text) : {};
-check("query link_log: the report the conversion wrote", /schema: IFC4/.test(lg.text ?? "") && /IfcColumn 24/.test(lg.text) && lg.path === join(dir, "a_frame.ifc.log.txt"), r.text.slice(0, 200));
+check("query link_log: the report the conversion wrote", /schema: IFC4/.test(lg.text ?? "") && /IfcColumn 24/.test(lg.text) && lg.path === SL(join(dir, "a_frame.ifc.log.txt")), r.text.slice(0, 200));
 r = await a.call("query", "link_log", JSON.stringify({ name: "../../etc/passwd" }));
 check("query link_log: only a link's own report", r.status === 400 && /no linked model/.test(r.text), r.text);
 r = await a.call("query", "link_log", JSON.stringify({ path: "/etc/passwd" }));
@@ -178,7 +192,7 @@ r = await a.call("action", "link_model", JSON.stringify({ paths: [1] }));
 check("link_model {paths: [1]}: refused", r.status === 400, r.text);
 
 // outside the roots
-r = await a.call("action", "link_folder", JSON.stringify({ path: "/" }));
+r = await a.call("action", "link_folder", JSON.stringify({ path: WIN ? (process.env.SystemRoot || "C:\\Windows") : "/" })); // WINAPP: "/" is no absolute path on Windows
 check("a folder outside the roots refused with the human text", r.status === 400 && /outside the folders Bimble lists/.test(r.text), r.text);
 r = await a.call("action", "link_folder", JSON.stringify({ path: join(home, "nothing-here") }));
 check("a folder that does not exist: an error", r.status === 400, r.text);
@@ -189,7 +203,7 @@ r = await a.call("action", "save_as", JSON.stringify({ path: saved }));
 check("save_as", r.status === 200, r.text);
 const text = readFileSync(saved);
 check("the .bimble names the four links, relative paths", text.length > 0);
-chmodSync(join(dir, "b_frame2.ifc"), 0o000);
+lock(join(dir, "b_frame2.ifc"));
 const b = await startHost("link_folder_test_reopen");
 r = await b.call("action", "open", JSON.stringify({ path: saved, discard: true }));
 rows = await settle(b);
@@ -199,8 +213,8 @@ const ra = rows.find((m) => m.name === "a_frame.ifc"), rc = rows.find((m) => m.n
 check("reopened: the placement, the pin and the colour as saved", ra?.pinned === false && JSON.stringify(ra.move_mm) === "[1000,0,0]" &&
   ra.rotation_deg === 90 && ra.origin === "origin" && rc?.colour === 3 && rc.pinned === true && rows.find((m) => m.name === "b_frame2.ifc")?.visible === false,
   JSON.stringify(rows.map((m) => [m.name, m.pinned, m.move_mm, m.rotation_deg, m.origin, m.colour, m.visible])));
-check("the unreadable one says its cache serves", /could not be read/.test(rows.find((m) => m.name === "b_frame2.ifc")?.message ?? ""), rows.find((m) => m.name === "b_frame2.ifc")?.message);
-chmodSync(join(dir, "b_frame2.ifc"), 0o644);
+if (locked) check("the unreadable one says its cache serves", /could not be read/.test(rows.find((m) => m.name === "b_frame2.ifc")?.message ?? ""), rows.find((m) => m.name === "b_frame2.ifc")?.message);
+unlock(join(dir, "b_frame2.ifc"));
 
 // an IFC rewritten: reload reads it again
 const p = join(dir, "a_frame.ifc");

@@ -462,7 +462,8 @@ jobs:
   # software Vulkan device (Mesa's lavapipe): correct, not fast; the input -> frame rule of
   # test/lib/input_time.mjs (the app's own time strict, the GPU's reported). NOT a required check yet
   # (main's branch protection does not name it). macOS: its own workflow, macapp.yml (MACAPP, ADR 0088: the MSL is
-  # committed beside the SPIR-V), and the release's macOS rows make its .dmg. Windows is not built yet (DXIL).
+  # committed beside the SPIR-V), and the release's macOS rows make its .dmg. Windows: winapp.yml (WINAPP, ADR 0089: the
+  # DXIL committed beside them), and the release's Windows row puts bimble.exe into the zip.
   ccore-native:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -557,6 +558,7 @@ jobs:
             mingw-w64-clang-x86_64-clang
             mingw-w64-clang-x86_64-cmake
             mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
       - name: The tag names ccore/VERSION
         if: startsWith(github.ref, 'refs/tags/ccore-v')
         run: |
@@ -622,6 +624,63 @@ jobs:
           [[ "${{ steps.macdeps.outputs.cache-hit }}" == true ]] || ccore/native/macos/deps.sh ~/.local/macdeps
           echo "PKG_CONFIG_PATH=$HOME/.local/macdeps/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "NATIVE_APP=1" >> "$GITHUB_ENV"
+      # WINAPP (ADR 0089): the Windows row also puts the native app bimble.exe into the zip (ccore/build.sh release with
+      # NATIVE_APP=1; the DXIL is committed): SDL 3, brotli and FreeType static from native/windows/deps.sh (cached as in
+      # winapp.yml), and its .pdb beside the zip (bimble-<v>-x86_64-windows.pdb.zip)
+      - name: SDL 3, brotli, FreeType static (cache, Windows)
+        if: runner.os == 'Windows'
+        id: windeps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ccore/out/windeps
+          key: windeps-${{ runner.os }}-${{ hashFiles('ccore/ci/sdl3.sh', 'ccore/native/windows/deps.sh') }}
+      - if: runner.os == 'Windows'
+        run: |
+          [[ "${{ steps.windeps.outputs.cache-hit }}" == true ]] || ccore/native/windows/deps.sh ccore/out/windeps
+          echo "PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig" >> "$GITHUB_ENV"
+          command -v windres > /dev/null || echo "WINDRES=llvm-windres" >> "$GITHUB_ENV"
+          echo "NATIVE_APP=1" >> "$GITHUB_ENV"
+      # Code signing on Windows, later (unsigned to start: Pierre, 28 Nov 2026). Skipped while the secrets do not exist.
+      # Either an Authenticode certificate: WINDOWS_CERT_PFX (the .pfx in base64) and WINDOWS_CERT_PASSWORD; or Microsoft's
+      # Artifact Signing (formerly Trusted Signing): AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (an app
+      # registration with the signer role), ARTIFACT_SIGNING_ENDPOINT, ARTIFACT_SIGNING_ACCOUNT, ARTIFACT_SIGNING_PROFILE.
+      # Either way ccore/build.sh release signs bimble-ccore.exe and bimble.exe through SIGN_CMD (signtool, SHA-256, an
+      # RFC 3161 timestamp) before they are zipped. Not run yet: no certificate exists (ADR 0089).
+      - name: Windows code signing (skipped without the secrets)
+        if: runner.os == 'Windows'
+        id: winsign
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          AZ: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if ($env:PFX) { "kind=pfx" >> $env:GITHUB_OUTPUT } elseif ($env:AZ) { "kind=artifact" >> $env:GITHUB_OUTPUT }
+          else { "skipped: no WINDOWS_CERT_PFX nor Artifact Signing secrets: the programs are not signed (SmartScreen asks once: README.txt)" }
+      - name: Windows code signing (signtool)
+        if: runner.os == 'Windows' && steps.winsign.outputs.kind != ''
+        shell: pwsh
+        env:
+          PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AS_ENDPOINT: ${{ secrets.ARTIFACT_SIGNING_ENDPOINT }}
+          AS_ACCOUNT: ${{ secrets.ARTIFACT_SIGNING_ACCOUNT }}
+          AS_PROFILE: ${{ secrets.ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          $st = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          $ts = "/tr http://timestamp.acs.microsoft.com /td sha256 /fd sha256"
+          if ("${{ steps.winsign.outputs.kind }}" -eq "pfx") {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\sign.pfx", [Convert]::FromBase64String($env:PFX))
+            $cmd = "`"$($st.FullName)`" sign /f `"$env:RUNNER_TEMP\sign.pfx`" /p $env:PFX_PASSWORD $ts"
+          } else {
+            nuget install Microsoft.ArtifactSigning.Client -OutputDirectory "$env:RUNNER_TEMP\as" | Out-Null
+            $dlib = Get-ChildItem "$env:RUNNER_TEMP\as" -Recurse -Filter Azure.CodeSigning.Dlib.dll | Where-Object FullName -like "*x64*" | Select-Object -First 1
+            @{ Endpoint = $env:AS_ENDPOINT; CodeSigningAccountName = $env:AS_ACCOUNT; CertificateProfileName = $env:AS_PROFILE } | ConvertTo-Json | Set-Content "$env:RUNNER_TEMP\as.json"
+            $cmd = "`"$($st.FullName)`" sign /dlib `"$($dlib.FullName)`" /dmdf `"$env:RUNNER_TEMP\as.json`" $ts"
+          }
+          "SIGN_CMD=$cmd" >> $env:GITHUB_ENV
       # Developer ID and notarisation, later (unsigned to start: Pierre, 28 Nov 2026). Skipped while the secrets do not
       # exist: MACOS_CERT_P12 (the Developer ID Application certificate and key, .p12 in base64), MACOS_CERT_PASSWORD,
       # MACOS_SIGN_IDENTITY ("Developer ID Application: <name> (<team id>)"), and for notarytool an App Store Connect API
@@ -685,6 +744,7 @@ jobs:
             ccore/out/release/*.zip
             ccore/out/release/*.dmg
             ccore/out/release/*.dSYM.zip
+            ccore/out/release/*.pdb.zip
           if-no-files-found: error
           retention-days: 30
 

@@ -35,7 +35,7 @@ try {
   await withHost(async () => {
     const g = await req(`/session_log?t=${TOKEN}`);
     const j = g.status === 200 ? await g.json() : null;
-    check("GET: on by default, the session folder under $XDG_STATE_HOME/bimble/web-sessions", j?.on === true && typeof j.dir === "string" && j.dir.startsWith(sessions + "/") && existsSync(j.dir), `${g.status} ${JSON.stringify(j)}`);
+    check("GET: on by default, the session folder under $XDG_STATE_HOME/bimble/web-sessions", j?.on === true && typeof j.dir === "string" && j.dir.replace(/\\/g, "/").startsWith(sessions.replace(/\\/g, "/") + "/") /* WINAPP: '/' on Windows too */ && existsSync(j.dir), `${g.status} ${JSON.stringify(j)}`);
     check("the last 20 sessions kept (25 old ones and this one: 20 remain)", existsSync(sessions) && readdirSync(sessions).length === 20, existsSync(sessions) ? String(readdirSync(sessions).length) : "none");
     if (!j?.dir) return;
     const p1 = await req(`/session_log?t=${TOKEN}&file=session.log`, { method: "POST", body: "a line\n" });
