@@ -374,6 +374,28 @@ static void app_resize_step(App *a) {
 
 static void frame_done(App *a, Pend *p, double t1);
 
+/* NUI4: the power state read off the main thread, taken by the frame when it is there */
+static char power_buf[96];
+static atomic_int power_ready;
+static void *power_run(void *arg) {
+    (void)arg;
+    app_power(power_buf, sizeof power_buf);
+    atomic_store_explicit(&power_ready, 1, memory_order_release);
+    return NULL;
+}
+static void power_start(App *a) {
+    snprintf(a->power, sizeof a->power, "unknown (being read)");
+    pthread_t th;
+    if (pthread_create(&th, NULL, power_run, NULL) == 0) pthread_detach(th);
+    else power_run(NULL);
+}
+void power_take(App *a) {
+    if (atomic_load_explicit(&power_ready, memory_order_acquire) != 1) return;
+    atomic_store_explicit(&power_ready, 2, memory_order_relaxed);
+    snprintf(a->power, sizeof a->power, "%s", power_buf);
+    slog("power: %s (compare runs in one power state only)", a->power);
+}
+
 /* ---- NUI2's truth test: the frame's id target drawn without occlusion (0) and with it (1), read back; an element in the
  * first and not in the second is missing (occlusion dropped something visible) ---- */
 static SDL_GPUTransferBuffer *truth_tb[2], *truth_db[2]; /* ids, depths */
@@ -485,6 +507,7 @@ static int truth_compare(App *a) {
 static void frame(App *a) {
     double t0 = app_now();
     if (a->input_t && !a->in_q.t_frame) a->in_q.t_frame = t0; /* NUI4: the input's frame started */
+    power_take(a);
     if (a->screen_kind == SCR_OPENING) opening_tick(a);
     desk_tick(a); /* NUI3: the system dialog's answer, the title */
     core_poll(a);
@@ -992,7 +1015,7 @@ int main(int argc, char **argv) {
     { /* the local session log: on in a window unless session_log is false; offscreen only when BIMBLE_LOG_DIR is set */
         const char *ld = getenv("BIMBLE_LOG_DIR");
         a->session_log = (int)nset_num("session_log", a->offscreen ? (ld && *ld) : 1);
-        app_power(a->power, sizeof a->power); /* NUI4 */
+        power_start(a); /* NUI4: on a thread (powerprofilesctl takes ~100 ms: not before the first picture) */
         slog_open(a);
     }
     slog_sdl_hooks(a);

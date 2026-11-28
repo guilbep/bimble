@@ -385,6 +385,7 @@ void app_input_done(App *a, double now);
 void input_split_row(App *a, char *o, size_t n); /* NUI4: an input's split, INPUT_SPLIT_HEAD's columns */
 void slog_present(App *a, double now);           /* NUI4: a swapchain texture acquired (the missed vblanks) */
 void app_power(char *o, size_t n);              /* NUI4: "mains" / "battery 62 %", the power profile */
+void power_take(App *a);                        /* NUI4: the power state read off the main thread, when there */
 void app_finish_frame(App *a);
 /* slog.c: the local session log */
 int slog_open(App *a);
