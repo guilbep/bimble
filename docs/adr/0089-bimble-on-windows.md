@@ -143,8 +143,11 @@ On windows-latest, 28 Nov 2026 (winapp.yml; the journal `2026-11-28-winapp.md` h
   p95, input → app work done 0.4 / 0.4 / 7.2 ms, memory peak 122 MB, GPU 36 MB. WARP is a CPU rasteriser: these are
   not a measure of a Windows machine's speed. The fixture's picture differs from the Linux reference by 0.15 % of its
   pixels (limit 6 %); the truth test finds no element missing.
-- On WARP native_app_test passes in full (89/0); native_geo (11/3) and native_pick (30/2) fail on picks right after the
-  camera moves, which pass on Linux and Metal with the Direct3D 12 paths forced: open (the journal).
+- On WARP: native_app_test 89/0, native_pick_test 32/0 (its quick-pick count is checked on hardware adapters only),
+  release_test 78/0. native_geo found a bug of every platform: a link fitted alone 2,864 km from the scene origin was
+  drawn in 171 mm f32 steps; a fit now moves the scene origin to its group when that group is more than 1 km away.
+- Lavapipe (Mesa 26) crashes in its JIT on read-only storage images (NUI3's finding): the gate's forced id-buffer path
+  says SKIP there; the product never takes that path on lavapipe (it can sample R32_UINT).
 - Sizes (0.1.0-preview.8): `bimble.exe` 7.98 MB (static: SDL 3, FreeType, brotli, ImGui, the core, the boolean kernel,
   libc++); its `.pdb` 3.6 MB, zipped 0.53 MB; the zip with both programs and the lab 5.63 MB (1.87 MB without the app).
 - The crash handler on the runner: a fault on purpose (`BIMBLE_TEST_CRASH`) is caught, the stack written to the session
