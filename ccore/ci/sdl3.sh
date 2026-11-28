@@ -29,8 +29,11 @@ kind=(-DSDL_SHARED=ON -DSDL_STATIC=OFF)
 # cross-compiling (CMAKE_TOOLCHAIN_FILE from the environment: native/windows/deps.sh)
 case $(uname -s) in MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*) kind=(-DSDL_SHARED=OFF -DSDL_STATIC=ON) ;; esac
 [[ ${SDL3_STATIC:-} == 1 ]] && kind=(-DSDL_SHARED=OFF -DSDL_STATIC=ON)
+# WINAPP: SDL3_CMAKE_ARGS, more CMake flags (winapp.yml's dxil job: -DSDL_UNIX_CONSOLE_BUILD=ON, SDL for a tool, no windows)
+extra=()
+[[ -n ${SDL3_CMAKE_ARGS:-} ]] && read -r -a extra <<< "$SDL3_CMAKE_ARGS"
 cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-    "${kind[@]}" -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF \
+    "${kind[@]}" ${extra[@]+"${extra[@]}"} -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF \
     -DSDL_X11_XTEST=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF > "$work/cmake.log" 2>&1 ||
     { tail -60 "$work/cmake.log" >&2; exit 1; }
 cmake --build "$work/build" -j "$(nproc 2> /dev/null || sysctl -n hw.ncpu)" > "$work/build.log" 2>&1 || { tail -80 "$work/build.log" >&2; exit 1; }

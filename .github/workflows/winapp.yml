@@ -179,8 +179,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (v4 on 26 Nov 2026)
-      # the packages ccore-native builds SDL 3 with (ci/sdl3.sh: its video drivers' headers)
-      - run: scripts/apt-install.sh clang cmake ninja-build pkg-config libwayland-dev libxkbcommon-dev wayland-protocols libdecor-0-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libegl1-mesa-dev libdrm-dev libgbm-dev libvulkan-dev
+      - run: scripts/apt-install.sh clang cmake ninja-build pkg-config
         timeout-minutes: 12
       - name: SDL 3 (cache; shadercross links it)
         id: sdl3
@@ -188,7 +187,10 @@ jobs:
         with:
           path: ~/.local/sdl3
           key: sdl3-winapp-dxil-${{ runner.arch }}-${{ hashFiles('ccore/ci/sdl3.sh') }}
+      # SDL for a command-line tool: no video driver needed (SDL's configure otherwise wants X11 or Wayland headers)
       - if: steps.sdl3.outputs.cache-hit != 'true'
+        env:
+          SDL3_CMAKE_ARGS: -DSDL_UNIX_CONSOLE_BUILD=ON
         run: ccore/ci/sdl3.sh ~/.local/sdl3
       - name: SDL_shadercross and DXC (cache)
         id: tools
@@ -295,8 +297,9 @@ jobs:
         with:
           path: ccore/out/native/deps
           key: native-deps-win-${{ hashFiles('ccore/native/deps.sh') }}
-      - name: native/build.sh app
+      - name: native/build.sh shaders --check, native/build.sh app
         run: |
+          ccore/native/build.sh shaders --check
           export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig
           command -v windres > /dev/null || export WINDRES=llvm-windres
           ccore/native/build.sh app 2>&1 | tee "$OUT/build.log"

@@ -42,7 +42,8 @@ done
 SH+=("face_id.frag.h|native/shaders/face.frag|-DWITH_ID" "face_id_nodiscard.frag.h|native/shaders/face.frag|-DWITH_ID -DNO_DISCARD")
 for v in face_world face_inst face_proxy; do SH+=("${v}_clip.vert.h|native/shaders/$v.vert|-DCLIP"); done
 SUMS=$(sha1_each native/shaders/*.vert native/shaders/*.frag native/shaders/*.comp native/shaders/common.glsl)
-sum_of() { echo "$SUMS" | awk -v f="$1" '$2 == f {print substr($1, 1, 16)}'; }
+# (WINAPP: MSYS2's sha1sum marks binary mode with a '*' before the name)
+sum_of() { echo "$SUMS" | awk -v f="$1" '{ n = $2; sub(/^\*/, "", n) } n == f {print substr($1, 1, 16)}'; }
 sig() { echo "/* native/build.sh shaders: $2 ${3:-(no defines)}; sha1 $(sum_of "$2") common $(sum_of native/shaders/common.glsl) */"; }
 glslc_ver() { glslc --version 2> /dev/null | head -n 1; }
 shader_make() { # out src defines -> $SG/out (or $4 a folder)
@@ -125,6 +126,15 @@ if [[ $MODE == shaders ]]; then
                 msl_make "$o" "$src" "$def" "$work" || { echo "FAIL native/build.sh shaders --check: $o does not translate to MSL" >&2; bad=1; }
                 cmp -s "$SG/$m" "$work/$m" || { echo "FAIL native/build.sh shaders --check: $SG/$m differs from what $(sc_ver) makes" >&2; bad=1; }
             fi
+            x=$(dxil_of "$o") # WINAPP: the DXIL beside them, the same rule
+            if [[ ! -f $SG/$x || "$(head -n 1 "$SG/$x")" != "$(sig "$x" "$src" "$def")" ||
+                "$(sed -n 2p "$SG/$x" | sed 's/.*; from //')" != "$(dxil_line2 "$o" | sed 's/.*; from //')" ]]; then
+                echo "FAIL native/build.sh shaders --check: $SG/$x is not made from today's $SG/$o (native/build.sh shaders --dxil, on x86_64 Linux: winapp.yml's dxil job)" >&2
+                bad=1
+            elif have_sc && have_dxc; then
+                dxil_make "$o" "$src" "$def" "$work" || { echo "FAIL native/build.sh shaders --check: $o does not compile to DXIL" >&2; bad=1; }
+                cmp -s "$SG/$x" "$work/$x" || { echo "FAIL native/build.sh shaders --check: $SG/$x differs from what $(sc_ver); $(dxc_ver) make" >&2; bad=1; }
+            fi
             if command -v glslc > /dev/null; then
                 shader_make "$o" "$src" "$def" "$work" || { echo "FAIL native/build.sh shaders --check: $src $def does not compile" >&2; bad=1; continue; }
                 if [[ "$(sed -n 2p "$SG/$o")" == "/* $(glslc_ver) */" ]]; then
@@ -135,7 +145,8 @@ if [[ $MODE == shaders ]]; then
         ((bad)) && exit 1
         command -v glslc > /dev/null || cmp_note=" (no glslc here: signatures only)"
         have_sc && msl_note=", MSL bytes compared ($(sc_ver))" || msl_note=", MSL signatures only (native/macos/shadercross.sh not built)"
-        echo "native/build.sh shaders --check: ${#SH[@]} headers and their MSL made from today's sources$cmp_note$msl_note"
+        have_sc && have_dxc && msl_note+=", DXIL bytes compared ($(dxc_ver))" || msl_note+=", DXIL signatures only (native/windows/dxc.sh: x86_64 Linux)"
+        echo "native/build.sh shaders --check: ${#SH[@]} headers and their MSL and DXIL made from today's sources$cmp_note$msl_note"
         exit 0
     fi
     if [[ ${2:-} == --msl ]]; then # MACAPP: only the MSL, from the committed SPIR-V (no glslc needed)
@@ -147,6 +158,8 @@ if [[ $MODE == shaders ]]; then
     command -v glslc > /dev/null || { echo "FAIL native/build.sh shaders: glslc (shaderc) not found (Debian/Ubuntu: apt install glslc; Arch: pacman -S shaderc)" >&2; exit 1; }
     have_sc || { echo "FAIL native/build.sh shaders: SDL_shadercross not built (native/macos/shadercross.sh: the MSL beside the SPIR-V)" >&2; exit 1; }
     for e in "${SH[@]}"; do IFS='|' read -r o src def <<< "$e"; shader_make "$o" "$src" "$def" && msl_make "$o" "$src" "$def"; done
+    if have_dxc; then for e in "${SH[@]}"; do IFS='|' read -r o src def <<< "$e"; dxil_make "$o" "$src" "$def"; done
+    else echo "native/build.sh shaders: the DXIL not made here (native/windows/dxc.sh: x86_64 Linux): run winapp.yml's dxil job and commit its headers" >&2; fi
     echo "native/build.sh shaders: ${#SH[@]} headers and their MSL in $SG ($(glslc_ver); $(sc_ver))"
     exit 0
 fi
@@ -161,6 +174,14 @@ for e in "${SH[@]}"; do
     if have_sc; then msl_make "$o" "$src" "$def"
     elif [[ $CC_OS == Darwin ]]; then echo "FAIL native/build.sh: $SG/$m is older than $SG/$o and SDL_shadercross is not built (native/macos/shadercross.sh)" >&2; exit 1
     else echo "native/build.sh: warning: $SG/$m is older than $SG/$o (the macOS build needs it: native/macos/shadercross.sh, then native/build.sh shaders)" >&2; fi
+done
+for e in "${SH[@]}"; do # WINAPP: the DXIL; the Windows build fails on a stale one (it is made on x86_64 Linux: winapp.yml)
+    IFS='|' read -r o src def <<< "$e"
+    x=$(dxil_of "$o")
+    [[ -f $SG/$x && "$(head -n 1 "$SG/$x")" == "$(sig "$x" "$src" "$def")" && "$(sed -n 2p "$SG/$x" | sed 's/.*; from //')" == "$(dxil_line2 "$o" | sed 's/.*; from //')" ]] && continue
+    if have_sc && have_dxc; then dxil_make "$o" "$src" "$def"
+    elif [[ $CC_OS == Windows ]]; then echo "FAIL native/build.sh: $SG/$x is older than $SG/$o (native/build.sh shaders --dxil on x86_64 Linux)" >&2; exit 1
+    else echo "native/build.sh: warning: $SG/$x is older than $SG/$o (the Windows build needs it: native/build.sh shaders --dxil)" >&2; fi
 done
 source ./deps.sh
 kernel_setup

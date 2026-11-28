@@ -229,7 +229,12 @@ r = await b.call("action", "manage_links", JSON.stringify({ op: "reload_all" }))
 rows = await settle(b);
 check("reload all: every link from its cache now", r.status === 200 && rows.every((m) => m.state === "ready" && m.from_cache), JSON.stringify(rows.map((m) => [m.name, m.from_cache])));
 
-// a damaged cache is not trusted
+// a damaged cache is not trusted. WINAPP: on Windows no program may truncate a file another one maps (the host reads a
+// cache in place: SIZE3), so the link is unloaded first there (its mapping closed), then the file damaged
+if (WIN) {
+  await b.call("action", "manage_links", JSON.stringify({ op: "unload", name: "c_mapped.ifc" }));
+  await settle(b);
+}
 writeFileSync(join(dir, "c_mapped.ifc.bimbleview"), "BIMBLEVW\u0001\u0000\u0000\u0000HEADÿÿÿÿÿÿÿÿ");
 r = await b.call("action", "manage_links", JSON.stringify({ op: "reload", name: "c_mapped.ifc" }));
 rows = await settle(b);
