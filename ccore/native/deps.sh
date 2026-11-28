@@ -74,7 +74,14 @@ done <<< "$SUMS"
 ((CHECK)) && { echo "native deps: checked"; exit 0; }
 # cimgui includes "./imgui/imgui.h": its submodule folder points at ours
 rmdir "$D/cimgui/imgui" 2> /dev/null || true
-[[ -e "$D/cimgui/imgui" ]] || ln -s ../imgui "$D/cimgui/imgui"
+case $(uname -s) in
+MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*)
+    # WINAPP: MSYS2's ln -s copies the folder (no symbolic link without the privilege): imgui.h is then two files and
+    # #pragma once includes it twice. A junction (no privilege needed) is the same folder.
+    [[ -e "$D/cimgui/imgui" && ! -L "$D/cimgui/imgui" ]] && rm -rf "$D/cimgui/imgui"
+    [[ -e "$D/cimgui/imgui" ]] || cmd //c mklink /J "$(cygpath -w "$PWD/$D/cimgui/imgui")" "$(cygpath -w "$PWD/$D/imgui")" > /dev/null ;;
+*) [[ -e "$D/cimgui/imgui" ]] || ln -s ../imgui "$D/cimgui/imgui" ;;
+esac
 command -v pkg-config > /dev/null && pkg-config --exists 'sdl3 >= 3.4.0' freetype2 || {
     echo "FAIL native deps: SDL3 >= 3.4.0 and FreeType 2 are needed (pkg-config sdl3 freetype2: the system's, or SDL built from source: ci/sdl3.sh)" >&2
     exit 1
