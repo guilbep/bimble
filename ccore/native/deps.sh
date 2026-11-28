@@ -79,7 +79,8 @@ MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*)
     # WINAPP: MSYS2's ln -s copies the folder (no symbolic link without the privilege): imgui.h is then two files and
     # #pragma once includes it twice. A junction (no privilege needed) is the same folder.
     [[ -e "$D/cimgui/imgui" && ! -L "$D/cimgui/imgui" ]] && rm -rf "$D/cimgui/imgui"
-    [[ -e "$D/cimgui/imgui" ]] || cmd //c mklink /J "$(cygpath -w "$PWD/$D/cimgui/imgui")" "$(cygpath -w "$PWD/$D/imgui")" > /dev/null ;;
+    # (PowerShell, not cmd's mklink: MSYS2 turns mklink's "/J" into a path)
+    [[ -e "$D/cimgui/imgui" ]] || powershell -NoProfile -Command "New-Item -ItemType Junction -Path '$(cygpath -w "$PWD/$D/cimgui/imgui")' -Target '$(cygpath -w "$PWD/$D/imgui")' | Out-Null" ;;
 *) [[ -e "$D/cimgui/imgui" ]] || ln -s ../imgui "$D/cimgui/imgui" ;;
 esac
 command -v pkg-config > /dev/null && pkg-config --exists 'sdl3 >= 3.4.0' freetype2 || {
