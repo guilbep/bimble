@@ -66,6 +66,8 @@ export interface SceneTarget {
    *  picture `tag`; `pollIds` copies it to the page once the GPU has it (true then); `idsTag` is the copy's tag. */
   readIds(tag: string): void;
   pollIds(): boolean;
+  /** VIS2: the copy and its buffer let go (the setting off, the page hidden, the model closed). */
+  dropIds(): void;
   readonly idsTag: string | null;
   readonly idsPending: boolean;
   /** VIS2: from that copy: the element (index, model) under device pixel (x, y) from the bottom left, "background", or
@@ -137,6 +139,12 @@ export function sceneTarget(gl: WebGL2RenderingContext): SceneTarget {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       if (sync) idsAsk = { sync, tag, w, h };
+    },
+    dropIds() {
+      if (!idsAsk && !idsPbo && !idsCopy) return;
+      if (idsAsk) gl.deleteSync(idsAsk.sync), idsAsk = null;
+      if (idsPbo) gl.deleteBuffer(idsPbo), idsPbo = null;
+      idsCopy = null;
     },
     pollIds() {
       const a = idsAsk;
