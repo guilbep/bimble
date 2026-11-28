@@ -83,8 +83,8 @@ Sources and conditions:
 <!-- status:end -->
 
 Not yet: the boolean kernel in wasm (the browser build cuts box and convex prism openings itself
-and draws the others uncut), Windows (its CI job and release zip are new and still allowed to
-fail), collaboration, rebar, steel. See [ROADMAP.md](ROADMAP.md).
+and draws the others uncut), a signed Windows build (the zip is unsigned and tested on a software
+GPU only), collaboration, rebar, steel. See [ROADMAP.md](ROADMAP.md).
 
 ## Try it
 
@@ -105,6 +105,12 @@ fail), collaboration, rebar, steel. See [ROADMAP.md](ROADMAP.md).
   signed ad hoc, not notarised: the first time, on macOS 15 and newer, open it, then System Settings → Privacy &
   Security → **Open Anyway** ([Apple](https://support.apple.com/en-us/102445)); on macOS 11–14, right-click → Open;
   or once in Terminal `xattr -dr com.apple.quarantine /Applications/bimble.app`. macOS 11 or newer.
+- **Windows (preview, ADR 0089):** `bimble-ccore-<version>-x86_64-windows.zip` on the same prerelease holds
+  `bimble.exe`, the native app (Direct3D 12), and `bimble-ccore.exe open model.ifc` for the lab in the browser. Unzip
+  it anywhere, nothing is installed. Windows 10 (1903) or newer, x64. It is not signed: the first time, SmartScreen says
+  "Windows protected your PC": **More info**, then **Run anyway**
+  ([Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)). Windows 11 with
+  Smart App Control on blocks unsigned programs.
 - **Homebrew:** `brew tap guilbep/bimble https://github.com/guilbep/bimble && brew install
   bimble-ccore`.
 - **For agents:** `bimble-ccore mcp model.bimble` is an MCP server over stdio (`ccore/README.md`).

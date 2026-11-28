@@ -64,7 +64,12 @@ int main(int argc, char **argv) {
     unsetenv("BIMBLE_MEM_AVAILABLE");
     uint64_t avail = pf->mem_available(pf->ctx);
     printf("mem_available: %.0f MB\n", (double)avail / 1e6);
+#if defined(__linux__) || defined(_WIN32)
     check_true("mem_available > 64 MB here", avail > ((uint64_t)64 << 20));
+#else
+    /* macOS: unknown (0) by contract (platform.h: Linux's MemAvailable, Windows' GlobalMemoryStatusEx; elsewhere 0) */
+    check_true("mem_available: 0 (unknown here) or > 64 MB", avail == 0 || avail > ((uint64_t)64 << 20));
+#endif
     setenv("BIMBLE_MEM_AVAILABLE", "123456789", 1);
     check_true("BIMBLE_MEM_AVAILABLE overrides it", pf->mem_available(pf->ctx) == 123456789u);
     check_true("write the @file", put(DIR "/mem.txt", "4242", 4) == 0);
