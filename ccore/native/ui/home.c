@@ -575,7 +575,8 @@ void perf_report(App *a, Buf *b) {
     const char *sys = "macOS", *api = "Metal"; /* MACAPP: SDL's Metal backend */
 #elif defined(_WIN32)
     /* WINAPP: SDL's Direct3D 12 backend, or its Vulkan one (SDL_GPU_DRIVER=vulkan) */
-    const char *sys = "Windows", *api = a->gpu_driver && !strcmp(a->gpu_driver, "vulkan") ? "Vulkan" : "Direct3D 12";
+    const char *drv = a->dev ? SDL_GetGPUDeviceDriver(a->dev) : NULL;
+    const char *sys = "Windows", *api = drv && !strcmp(drv, "vulkan") ? "Vulkan" : "Direct3D 12";
 #else
     const char *sys = "Linux", *api = "Vulkan";
 #endif

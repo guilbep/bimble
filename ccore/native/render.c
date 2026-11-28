@@ -862,7 +862,9 @@ SDL_GPUDevice *nv_gpu_device(const char **name, const char **driver) {
     if (!dev) return NULL;
     SDL_PropertiesID dp = SDL_GetGPUDeviceProperties(dev);
     if (name) *name = SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_NAME_STRING, "?");
-    if (driver) *driver = SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "?");
+    if (driver) *driver = SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, NULL);
+    if (driver && !*driver) *driver = SDL_GetGPUDeviceDriver(dev); /* WINAPP: Direct3D 12 gives no driver info: "direct3d12" */
+    if (driver && !*driver) *driver = "?";
     return dev;
 }
 

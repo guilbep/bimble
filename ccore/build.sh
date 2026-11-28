@@ -410,7 +410,7 @@ release() {
             "LLVM-exception) and mingw-w64's winpthreads (MIT). Their texts are in their sources at the commits native/windows/deps.sh pins." \
             > "$stage/licences/README-bimble.txt"
     fi
-    if [[ -f $stage/bimble ]]; then # NUI1: the native app's third parties, their own licence files
+    if [[ $CC_OS == Linux && -f $stage/bimble ]]; then # NUI1: the native app's third parties (WINAPP: Linux only: MSYS2's test -f finds bimble.exe for bimble)
         cp out/native/deps/imgui/LICENSE.txt "$stage/licences/DearImGui-LICENSE.txt"
         cp out/native/deps/cimgui/LICENSE "$stage/licences/cimgui-LICENSE.txt"
         cp out/native/deps/nanosvg/LICENSE.txt "$stage/licences/nanosvg-LICENSE.txt"
