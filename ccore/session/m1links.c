@@ -117,6 +117,95 @@ int cc_link_level_find(const cc_session *s, cc_str key, size_t *link) {
 
 static int link_drawn(const cc_link *k) { return k->kind && k->visible; }
 
+/* ---- NUI4: the group a fit takes ---- */
+
+/* A drawn link's box (relative to the scene origin `org`, unturned, mm): its file's header box when it is read in place and
+ * not decoded (nothing decoded for it), else its elements' bounds. 1 when it has one. */
+static int link_box(const cc_link *k, const double org[3], double lo[3], double hi[3]) {
+    if (cc_link_box_lazy(k, org, lo, hi)) return 1;
+    const cc_scene *ls = cc_link_scene(k);
+    double off[3] = {ls->origin[0] - org[0], ls->origin[1] - org[1], ls->origin[2] - org[2]};
+    for (int q = 0; q < 3; q++) lo[q] = 1e300, hi[q] = -1e300;
+    for (size_t e = 0; e < ls->nelements; e++) cc_vis_grow_d(ls, e, off, 0.0f, lo, hi);
+    return lo[0] <= hi[0] && lo[1] <= hi[1] && lo[2] <= hi[2];
+}
+static double box_gap(const double *a, const double *b) { /* the largest gap along an axis between two boxes (lo[3], hi[3]); 0 overlapping */
+    double g = 0;
+    for (int q = 0; q < 3; q++) {
+        double d = a[q] - b[3 + q] > b[q] - a[3 + q] ? a[q] - b[3 + q] : b[q] - a[3 + q];
+        if (d > g) g = d;
+    }
+    return g;
+}
+static int uf_find(int *p, int i) {
+    while (p[i] != i) p[i] = p[p[i]], i = p[i];
+    return i;
+}
+
+int cc_links_fit_group(cc_session *s, const cc_scene *sc, uint8_t *in, int *scene_in, size_t *left_out, double *far_mm) {
+    size_t n = s->nlinks;
+    if (left_out) *left_out = 0;
+    if (far_mm) *far_mm = 0;
+    if (scene_in) *scene_in = sc && sc->nelements > 0;
+    for (size_t i = 0; i < n; i++) in[i] = link_drawn(&s->links[i]);
+    static const cc_scene empty; /* no scene open (a project of links alone): the links against 0 */
+    if (!sc) sc = &empty;
+    if (n > 4096) return 0; /* a budget: past it every drawn link is in */
+    size_t m = n + 1; /* the links, then the open scene */
+    double *B = malloc(m * 6 * sizeof *B), *W = malloc(m * sizeof *W);
+    int *P = malloc(m * sizeof *P), *has = calloc(m, sizeof *has);
+    if (!B || !W || !P || !has) {
+        free(B), free(W), free(P), free(has);
+        return 0;
+    }
+    static const double zero[3] = {0, 0, 0};
+    for (size_t i = 0; i < m; i++) P[i] = (int)i, W[i] = 0;
+    for (size_t i = 0; i < n; i++) {
+        const cc_link *k = &s->links[i];
+        if (!in[i] || !link_box(k, sc->origin, B + 6 * i, B + 6 * i + 3)) continue;
+        has[i] = 1;
+        double tr = (double)cc_link_triangles(k), ne = (double)cc_link_rows(k)->nelements;
+        W[i] = (tr > ne ? tr : ne) + 1; /* triangles, else elements (the scene origin's weight, NUI3) */
+    }
+    if (sc->nelements) {
+        double *lo = B + 6 * n, *hi = lo + 3, tr = 0;
+        for (int q = 0; q < 3; q++) lo[q] = 1e300, hi[q] = -1e300;
+        for (size_t e = 0; e < sc->nelements; e++) cc_vis_grow_d(sc, e, zero, 0.0f, lo, hi), tr += cc_scene_local_mesh(sc, e)->ni / 3.0;
+        if (lo[0] <= hi[0]) has[n] = 1, W[n] = (tr > (double)sc->nelements ? tr : (double)sc->nelements) + 1;
+    }
+    for (size_t i = 0; i < m; i++) /* boxes that chain within CC_FIT_CHAIN_MM are one group */
+        for (size_t j = i + 1; has[i] && j < m; j++)
+            if (has[j] && box_gap(B + 6 * i, B + 6 * j) <= CC_FIT_CHAIN_MM) P[uf_find(P, (int)i)] = uf_find(P, (int)j);
+    double *G = calloc(m, sizeof *G);
+    int best = -1, kept = 0;
+    for (size_t i = 0; G && i < m; i++)
+        if (has[i]) G[uf_find(P, (int)i)] += W[i];
+    for (size_t i = 0; G && i < m; i++)
+        if (has[i] && (best < 0 || G[i] > G[best])) best = (int)i;
+    /* what the user is looking at wins over the weight: a selected element's group (a linked one's link, else the open scene's) */
+    if (s->link_sel >= 0 && (size_t)s->link_sel < n && has[s->link_sel]) best = uf_find(P, s->link_sel);
+    else if (s->has_primary && has[n]) best = uf_find(P, (int)n);
+    if (best >= 0) {
+        double gb[6] = {1e300, 1e300, 1e300, -1e300, -1e300, -1e300};
+        for (size_t i = 0; i < m; i++)
+            if (has[i] && uf_find(P, (int)i) == best)
+                for (int q = 0; q < 3; q++) gb[q] = B[6 * i + q] < gb[q] ? B[6 * i + q] : gb[q], gb[3 + q] = B[6 * i + 3 + q] > gb[3 + q] ? B[6 * i + 3 + q] : gb[3 + q];
+        for (size_t i = 0; i < m; i++) {
+            if (!has[i] || uf_find(P, (int)i) == best) {
+                kept += i < n ? in[i] : 0;
+                continue;
+            }
+            if (i < n) in[i] = 0;
+            else if (scene_in) *scene_in = 0;
+            if (left_out) (*left_out)++;
+            double g = box_gap(B + 6 * i, gb);
+            if (far_mm && g > *far_mm) *far_mm = g;
+        }
+    }
+    free(B), free(W), free(P), free(has), free(G);
+    return kept;
+}
+
 /* MEAS3 (ADR 0087): the box over the open scene and the drawn links when a drawn link is farther than
  * CC_VIS_FAR_MM from the open scene's origin: every element's points in its own scene's frame (f32, small),
  * moved by its link's offset in f64; the box set with its base (visibility.h). 1 when it did (the box set or
@@ -126,18 +215,47 @@ static int fit_far(cc_session *s, cc_vis *v, const cc_scene *sc) {
     for (size_t i = 0; i < s->nlinks && !far; i++) {
         const cc_link *k = &s->links[i];
         if (!link_drawn(k)) continue;
+        double blo[3], bhi[3];
+        if (cc_link_box_lazy(k, sc->origin, blo, bhi)) { /* NUI4: read in place: its header box's centre (nothing decoded) */
+            double c[3] = {(blo[0] + bhi[0]) / 2, (blo[1] + bhi[1]) / 2, (blo[2] + bhi[2]) / 2};
+            far = cc_vis_far(c);
+            continue;
+        }
         const cc_scene *ls = cc_link_scene(k);
         double off[3] = {ls->origin[0] - sc->origin[0], ls->origin[1] - sc->origin[1], ls->origin[2] - sc->origin[2]};
         far = cc_vis_far(off);
     }
     if (!far) return 0;
+    /* NUI4: only the group of links that holds most of the geometry (cc_links_fit_group): a link in a local frame thousands of
+     * km away made a box 2,500 km wide */
+    uint8_t *in = s->nlinks ? malloc(s->nlinks) : NULL;
+    int scene_in = 1;
+    if (in) cc_links_fit_group(s, sc, in, &scene_in, NULL, NULL);
     double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
     static const double zero[3] = {0, 0, 0};
-    for (size_t k = 0; k < sc->nelements; k++)
+    for (size_t k = 0; scene_in && k < sc->nelements; k++)
         if (v->reveal || !cc_vis_hidden(v, &sc->elements[k].id)) cc_vis_grow_d(sc, k, zero, v->yaw, lo, hi);
     for (size_t i = 0; i < s->nlinks; i++) {
         const cc_link *k = &s->links[i];
-        if (!link_drawn(k)) continue;
+        if (!link_drawn(k) || (in && !in[i])) continue;
+        if (v->yaw == 0.0f && !k->resident) { /* NUI4: read in place, nothing of it hidden: its header box, nothing decoded */
+            double blo[3], bhi[3];
+            int any_hidden = 0;
+            if (!v->reveal) {
+                const cc_scene *rows = cc_link_rows(k);
+                char id[22];
+                for (size_t e = 0; e < rows->nelements && !any_hidden; e++) {
+                    cc_link_id(k, e, id);
+                    cc_gid g;
+                    memcpy(g.c, id, 22);
+                    any_hidden = cc_gid_valid(id, 22) && cc_vis_hidden(v, &g);
+                }
+            }
+            if (!any_hidden && cc_link_box_lazy(k, sc->origin, blo, bhi)) {
+                for (int q = 0; q < 3; q++) lo[q] = blo[q] < lo[q] ? blo[q] : lo[q], hi[q] = bhi[q] > hi[q] ? bhi[q] : hi[q];
+                continue;
+            }
+        }
         const cc_scene *ls = cc_link_scene(k);
         double off[3] = {ls->origin[0] - sc->origin[0], ls->origin[1] - sc->origin[1], ls->origin[2] - sc->origin[2]};
         if (!(off[0] - off[0] == 0.0 && off[1] - off[1] == 0.0 && off[2] - off[2] == 0.0)) continue;
@@ -152,6 +270,7 @@ static int fit_far(cc_session *s, cc_vis *v, const cc_scene *sc) {
             cc_vis_grow_d(ls, e, off, v->yaw, lo, hi);
         }
     }
+    free(in);
     if (!(lo[0] <= hi[0] && lo[1] <= hi[1] && lo[2] <= hi[2])) return 1;
     double mn[3], mx[3];
     for (int k = 0; k < 3; k++) { /* cc_vis_fit's margin (1 mm + 1e-5 of the size) */

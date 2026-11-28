@@ -41,12 +41,60 @@ static FILE *f_log, *f_frames, *f_inputs;
 static int crash_fd = -1;
 static uint64_t written;
 static double sec_t0, next_report;
-static float sec_ms[4096], sec_in[512];
-static int sec_n, sec_n3d, sec_nin;
+static float sec_ms[4096], sec_ui[4096], sec_in[512];
+static int sec_n, sec_n3d, sec_nui, sec_nin, sec_still3d, sec_missed;
+static double last_present;
 static SDL_LogOutputFunction sdl_default_log;
 static void *sdl_default_ud;
 
 const char *slog_dir(void) { return dir; }
+
+/* NUI4: the power source and profile (a laptop on battery runs tens of percent slower: runs in two power states are not
+ * compared): "mains" / "battery 62 %" / "unknown", then the power profile (powerprofilesctl) when there is one. */
+void app_power(char *o, size_t n) {
+    snprintf(o, n, "unknown");
+#if defined(__linux__)
+    DIR *d = opendir("/sys/class/power_supply");
+    int mains = -1, cap = -1;
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[512], t[32] = "";
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (!fgets(t, sizeof t, f)) t[0] = 0;
+        fclose(f);
+        t[strcspn(t, "\n")] = 0;
+        const char *what = !strcmp(t, "Mains") ? "online" : !strcmp(t, "Battery") ? "capacity" : NULL;
+        if (!what) continue;
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/%s", e->d_name, what);
+        if ((f = fopen(p, "r"))) {
+            int v = -1;
+            if (fscanf(f, "%d", &v) == 1) {
+                if (!strcmp(t, "Mains")) mains = mains == 1 ? 1 : v;
+                else cap = v;
+            }
+            fclose(f);
+        }
+    }
+    if (d) closedir(d);
+    if (mains == 1) snprintf(o, n, "mains");
+    else if (mains == 0 && cap >= 0) snprintf(o, n, "battery %d %%", cap);
+    else if (mains == 0) snprintf(o, n, "battery");
+    else if (cap < 0) snprintf(o, n, "mains (no battery)");
+    FILE *pp = access("/usr/bin/powerprofilesctl", X_OK) == 0 ? popen("/usr/bin/powerprofilesctl get 2>/dev/null", "r") : NULL;
+    if (pp) {
+        char prof[48] = "";
+        if (fgets(prof, sizeof prof, pp)) {
+            prof[strcspn(prof, "\n")] = 0;
+            size_t k = strlen(o);
+            if (prof[0] && k + 20 < n) snprintf(o + k, n - k, ", profile %s", prof);
+        }
+        pclose(pp);
+    }
+#endif
+}
 
 static int base_dir(char *out, size_t n) {
     const char *e = getenv("BIMBLE_LOG_DIR");
@@ -267,8 +315,11 @@ int slog_open(App *a) {
     sigemptyset(&sa.sa_mask);
     int sigs[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE};
     for (size_t i = 0; i < sizeof sigs / sizeof *sigs; i++) sigaction(sigs[i], &sa, NULL);
-    static const char FH[] = "t_s,frames,frames_3d,frame_ms_median,frame_ms_p95,frame_ms_max,input_ms_median,input_ms_max,triangles,draws,tiles,gpu_mb,rss_mb,state\n",
-                      IH[] = "t_s,what,app_ms,frame_ms\n";
+    /* NUI4: frame_ms_* over the 3D frames only (the frames of the UI alone, idle redraws among them: ui_*), the 3D still frames
+     * counted apart, the vblanks missed while moving (a swapchain image later than the display's period) */
+    static const char FH[] = "t_s,frames,frames_3d,frame_ms_median,frame_ms_p95,frame_ms_max,input_ms_median,input_ms_max,triangles,draws,tiles,gpu_mb,rss_mb,state,"
+                             "frames_ui,ui_ms_median,ui_ms_max,frames_3d_still,missed_vblanks\n",
+                      IH[] = "t_s,what,app_ms,frame_ms," INPUT_SPLIT_HEAD "\n";
     if (f_frames) out(f_frames, FH, sizeof FH - 1); /* the header's newline (it was cut: the first row glued to it) */
     if (f_inputs) out(f_inputs, IH, sizeof IH - 1);
     uintptr_t eb = 0;
@@ -281,6 +332,7 @@ int slog_open(App *a) {
     slog("bimble %s (native), build id %s, pid %d, executable base 0x%lx (crash addresses are relative to it: native/symbolize.sh); SDL %d.%d.%d (%s)",
          CC_RELEASE_VERSION, build_id[0] ? build_id : "none", (int)getpid(), (unsigned long)eb, SDL_VERSIONNUM_MAJOR(sv), SDL_VERSIONNUM_MINOR(sv), SDL_VERSIONNUM_MICRO(sv), SDL_GetRevision());
     slog("this log stays on this machine (%s); it names the files opened", dir);
+    slog("power: %s (compare runs in one power state only)", a->power[0] ? a->power : "unknown");
     sec_t0 = app_now(), next_report = sec_t0 + 10000;
     return 1;
 }
@@ -306,21 +358,35 @@ void slog_report(App *a, const char *name) {
     buf_free(&b);
 }
 
+/* NUI4: a swapchain image acquired: while the picture moves (frames back to back), each display period past the first is a
+ * vblank missed */
+void slog_present(App *a, double now) {
+    if (a->refresh_hz > 1 && last_present > 0 && (a->moving || a->anim_on)) {
+        double period = 1000.0 / a->refresh_hz, k = (now - last_present) / period;
+        int miss = (int)(k + 0.5) - 1;
+        if (miss > 0 && miss < 120) a->missed_vbl += (uint64_t)miss, sec_missed += miss;
+    }
+    if (a->moving || a->anim_on) a->presents_moving++;
+    last_present = now;
+}
+
 void slog_frame(App *a, double now, int drew3d, double frame_ms) {
     if (!f_log) return;
-    if (sec_n < 4096) sec_ms[sec_n] = (float)frame_ms;
-    sec_n++, sec_n3d += drew3d;
+    if (drew3d && sec_n3d < 4096) sec_ms[sec_n3d] = (float)frame_ms;
+    if (!drew3d && sec_nui < 4096) sec_ui[sec_nui] = (float)frame_ms;
+    sec_n++, sec_n3d += drew3d, sec_nui += !drew3d, sec_still3d += drew3d && !a->moving;
     if (now - sec_t0 >= 1000) {
-        int n = sec_n < 4096 ? sec_n : 4096;
-        double m, p, x, im, ip, ix;
-        pct(sec_ms, n, &m, &p, &x), pct(sec_in, sec_nin < 512 ? sec_nin : 512, &im, &ip, &ix);
+        double m, p, x, im, ip, ix, um, up, ux;
+        pct(sec_ms, sec_n3d < 4096 ? sec_n3d : 4096, &m, &p, &x), pct(sec_in, sec_nin < 512 ? sec_nin : 512, &im, &ip, &ix);
+        pct(sec_ui, sec_nui < 4096 ? sec_nui : 4096, &um, &up, &ux);
         nv_render_stats st = nv_render_get_stats(a->r);
         uint64_t rss = app_rss(NULL);
-        char row[400];
-        int k = snprintf(row, sizeof row, "%.0f,%d,%d,%.2f,%.2f,%.2f,%.1f,%.1f,%llu,%u,%u,%.1f,%.1f,%s\n", (now - a->t_start) / 1000, sec_n, sec_n3d, m, p, x, im, ix,
-                         (unsigned long long)st.tris, st.draws, st.tiles, st.gpu_bytes / 1048576.0, rss / 1048576.0, a->moving ? "moving" : "still");
+        char row[480];
+        int k = snprintf(row, sizeof row, "%.0f,%d,%d,%.2f,%.2f,%.2f,%.1f,%.1f,%llu,%u,%u,%.1f,%.1f,%s,%d,%.2f,%.2f,%d,%d\n", (now - a->t_start) / 1000, sec_n, sec_n3d, m, p, x, im, ix,
+                         (unsigned long long)st.tris, st.draws, st.tiles, st.gpu_bytes / 1048576.0, rss / 1048576.0, a->moving ? "moving" : "still", sec_nui, um, ux,
+                         sec_still3d, sec_missed);
         out(f_frames, row, (size_t)k);
-        sec_n = sec_n3d = sec_nin = 0, sec_t0 = now;
+        sec_n = sec_n3d = sec_nui = sec_nin = sec_still3d = sec_missed = 0, sec_t0 = now;
     }
     if (now >= next_report) next_report = now + 10000, slog_report(a, "report.txt");
 }
@@ -329,8 +395,9 @@ void slog_input(App *a, const char *what, double app_ms, double ms) {
     if (!f_log) return;
     if (sec_nin < 512) sec_in[sec_nin++] = (float)ms;
     if (ms > 100 && f_inputs) {
-        char row[200];
-        int k = snprintf(row, sizeof row, "%.1f,%s,%.1f,%.1f\n", (app_now() - a->t_start) / 1000, what, app_ms, ms);
+        char row[480], sp[300];
+        input_split_row(a, sp, sizeof sp);
+        int k = snprintf(row, sizeof row, "%.1f,%s,%.1f,%.1f,%s\n", (a->input_t - a->t_start) / 1000, what, app_ms, ms, sp);
         out(f_inputs, row, (size_t)k);
     }
 }

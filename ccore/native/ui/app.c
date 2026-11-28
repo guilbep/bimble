@@ -27,6 +27,7 @@
 #include "host.h"
 #include "links.h"
 #include "settings_file.h"
+#include "tiles.h"
 #ifdef __APPLE__
 #include "mac.h"
 #endif
@@ -41,6 +42,31 @@
 
 double app_now(void) { return nv_now_ms(); }
 static double sdl_base; /* app_now() - SDL ticks: an event's own time on our clock */
+
+/* NUI4: the main thread's blocked intervals (a fence, the swapchain, asleep waiting for events), the last 32: an input's wait
+ * before its frame is split by them (InQueue) */
+enum { BLK_FENCE, BLK_ACQUIRE, BLK_SLEEP };
+static struct { double t0, t1; int kind; } blk[32];
+static unsigned nblk;
+static void blk_add(int kind, double t0, double t1) {
+    if (t1 - t0 < 0.05) return;
+    blk[nblk % 32].t0 = t0, blk[nblk % 32].t1 = t1, blk[nblk % 32].kind = kind, nblk++;
+}
+static double blk_overlap(int kind, double a, double b) {
+    double s = 0;
+    for (unsigned i = 0; i < 32 && i < nblk; i++)
+        if (blk[i].kind == kind) {
+            double lo = blk[i].t0 > a ? blk[i].t0 : a, hi = blk[i].t1 < b ? blk[i].t1 : b;
+            if (hi > lo) s += hi - lo;
+        }
+    return s;
+}
+/* a fence waited for by the main thread, the wait logged as blocked */
+static void wait_fence(App *a, SDL_GPUFence *f) {
+    double t = app_now();
+    SDL_WaitForGPUFences(a->dev, true, &f, 1);
+    blk_add(BLK_FENCE, t, app_now());
+}
 
 uint64_t app_rss(uint64_t *peak) {
 #ifdef __APPLE__
@@ -62,6 +88,8 @@ uint64_t app_rss(uint64_t *peak) {
 void app_fit(App *a) {
     double lo[3], hi[3];
     if (!scene_box(a, lo, hi)) return;
+    a->fit_t = app_now(); /* NUI4: a link left out is said in the status line */
+    if (a->fit_left) slog("fit: %d link%s far away not in the fit (%.0f km)", a->fit_left, a->fit_left > 1 ? "s" : "", a->fit_far_mm / 1e6);
     int ortho = a->cam.ortho;
     double yaw = a->cam.yaw, pitch = a->cam.pitch;
     nv_cam_fit_box(&a->cam, lo, hi);
@@ -69,10 +97,19 @@ void app_fit(App *a) {
     a->dirty = 1;
 }
 
+/* NUI4 pick_quick: the id target answers a pick only when it holds what a full frame drawn now would: the last 3D frame is
+ * done (none on the GPU), was a complete still frame (no moving budget, no tile stood in for by an ancestor, none wanted),
+ * drawn at this camera and size, and nothing changed since (no 3D frame asked: hide, isolate, the section box, a colour) */
+static int quick_pick_ok(App *a) {
+    return nset_num("pick_quick", 1) != 0 && a->drew_once && a->qpick_ok && !a->dirty && !a->moving && !a->anim_on && !a->truth &&
+           !(a->pend.f && a->pend.drew3d) && !memcmp(&a->qpick_cam, &a->cam, sizeof a->cam);
+}
+
 void app_pick_at(App *a, float x, float y) {
     a->pick_pending = 1;
     a->pick_x = (int)((x - a->vx) / a->vw * a->vpw), a->pick_y = (int)((y - a->vy) / a->vh * a->vph);
-    a->dirty = 1;
+    /* NUI4: no 3D frame drawn again for it: the id target of the last frame answers (pick_quick, on) */
+    if (!quick_pick_ok(a)) a->dirty = 1;
 }
 
 static void input_start(App *a, const SDL_Event *ev, const char *what) {
@@ -81,6 +118,10 @@ static void input_start(App *a, const SDL_Event *ev, const char *what) {
     double now = app_now();
     a->input_t = t > now || t < now - 1000 ? now : t;
     snprintf(a->input_what, sizeof a->input_what, "%s", what);
+    InQueue *q = &a->in_q; /* NUI4: where the main thread was between the event and now */
+    memset(q, 0, sizeof *q);
+    q->t_poll = now;
+    q->q_fence = blk_overlap(BLK_FENCE, a->input_t, now), q->q_acquire = blk_overlap(BLK_ACQUIRE, a->input_t, now), q->q_sleep = blk_overlap(BLK_SLEEP, a->input_t, now);
 }
 
 /* ---- the 3D view's input ---- */
@@ -120,7 +161,7 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
             input_start(a, ev, a->measure_on ? "measure click" : "pick");
             if (a->measure_on) tool_measure_input(a, ev->button.x, ev->button.y, 1);
             else app_pick_at(a, ev->button.x, ev->button.y), a->pick_add = (SDL_GetModState() & NV_KMOD_ADD) != 0 || a->drive_ctrl, a->drive_ctrl = 0;
-            a->dirty = 1;
+            if (a->measure_on) a->dirty = 1; /* NUI4: a pick decides itself (app_pick_at: the id target may answer it) */
         } else if (a->drag == 3 && !a->drag_moved) { /* a right click: the context menu (the element under it picked first) */
             input_start(a, ev, "context menu");
             app_pick_at(a, ev->button.x, ev->button.y);
@@ -418,12 +459,14 @@ static int truth_compare(App *a) {
 /* ---- one frame: the 3D (when dirty), then the UI over the whole window, one command buffer ---- */
 static void frame(App *a) {
     double t0 = app_now();
+    if (a->input_t && !a->in_q.t_frame) a->in_q.t_frame = t0; /* NUI4: the input's frame started */
     if (a->screen_kind == SCR_OPENING) opening_tick(a);
     desk_tick(a); /* NUI3: the system dialog's answer, the title */
     core_poll(a);
     core_refresh(a);
     if (a->screen_kind == SCR_MAIN) {
         a->measure_on = jb(action_row(a, "measure"), "pressed");
+        anim_tick(a); /* NUI4 */
         scene_tick(a);
     }
     /* NUI2: the target of THIS frame first (the swapchain's texture: on Wayland with fractional scaling or a tiling
@@ -436,7 +479,11 @@ static void frame(App *a) {
     SDL_GPUTexture *sw = NULL;
     Uint32 sw_w = 0, sw_h = 0;
     if (!a->offscreen) {
-        if (!SDL_WaitAndAcquireGPUSwapchainTexture(cmd, a->win, &sw, &sw_w, &sw_h)) {
+        double ta = app_now();
+        int got = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, a->win, &sw, &sw_w, &sw_h);
+        blk_add(BLK_ACQUIRE, ta, app_now());
+        if (sw) slog_present(a, app_now()); /* NUI4: missed vblanks */
+        if (!got) {
             static int said;
             if (said++ < 20) slog("no swapchain texture: %s", SDL_GetError());
         }
@@ -460,7 +507,7 @@ static void frame(App *a) {
     if (a->vh < 8) a->vh = 8;
     float px = (float)a->pw / (float)a->lw;
     uint32_t vpw = (uint32_t)(a->vw * px), vph = (uint32_t)(a->vh * px);
-    if (vpw != a->vpw || vph != a->vph) a->vpw = vpw, a->vph = vph, nv_render_targets(a->r, vpw, vph), a->dirty = 1;
+    if (vpw != a->vpw || vph != a->vph) a->vpw = vpw, a->vph = vph, nv_render_targets(a->r, vpw, vph), a->dirty = 1, a->drew_once = 0;
     nui_backend_new_frame();
     { /* ImGui's display from the same numbers (its backend reads the window, which may be a frame ahead) */
         ImGuiIO *io = igGetIO_Nil();
@@ -517,14 +564,16 @@ static void frame(App *a) {
     a->st_ui = t_ui - t_acq;
     a->ui_ms = t_ui - t0;
     a->t_ui_done = t_ui;
-    int drew3d = 0, pick = a->pick_pending;
+    int drew3d = 0, pick = a->pick_pending, qpick = 0;
     /* NUI3: tiles arriving (or wanted) draw again only when no 3D frame is left on the GPU (pace_tiles): such frames never
      * queue behind each other (a still frame's time is its own, not two frames'), and an input finds the GPU free */
     if (a->dirty_tiles && !a->dirty) {
         if (a->pend.f && SDL_QueryGPUFence(a->dev, a->pend.f)) app_finish_frame(a);
         if (!a->pace_tiles || !a->pend.f) a->dirty = 1, a->dirty_tiles = 0;
     } else if (a->dirty) a->dirty_tiles = 0;
-    if ((a->dirty || pick) && a->show == SHOW_VIEW && a->screen_kind == SCR_MAIN && a->r) {
+    if (pick && quick_pick_ok(a) && a->show == SHOW_VIEW && a->screen_kind == SCR_MAIN && a->r)
+        qpick = nv_render_pick_now(a->r, cmd, a->pick_x, a->pick_y); /* NUI4: the ids as the last frame left them */
+    if ((a->dirty || (pick && !qpick)) && a->show == SHOW_VIEW && a->screen_kind == SCR_MAIN && a->r) {
         int mv = a->moving && a->adaptive && a->moving_fps > 0;
         float cut = mv ? (a->cut_live > a->still_cut ? a->cut_live : a->still_cut) : a->still_cut;
         nv_render_set_cut(a->r, cut);
@@ -549,8 +598,9 @@ static void frame(App *a) {
         nv_render_record(a->r, cmd, &a->cam, pick, a->pick_x, a->pick_y);
         if (a->truth && a->use_tiles) truth_grab(a, cmd, 1);
         else if (a->correct_mode) truth_grab(a, cmd, 0); /* NUI3: the elements this frame shows (the first correct picture) */
-        drew3d = 1, a->dirty = 0;
+        drew3d = 1, a->dirty = 0, a->drew_once = 1;
     }
+    uint64_t tris3d = drew3d ? nv_render_get_stats(a->r).tris : 0;
     double t_rec = app_now();
     a->st_rec3d = t_rec - t_ui;
     ImVec4 bgc = col4(C_CREAM);
@@ -575,18 +625,29 @@ static void frame(App *a) {
         a->frames++;
         return;
     }
+    /* NUI4: this frame's stages kept before the previous frame's numbers overwrite them (frame_done): every frame logged
+     * the stages of the frame before it, so a frame skipping a stage repeated stale values (MACAPP's finding) */
+    double st_now[5] = {a->st_logic, a->st_acquire, a->st_ui, a->st_rec3d, a->st_recui};
+    double fw = 0;
     if (a->pend.f) {
-        SDL_WaitForGPUFences(a->dev, true, &a->pend.f, 1), SDL_ReleaseGPUFence(a->dev, a->pend.f), a->pend.f = NULL;
+        double tw = app_now();
+        wait_fence(a, a->pend.f), SDL_ReleaseGPUFence(a->dev, a->pend.f), a->pend.f = NULL;
+        fw = app_now() - tw;
         frame_done(a, &a->pend, app_now());
     }
+    double t_sub = app_now();
     Pend cur = {SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), drew3d, pick && drew3d, a->moving, t_ui, t_recui, a->input_t, "", a->pick_add};
-    if (pick && drew3d) a->pick_pending = 0, a->pick_add = 0; /* the pick is this frame's (answered when it is done) */
+    if (pick && (drew3d || qpick)) a->pick_pending = 0, a->pick_add = 0; /* the pick is this frame's (answered when it is done) */
+    cur.qpick = qpick, cur.pick = pick && (drew3d || qpick);
+    cur.cam = a->cam, cur.full = drew3d && !(a->moving && a->adaptive && a->moving_fps > 0) && !a->ramp_budget;
     snprintf(cur.input_what, sizeof cur.input_what, "%s", a->input_what);
-    cur.st[0] = a->st_logic, cur.st[1] = a->st_acquire, cur.st[2] = a->st_ui, cur.st[3] = a->st_rec3d, cur.st[4] = a->st_recui;
+    memcpy(cur.st, st_now, sizeof cur.st);
+    cur.t0 = a->in_q.t_frame ? a->in_q.t_frame : t0, cur.t_submit = t_sub, cur.fence_wait = fw, cur.iq = a->in_q, cur.tris = tris3d;
     a->input_t = 0;
+    memset(&a->in_q, 0, sizeof a->in_q);
     if (a->in_flight > 1 && !a->truth && cur.f && !a->quit) a->pend = cur;
     else {
-        if (cur.f) SDL_WaitForGPUFences(a->dev, true, &cur.f, 1), SDL_ReleaseGPUFence(a->dev, cur.f);
+        if (cur.f) wait_fence(a, cur.f), SDL_ReleaseGPUFence(a->dev, cur.f);
         cur.f = NULL;
         frame_done(a, &cur, app_now());
     }
@@ -604,6 +665,7 @@ static void frame_done(App *a, Pend *p, double t1) {
     static double last3d_done;
     a->interval_ms = drew3d && last3d_done ? t1 - last3d_done : 0; /* the time between two 3D frames shown (the rate) */
     if (drew3d) last3d_done = t1;
+    if (!drew3d) a->ring_ui[a->nui++ % 2048] = (float)a->gpu_ms; /* NUI4: frames of the UI alone (idle redraws among them), apart */
     if (drew3d) {
         a->last3d_ms = a->frame_ms;
         if (p->moving) a->ring_move[a->nmove++ % 2048] = (float)a->frame_ms;
@@ -621,6 +683,10 @@ static void frame_done(App *a, Pend *p, double t1) {
     if (drew3d) {
         uint32_t picked = 0;
         nv_render_collect(a->r, pick ? &picked : NULL);
+        { /* NUI4: may its ids answer a pick later (quick_pick_ok)? */
+            nv_render_stats rs = nv_render_get_stats(a->r);
+            a->qpick_ok = p->full && nv_tiles_standins_done() == 0 && rs.wanted == 0 && !rs.budget_full && rs.proxies == 0, a->qpick_cam = p->cam;
+        }
         a->truth_missing = a->truth && a->use_tiles ? truth_compare(a) : -1;
         if (a->correct_mode && !a->truth) correct_check(a, t1);
         if (p->moving && a->adaptive && a->moving_fps > 0 && a->use_tiles) { /* the moving budget's triangles (the walker's) */
@@ -629,21 +695,40 @@ static void frame_done(App *a, Pend *p, double t1) {
             if (cost > target * 0.75) a->tri_live = drawn * 7 / 10 > 500000 ? drawn * 7 / 10 : 500000;
             else if (cost < target * 0.45 && a->tri_live) a->tri_live = a->tri_live * 3 / 2 > drawn * 4 ? 0 : a->tri_live * 3 / 2;
         } else if (!a->moving) a->tri_live = 0;
-        if (pick) {
+        if (pick && !p->qpick) {
             if (p->pick_add) { if (picked > NV_ELEM0) core_select_add(a, picked); } /* Ctrl-click (on nothing: the selection kept) */
             else core_select(a, picked > NV_ELEM0 ? picked : 0);
         }
         /* the first picture: something drawn, or nothing left to draw (an empty model) */
         if (!a->t_first_picture && (nv_render_nparts(a->r) > 0 || nv_render_get_stats(a->r).tiles > 0 || scene_complete(a))) a->t_first_picture = t1; /* NUI2: a tile drawn counts */
     }
+    if (pick && p->qpick) { /* NUI4: the quick pick's answer */
+        uint32_t picked = nv_render_pick_read(a->r);
+        a->nqpick++;
+        if (p->pick_add) { if (picked > NV_ELEM0) core_select_add(a, picked); }
+        else core_select(a, picked > NV_ELEM0 ? picked : 0);
+    }
     if (a->screen_kind == SCR_MAIN && !a->t_complete && a->t_first_picture && scene_complete(a)) a->t_complete = t1;
     if (p->input_t) {
-        double keep = a->input_t;
+        double keep = a->input_t, keep_ui = a->t_ui_done;
         char kw[48];
         snprintf(kw, sizeof kw, "%s", a->input_what);
         a->input_t = p->input_t, snprintf(a->input_what, sizeof a->input_what, "%s", p->input_what);
+        /* NUI4: the input's own frame's UI built (t_ui_done was the frame being recorded now: with two frames in flight that
+         * one's acquire and the GPU's wait counted as the app's work) and its split */
+        a->t_ui_done = p->t_ui;
+        const InQueue *q = &p->iq;
+        double tp = q->t_poll ? q->t_poll : p->input_t, before = tp - p->input_t;
+        double *x = a->in_split;
+        x[0] = p->t0 - p->input_t;
+        x[1] = q->q_fence, x[2] = q->q_acquire, x[3] = q->q_sleep;
+        x[4] = before - q->q_fence - q->q_acquire - q->q_sleep;
+        if (x[4] < 0) x[4] = 0;
+        x[5] = p->t0 - tp > 0 ? p->t0 - tp : 0; /* the handler and the other events polled with it */
+        x[6] = p->st[0] + p->st[2], x[7] = p->st[1], x[8] = p->st[3] + p->st[4], x[9] = p->fence_wait, x[10] = t1 - p->t_submit, x[11] = (double)p->tris;
+        a->in_kind = drew3d ? (p->moving ? 2 : 1) : 0;
         app_input_done(a, t1);
-        a->input_t = keep, snprintf(a->input_what, sizeof a->input_what, "%s", kw);
+        a->input_t = keep, a->t_ui_done = keep_ui, snprintf(a->input_what, sizeof a->input_what, "%s", kw);
     }
     drive_frame(a, t1, drew3d);
     slog_frame(a, t1, drew3d, drew3d ? a->frame_ms : a->gpu_ms);
@@ -660,7 +745,7 @@ static void frame_done(App *a, Pend *p, double t1) {
 /* the frame in flight finished (before a shot, a script's expectation, the exit) */
 void app_finish_frame(App *a) {
     if (!a->pend.f) return;
-    SDL_WaitForGPUFences(a->dev, true, &a->pend.f, 1), SDL_ReleaseGPUFence(a->dev, a->pend.f), a->pend.f = NULL;
+    wait_fence(a, a->pend.f), SDL_ReleaseGPUFence(a->dev, a->pend.f), a->pend.f = NULL;
     frame_done(a, &a->pend, app_now());
 }
 
@@ -837,6 +922,8 @@ int main(int argc, char **argv) {
         if (mb && *mb) a->ses->link_mesh_budget = strtoull(mb, NULL, 10) << 20;
         const char *nl = getenv("BIMBLE_NATIVE_LOADERS");
         if (nl && *nl) loaders = atoi(nl);
+        const char *tl = getenv("BIMBLE_TILES"); /* NUI4: the pyramids' bake settings, as bimble-ccore's (host/main.c): "shell=0" */
+        if (tl && *tl) cc_tiles_opts_parse(&a->ses->tiles_opts, tl);
     }
     cc_host_fs_init();
     if (config_dir(a->config_dir, sizeof a->config_dir, conf)) {
@@ -871,6 +958,7 @@ int main(int argc, char **argv) {
     { /* the local session log: on in a window unless session_log is false; offscreen only when BIMBLE_LOG_DIR is set */
         const char *ld = getenv("BIMBLE_LOG_DIR");
         a->session_log = (int)nset_num("session_log", a->offscreen ? (ld && *ld) : 1);
+        app_power(a->power, sizeof a->power); /* NUI4 */
         slog_open(a);
     }
     slog_sdl_hooks(a);
@@ -915,6 +1003,11 @@ int main(int argc, char **argv) {
                 slog("mailbox refused too: %s (the default present mode)", SDL_GetError());
         }
         SDL_SetGPUAllowedFramesInFlight(a->dev, 2);
+        { /* NUI4: the display's rate (vsync presents at it: frames are counted in vblanks missed, not only in ms) */
+            const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(a->win));
+            a->refresh_hz = dm ? dm->refresh_rate : 0;
+            slog("display: %s, %dx%d at %.2f Hz", SDL_GetDisplayName(SDL_GetDisplayForWindow(a->win)) ? SDL_GetDisplayName(SDL_GetDisplayForWindow(a->win)) : "?", dm ? dm->w : 0, dm ? dm->h : 0, a->refresh_hz);
+        }
         slog("present: %s (vsync: the swapchain's acquire waits for the display; the acquire is its own stage in frames.csv)",
              SDL_WindowSupportsGPUPresentMode(a->dev, a->win, SDL_GPU_PRESENTMODE_VSYNC) ? "vsync" : "the driver's default");
     }
@@ -968,9 +1061,11 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&ev)) {
             had = 1;
             if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+            double th = app_now();
             nui_backend_event(&ev);
             ImGuiIO *io = igGetIO_Nil();
             view_input(a, &ev, io->WantCaptureMouse && !a->drag && ev.type != SDL_EVENT_MOUSE_BUTTON_UP);
+            if (a->input_t && a->in_q.t_poll >= th) a->in_q.handler += app_now() - th; /* NUI4: the event's own handler */
             if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
                 /* the sizes come from the next swapchain texture (app_target), not from the event */
                 slog("window event %u: %d x %d", (unsigned)ev.type, (int)ev.window.data1, (int)ev.window.data2);
@@ -978,16 +1073,22 @@ int main(int argc, char **argv) {
             }
         }
         /* idle: wait for an event; loading (the open, a conversion, the loader): poll every few ms */
-        int busy = a->dirty || a->moving || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f);
+        int busy = a->dirty || a->moving || a->anim_on || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f);
         int loading = a->screen_kind == SCR_OPENING || nv_loader_busy(a->loader) || a->links_busy;
         if (!had && !busy && n > 2) {
-            if (!a->offscreen) SDL_WaitEventTimeout(NULL, a->dirty_tiles ? 2 : loading ? 8 : 100);
+            /* NUI4: a frame still on the GPU is looked at every 2 ms (its fence seen when it passes: its time, its pick), not
+             * after a 100 ms sleep (the still frames' "frame ms" was the idle tick's) */
+            double ts = app_now();
+            if (!a->offscreen) SDL_WaitEventTimeout(NULL, a->pend.f || a->dirty_tiles ? 2 : loading ? 8 : 100);
             else SDL_Delay(a->steps ? 1 : 4);
+            blk_add(BLK_SLEEP, ts, app_now());
         }
         /* NUI3: nothing new while a 3D frame is on the GPU: no frame of the UI alone queued behind it (they flooded the
          * GPU's queue: a still frame waited behind them) */
         if (a->pace_tiles && !had && !a->dirty && !a->pick_pending && a->pend.f && a->pend.drew3d && !SDL_QueryGPUFence(a->dev, a->pend.f)) {
+            double tz = app_now();
             SDL_Delay(1);
+            blk_add(BLK_FENCE, tz, app_now());
             continue;
         }
         frame(a);

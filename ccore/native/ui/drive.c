@@ -27,6 +27,9 @@
  *   box_numbers x0 y0 z0 x1 y1 z1 | expect_box_top m   NUI3: the section box by numbers (metres, the project's frame)
  *   ids_ref | tiles_reset                           NUI3: the elements a frame shows kept; every tile released, then each
  *                                                   frame until they all show again ("drive: correct: ... ms")
+ *   cube face|home|fit                              NUI4: a click on the view cube (the face nearest the eye), Home, Fit all
+ *   fit_far | expect_fit_left n                     NUI4: the far link left out of the fit fitted alone / links left out
+ *   log_pick                                        NUI4: "drive: pick <id> <link> quick <n>" (the quick picks so far)
  *   quit
  * Out: <dir>/frames.csv (t_ms, kind, frame_ms, ui_ms, triangles, draws), inputs.csv (t_ms, what,
  * app_ms: event -> the frame's UI and core work done, frame_ms: event -> that frame's GPU fence),
@@ -103,7 +106,7 @@ int drive_setup(App *a) {
     a->mlog = fopen(pth, "w");
     if (!a->flog || !a->ilog || !a->mlog) { fprintf(stderr, "bimble: cannot write in %s\n", a->out_dir ? a->out_dir : "."); return -1; }
     fprintf(a->flog, "t_ms,kind,frame_ms,ui_ms,triangles,draws,tiles,logic_ms,acquire_ms,uibuild_ms,rec3d_ms,recui_ms,gpu_ms,missing,ties,missing_small,interval_ms\n");
-    fprintf(a->ilog, "t_ms,what,app_ms,frame_ms\n");
+    fprintf(a->ilog, "t_ms,what,app_ms,frame_ms," INPUT_SPLIT_HEAD "\n");
     fprintf(a->mlog, "t_ms,rss_mb,gpu_mb\n");
     if (a->preset) {
         if (strcmp(a->preset, "orbit-zoom")) { fprintf(stderr, "bimble: preset %s unknown (orbit-zoom)\n", a->preset); return -1; }
@@ -165,6 +168,7 @@ static int run_step(App *a, Step *s, double now) {
     const char *op = s->op, *arg = s->arg;
     float fx = 0, fy = 0, fx1 = 0, fy1 = 0, x, y;
     double ms = 0;
+    if (a->anim_on && (strstr(op, "click") || !strcmp(op, "box_handle") || !strncmp(op, "expect", 6) || !strcmp(op, "shot"))) return 0; /* NUI4: after a camera's move */
     if (!strcmp(op, "wait")) {
         if (!strcmp(arg, "complete")) return a->screen_kind == SCR_MAIN && a->t_complete > 0;
         return now - step_t0 >= atof(arg);
@@ -210,6 +214,27 @@ static int run_step(App *a, Step *s, double now) {
             }
         }
         return 0;
+    }
+    if (!strcmp(op, "fit_far")) { fit_far_alone(a); return 1; } /* NUI4: the status line's click */
+    if (!strcmp(op, "expect_fit_left")) { /* NUI4: expect_fit_left n: links left out of the last fit */
+        char w2[400];
+        const char *nm = "-";
+        for (int i = 0; i < a->nlinks; i++) if (a->links_s[i].uid + 1 == a->fit_far_uid) nm = a->links_s[i].name;
+        snprintf(w2, sizeof w2, "%d links left out of the fit (got %d, the farthest %.0f km; left out: %s)", atoi(arg), a->fit_left, a->fit_far_mm / 1e6, nm);
+        expect(a, a->fit_left == atoi(arg), w2);
+        return 1;
+    }
+    if (!strcmp(op, "log_pick")) { /* NUI4: the selection and the quick picks so far (native_pick_test compares runs) */
+        fprintf(stderr, "drive: pick %s %s quick %d%s%s\n", a->selected ? a->sel_id : "none", a->sel_link[0] ? a->sel_link : "-", a->nqpick, *arg ? " " : "", arg);
+        return 1;
+    }
+    if (!strcmp(op, "cube")) { /* NUI4: cube face|home|fit: a click on the view cube (its face nearest the eye) or the button under it */
+        float s0 = a->scale, R = 34 * s0, cx = a->vx + a->vw - 60 * s0, cy = a->vy + 60 * s0;
+        float by = !strcmp(arg, "home") ? cy + R * 1.4f + 22 * s0 : !strcmp(arg, "fit") ? cy + R * 1.4f + 62 * s0 : cy;
+        push_mouse(a, SDL_EVENT_MOUSE_MOTION, cx, by, 0, 0);
+        push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, cx, by, 0, SDL_BUTTON_LEFT);
+        push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, cx, by, 0, SDL_BUTTON_LEFT);
+        return 1;
     }
     if (!strcmp(op, "box_handle")) { /* box_handle <face 0..5> <dx px> <dy px> <ms>: a held drag of that face's handle, found where it is drawn */
         int f = 0;
@@ -578,12 +603,24 @@ void drive_frame(App *a, double now, int drew3d) {
     }
 }
 
+/* NUI4: the input's split (InQueue, ui.h) as CSV columns (INPUT_SPLIT_HEAD) */
+void input_split_row(App *a, char *o, size_t n) {
+    const double *x = a->in_split;
+    static const char *const K[3] = {"ui", "still", "moving"};
+    snprintf(o, n, "%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%s,%.0f", x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10],
+             K[a->in_kind < 0 || a->in_kind > 2 ? 0 : a->in_kind], x[11]);
+}
+
 /* An input answered: event -> the frame's fence; the slowest kept for the Performance panel. */
 void app_input_done(App *a, double now) {
     double ms = now - a->input_t, app_ms = a->t_ui_done - a->input_t;
     if (app_ms < 0) app_ms = 0;
-    if (a->ilog) fprintf(a->ilog, "%.1f,%s,%.3f,%.3f\n", a->input_t - a->t_start, a->input_what, app_ms, ms);
+    char sp[300];
+    input_split_row(a, sp, sizeof sp);
+    if (a->ilog) fprintf(a->ilog, "%.1f,%s,%.3f,%.3f,%s\n", a->input_t - a->t_start, a->input_what, app_ms, ms, sp);
     slog_input(a, a->input_what, app_ms, ms);
+    if (a->in_split[0] > a->in_worst[0]) memcpy(a->in_worst, a->in_split, sizeof a->in_worst), snprintf(a->in_worst_what, sizeof a->in_worst_what, "%s", a->input_what);
+    a->start_ms[a->nstart++ % 2048] = (float)a->in_split[0];
     a->ninputs++;
     if (a->rec_until && ms > a->rec_slowest) a->rec_slowest = ms;
     int at = a->nslow;
@@ -655,11 +692,15 @@ void drive_finish(App *a) {
     if (f) fclose(f);
     outpath(a, p, sizeof p, "inputs.csv");
     f = fopen(p, "r");
+    double *sta = malloc(sizeof(double) * 200000);
+    int nsta = 0;
     while (f && fgets(line, sizeof line, f)) {
-        double t, am, fm;
+        double t, am, fm, sm = -1;
         char what[64];
-        if (sscanf(line, "%lf,%63[^,],%lf,%lf", &t, what, &am, &fm) != 4) continue;
+        int got = sscanf(line, "%lf,%63[^,],%lf,%lf,%lf", &t, what, &am, &fm, &sm);
+        if (got < 4) continue;
         if (ni < 200000) in[ni] = fm, ap[ni] = am, ni++;
+        if (got == 5 && sta && nsta < 200000) sta[nsta++] = sm; /* NUI4: event -> its frame started */
     }
     if (f) fclose(f);
     double m1, p1, x1, m2, p2, x2, m3, p3, x3, m4, p4, x4;
@@ -687,6 +728,12 @@ void drive_finish(App *a) {
         fprintf(f, "| moving frame median / p95 | %.1f / %.1f ms (n %d) |\n| still frame median / p95 | %.1f / %.1f ms (n %d) |\n", m1, p1, nm, m2, p2, ns);
         fprintf(f, "| input -> frame median / p95 / max | %.1f / %.1f / %.1f ms (n %d) |\n", m3, p3, x3, ni);
         fprintf(f, "| input -> app work done median / p95 / max | %.1f / %.1f / %.1f ms |\n", m4, p4, x4);
+        { /* NUI4 */
+            double m9, p9, x9;
+            pct(sta, sta ? nsta : 0, &m9, &p9, &x9);
+            fprintf(f, "| input -> its frame started median / p95 / max | %.1f / %.1f / %.1f ms |\n", m9, p9, x9);
+            fprintf(f, "| power | %s |\n", a->power[0] ? a->power : "unknown");
+        }
         fprintf(f, "| memory peak / now | %.0f / %.0f MB |\n| GPU | %.0f MB |\n", peak / 1e6, rss / 1e6, rs.gpu_bytes / 1e6);
 #ifdef __APPLE__
         const char *load_label = "load average (getloadavg)"; /* MACAPP: no /proc */
@@ -722,6 +769,6 @@ void drive_finish(App *a) {
     fprintf(stderr, "drive: summary: first %.0f ms, complete %.0f ms, moving %.1f/%.1f ms, still %.1f/%.1f ms, input->frame %.1f/%.1f/%.1f ms, app %.1f/%.1f/%.1f ms, peak %.0f MB, %d failed\n",
             a->t_first_picture ? a->t_first_picture - a->t_start : -1.0, a->t_complete ? a->t_complete - a->t_start : -1.0, m1, p1, m2, p2, m3, p3, x3, m4, p4, x4,
             peak / 1e6, fails);
-    free(mv), free(st), free(in), free(ap), free(tri_m), free(tri_s), free(til), free(ivl);
+    free(mv), free(st), free(in), free(ap), free(tri_m), free(tri_s), free(til), free(ivl), free(sta);
     for (int k = 0; k < NSTAGE; k++) free(stg[k]);
 }

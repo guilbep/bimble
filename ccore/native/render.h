@@ -170,6 +170,10 @@ void nv_tiles_group_size(uint32_t n);
 void nv_tiles_surplus_top(void); /* NUI3: BIMBLE_TILES_SURPLUS=2, the largest elements drawn but not shown */
 void nv_tiles_page_grow(uint32_t g); /* NUI3: page_grow, pages at most 2^g times the first (26 MB) */
 void nv_tiles_tile_gate(int on);
+int nv_render_pick_now(nv_render *r, SDL_GPUCommandBuffer *cmd, int x, int y); /* NUI4: a pick from the last frame's ids */
+uint32_t nv_render_pick_read(nv_render *r);                                     /* its answer, after that frame's fence */
+void nv_tiles_section_cull(int on);
+uint32_t nv_tiles_standins_done(void); /* NUI4: the last frame collected drew ancestors for tiles not loaded (0: complete) */ /* NUI4: section_cull, tiles wholly outside the section box neither drawn nor loaded */
 void nv_tiles_cold(int on); /* NUI3: occlusion_cold, the elements hidden last frame under one gate a leaf (1 still frames, 2 all) */
 void nv_tiles_hiz_pair(int on); /* NUI3: hiz_pair, two levels of the depth pyramid a dispatch */
 void nv_tiles_seen_step(uint32_t s); /* NUI3: seen_step, the elements seen from one pixel in s a side */ /* NUI3: occlusion_tiles, a loaded leaf hidden last frame tested by its box alone */

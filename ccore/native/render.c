@@ -768,6 +768,31 @@ void nv_render_record(R *r, SDL_GPUCommandBuffer *cmd, const nv_camera *cam, int
     }
 }
 
+/* NUI4: a pick from the id target as the last 3D frame left it (the camera unchanged): one pixel copied in the frame's
+ * command buffer, no 3D frame drawn again (a pick was a full-detail frame: 100-265 ms on the owner's project). 1 recorded. */
+static SDL_GPUTransferBuffer *qpick_tb;
+static SDL_GPUDevice *qpick_dev;
+int nv_render_pick_now(R *r, SDL_GPUCommandBuffer *cmd, int x, int y) {
+    if (!r->ids || x < 0 || y < 0 || (uint32_t)x >= r->W || (uint32_t)y >= r->H) return 0;
+    if (!qpick_tb) {
+        SDL_GPUTransferBufferCreateInfo ci = {.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = 16};
+        qpick_tb = SDL_CreateGPUTransferBuffer(r->dev, &ci), qpick_dev = r->dev;
+        if (!qpick_tb) return 0;
+    }
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src = {.texture = r->ids, .x = (Uint32)x, .y = (Uint32)y, .w = 1, .h = 1, .d = 1};
+    SDL_GPUTextureTransferInfo dst = {.transfer_buffer = qpick_tb, .offset = 0};
+    SDL_DownloadFromGPUTexture(cp, &src, &dst);
+    SDL_EndGPUCopyPass(cp);
+    return 1;
+}
+uint32_t nv_render_pick_read(R *r) { /* after that frame's fence */
+    if (!qpick_tb) return 0;
+    uint32_t *m = SDL_MapGPUTransferBuffer(r->dev, qpick_tb, false), v = m ? m[0] : 0;
+    if (m) SDL_UnmapGPUTransferBuffer(r->dev, qpick_tb);
+    return v;
+}
+
 void nv_render_collect(R *r, uint32_t *picked) {
     if (picked) *picked = 0;
     r->tris = 0;
@@ -829,6 +854,7 @@ void nv_render_free(R *r) {
     if (!r) return;
     SDL_GPUDevice *d = r->dev;
     SDL_WaitForGPUIdle(d);
+    if (qpick_tb && qpick_dev == d) SDL_ReleaseGPUTransferBuffer(d, qpick_tb), qpick_tb = NULL;
     nv_tiles_release(r);
     for (uint32_t k = 0; k < r->nparts; k++) part_release(d, r->parts[k]);
     free(r->parts);

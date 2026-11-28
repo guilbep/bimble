@@ -375,17 +375,16 @@ void optimisations_apply(App *a) {
     a->topts.error_px = opt_num(a, "error_px", D_ERROR_PX);
     a->topts.lod = opt_num(a, "lod", 1) != 0 && a->topts.error_px > 0;
     a->topts.cull_back = opt_num(a, "cull_back", D_CULL_BACK) != 0;
-    { /* NUI3: SHELL1's shell_mode (the core's key): priority (default) and filter order the walk exterior first (the native
-       * renderer has no filter: occlusion decides what is seen), off the plain order */
-        const JrVal *sm = v ? jr_get(v, "shell_mode") : NULL;
-        a->topts.priority = !(sm && sm->type == JR_STR && !strcmp(sm->s, "off"));
-        if (nset_get("shell_mode")) a->topts.priority = !opt_str_is("shell_mode", "off", 0);
-    }
+    /* NUI4: shell_mode is the native app's own (native.json), OFF by default: the exterior-first order needs the cross-link
+     * shell (~27 s of a core's CPU on the owner's project, again at each change of the links shown) and NUI3's A/B found it
+     * no sooner (the loaders' throughput is the bound). The web lab keeps the core's shell_mode (priority). */
+    a->topts.priority = opt_str_is("shell_mode", "priority", 0) || opt_str_is("shell_mode", "filter", 0);
     a->topts.groups = opt_num(a, "occlusion_groups", 1) != 0;
     nv_tiles_group_size((uint32_t)opt_num(a, "occlusion_group", 2));
     nv_tiles_cluster_tris((uint32_t)opt_num(a, "cluster_tris", 512));
     nv_tiles_tile_gate(opt_num(a, "occlusion_tiles", 1) != 0);
     nv_tiles_cold((int)opt_num(a, "occlusion_cold", 1));
+    nv_tiles_section_cull(opt_num(a, "section_cull", 1) != 0); /* NUI4 */
     nv_tiles_hiz_pair(opt_num(a, "hiz_pair", 1) != 0);
     nv_tiles_seen_step((uint32_t)opt_num(a, "seen_step", 1));
     nv_tiles_page_grow((uint32_t)opt_num(a, "page_grow", 3));
@@ -446,15 +445,14 @@ void optimisations_ui(App *a) {
         }
     }
     { /* SHELL1: the exterior shell's walk */
-        const JrVal *sm = v ? jr_get(v, "shell_mode") : NULL;
-        const char *cur = sm && sm->type == JR_STR ? sm->s : "priority";
+        const char *cur = opt_str_is("shell_mode", "priority", 0) ? "priority" : opt_str_is("shell_mode", "filter", 0) ? "filter" : "off"; /* NUI4: native.json's */
         static const char *const SM[] = {"priority", "off", "filter"}, *const SMK[] = {"native.shellMode.priority", "native.shellMode.off", "native.shellMode.filter"};
         igTextColored(col4(C_STONE), "%s", T(a, "native.shellMode"));
         for (int k = 0; k < 3; k++) {
             char q[16];
             snprintf(q, sizeof q, "\"%s\"", SM[k]);
             if (k) igSameLine(0, 10 * s);
-            if (igRadioButton_Bool(T(a, SMK[k]), !strcmp(cur, SM[k]))) set_setting(a, "shell_mode", q), optimisations_apply(a);
+            if (igRadioButton_Bool(T(a, SMK[k]), !strcmp(cur, SM[k]))) nset_set("shell_mode", q, 0), optimisations_apply(a);
         }
     }
     bool ed = nv_render_edges(a->r) != NV_EDGES_NONE;
@@ -482,8 +480,7 @@ void optimisations_ui(App *a) {
 
 static void optimisations_report(App *a, Buf *b) {
     char t[900];
-    const JrVal *sv = a->settings.root ? jr_get(a->settings.root, "values") : NULL, *sm = sv ? jr_get(sv, "shell_mode") : NULL;
-    buf_puts(b, "optimisations: exterior shell (shell_mode) "), buf_puts(b, sm && sm->type == JR_STR ? sm->s : "priority"), buf_puts(b, "; "); /* SHELL1 */
+    buf_puts(b, "optimisations: exterior shell (shell_mode) "), buf_puts(b, a->topts.priority ? "priority" : "off (the native default)"), buf_puts(b, "; "); /* SHELL1, NUI4 */
     snprintf(t, sizeof t, "moving budget (moving_fps) %s; far parts as proxies (moving_proxies) %s; links' GPU budget (link_gpu_mb) %s; edges (action edges) %s; cull pass on the GPU (no setting) on\n",
              a->moving_fps > 0 ? (snprintf(t + 300, 40, "%d fps", a->moving_fps), t + 300) : "off", a->hlod ? "on" : "off",
              a->gpu_budget ? (snprintf(t + 340, 40, "%llu MB", (unsigned long long)(a->gpu_budget >> 20)), t + 340) : "off (no limit)",
@@ -544,9 +541,27 @@ void perf_report(App *a, Buf *b) {
     optimisations_report(a, b);
     snprintf(t, sizeof t, "adapter: %s (%s)\n", a->gpu_name ? a->gpu_name : "unknown", a->gpu_driver ? a->gpu_driver : "?"), buf_puts(b, t);
     snprintf(t, sizeof t, "canvas: %u x %u px, device pixel ratio %.2g\n", a->vpw, a->vph, a->offscreen ? 1.0 : SDL_GetWindowPixelDensity(a->win)), buf_puts(b, t);
+    /* NUI4: the power state (battery against mains moves every number by tens of percent: compare in one state only) and the
+     * display (vsync presents at its rate: the frames as vblanks missed) */
+    snprintf(t, sizeof t, "power: %s\n", a->power[0] ? a->power : "unknown"), buf_puts(b, t);
+    if (a->refresh_hz > 0)
+        snprintf(t, sizeof t, "display: %.2f Hz, vsync; vblanks missed while moving %llu of %llu presents\n", a->refresh_hz, (unsigned long long)a->missed_vbl,
+                 (unsigned long long)(a->presents_moving + a->missed_vbl)), buf_puts(b, t);
+    else buf_puts(b, "display: offscreen (no vsync)\n");
     buf_puts(b, "frame time (draw to pixels: record to the GPU's fence), last 2048 frames:\n");
-    fline(b, "  moving: ", stats(a->ring_move, a->nmove, 0));
-    fline(b, "  still:  ", stats(a->ring_still, a->nstill, 0));
+    fline(b, "  moving:    ", stats(a->ring_move, a->nmove, 0));
+    fline(b, "  3D still:  ", stats(a->ring_still, a->nstill, 0));
+    fline(b, "  UI alone (idle redraws, panels): ", stats(a->ring_ui, a->nui, 0));
+    if (a->nstart) { /* NUI4: event -> its frame started (the input rule: 33 ms, 200 ms worst) and the slowest one's split */
+        Stats ss = stats(a->start_ms, a->nstart, 0);
+        char sm[64], sp[64], sx[64];
+        msf(sm, sizeof sm, ss.median), msf(sp, sizeof sp, ss.p95), msf(sx, sizeof sx, ss.max);
+        snprintf(t, sizeof t, "inputs: event -> its frame started: n %d, median %s, p95 %s, max %s\n", ss.n, sm, sp, sx), buf_puts(b, t);
+        const double *x = a->in_worst;
+        snprintf(t, sizeof t, "  slowest start (%s): waited on a previous frame's fence %.1f ms, on the swapchain (vsync) %.1f ms, other work %.1f ms, its handler %.1f ms; "
+                              "then its CPU %.1f ms, record %.1f ms, fence wait %.1f ms, GPU %.1f ms (%.0f triangles)\n",
+                 a->in_worst_what, x[1], x[2], x[4], x[5], x[6], x[8], x[9], x[10], x[11]), buf_puts(b, t);
+    }
     nv_render_stats st = nv_render_get_stats(a->r);
     snprintf(t, sizeof t, "last frame: %llu triangles, %u draw calls; parts %u, commands %u; proxies drawn %u\n", (unsigned long long)st.tris, st.draws,
              st.parts, st.commands, st.proxies), buf_puts(b, t);

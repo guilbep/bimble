@@ -150,6 +150,45 @@ void tool_box_draw(App *a, ImDrawList *dl) {
     ImDrawList_PopClipRect(dl);
 }
 
+/* ---- NUI4: the camera's moves of the view cube, Home, Fit all and Top animated (anim_ms, 250 ms; 0 jumps): the first frame
+ * after the click is a moving frame (the moving budget), never a full-detail still frame of the new view (100-165 ms on the
+ * owner's project before its picture moved at all); the still frame comes when the move ends. ---- */
+static nv_camera anim_from, anim_to;
+static double anim_t0, anim_dur;
+static void anim_begin(App *a) { if (!a->anim_on) anim_from = a->cam; }
+static void anim_commit(App *a) {
+    double ms = nset_num("anim_ms", 250);
+    if (ms <= 0 || ms > 2000) { a->anim_on = 0, a->dirty = 1; return; }
+    anim_to = a->cam, a->cam = anim_from;
+    anim_t0 = app_now(), anim_dur = ms, a->anim_on = 1;
+    a->moving = 1, a->last_move = anim_t0, a->dirty = 1;
+}
+void anim_tick(App *a) {
+    if (!a->anim_on) return;
+    double k = (app_now() - anim_t0) / anim_dur;
+    if (k >= 1) {
+        a->cam = anim_to, a->anim_on = 0;
+        a->moving = 1, a->last_move = app_now(), a->dirty = 1; /* still after the usual 150 ms */
+        return;
+    }
+    double e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k); /* ease in and out */
+    nv_camera c = anim_to;
+    double dy = remainder(anim_to.yaw - anim_from.yaw, 2 * NV_PI); /* the short way round */
+    c.yaw = anim_from.yaw + dy * e;
+    c.pitch = anim_from.pitch + (anim_to.pitch - anim_from.pitch) * e;
+    double d0 = anim_from.dist > 1 ? anim_from.dist : 1, d1 = anim_to.dist > 1 ? anim_to.dist : 1;
+    c.dist = exp(log(d0) + (log(d1) - log(d0)) * e);
+    double h0 = anim_from.ortho_h > 1 ? anim_from.ortho_h : 1, h1 = anim_to.ortho_h > 1 ? anim_to.ortho_h : 1;
+    c.ortho_h = exp(log(h0) + (log(h1) - log(h0)) * e);
+    for (int i = 0; i < 3; i++) c.target[i] = anim_from.target[i] + (anim_to.target[i] - anim_from.target[i]) * e;
+    c.ortho = anim_from.ortho && anim_to.ortho; /* perspective while it turns; orthographic at the end */
+    a->cam = c;
+    a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+}
+void app_fit_anim(App *a) { anim_begin(a), app_fit(a), anim_commit(a); }
+void view_top_anim(App *a) { anim_begin(a), view_top(a), anim_commit(a); }
+void view_home_anim(App *a) { anim_begin(a), view_home(a), anim_commit(a); }
+
 /* ---- the view cube (ViewCube in glviewport.ts): the camera's turn shown on a cube at the view's top
  * right; a click on a face looks along it (Top: orthographic from above) ---- */
 static const char *const FACE_KEY[6] = {"native.cube.right", "native.cube.left", "native.cube.back", "native.cube.front", "native.cube.top", "native.cube.bottom"};
@@ -212,17 +251,18 @@ int view_cube(App *a, ImDrawList *dl, float mx, float my, int click) {
             icon_draw(a, dl, icon_for(a, b ? "fit" : "top"), bx - 10 * s, by - 10 * s, 20 * s, C_INK);
         }
         if (click && hov) {
-            if (b) app_fit(a);
-            else view_home(a);
+            if (b) app_fit_anim(a);
+            else view_home_anim(a);
             return 1;
         }
     }
     if (!click || hit_face < 0) return 0;
     static const double YAW[6] = {0, NV_PI, NV_PI / 2, -NV_PI / 2, 0, 0};
-    if (hit_face == 4) { view_top(a); return 1; }
+    if (hit_face == 4) { view_top_anim(a); return 1; }
+    anim_begin(a);
     a->cam.yaw = hit_face == 5 ? a->cam.yaw : YAW[hit_face];
     a->cam.pitch = hit_face == 5 ? -1.5707 : 0;
-    a->dirty = 1;
+    anim_commit(a);
     return 1;
 }
 

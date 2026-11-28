@@ -85,6 +85,16 @@ static void open_web_lab(App *a) {
     buf_free(&q);
 }
 
+/* NUI4: the far link left out of the fit, fitted alone (the status line's click; the driver's fit_far) */
+void fit_far_alone(App *a) {
+    uint32_t u = a->fit_far_uid;
+    if (!u) return;
+    a->fit_only = u;
+    app_fit_anim(a);
+    a->fit_only = 0, a->fit_t = 0;
+    slog("fit: the far link alone");
+}
+
 /* An action of the ribbon, a key, the File menu or the right-click menu. */
 void tool_run_action(App *a, const char *action) {
     slog("action %s", action ? action : "(none)"); /* every action in the session log (the owner's sessions read without asking) */
@@ -92,8 +102,8 @@ void tool_run_action(App *a, const char *action) {
     Buf o;
     buf_init(&o);
     if (!strcmp(action, ":weblab")) open_web_lab(a);
-    else if (!strcmp(action, "fit")) app_fit(a);
-    else if (!strcmp(action, "top")) view_top(a);
+    else if (!strcmp(action, "fit")) app_fit_anim(a); /* NUI4: animated */
+    else if (!strcmp(action, "top")) view_top_anim(a);
     else if (!strcmp(action, "home")) app_close(a);
     else if (!strcmp(action, "undo") || !strcmp(action, "redo")) {
         int st = core_call(a, action, NULL, "", &o);
@@ -121,6 +131,11 @@ void tool_run_action(App *a, const char *action) {
         core_action(a, action, NULL);
         a->vis_dirty = 1;
         if (!strcmp(action, "measure")) json_free(&a->measure);
+        if (!strcmp(action, "section_box")) { /* NUI4: the core's first fit left the same far links out: said */
+            double lo[3], hi[3];
+            if (scene_box(a, lo, hi)) a->fit_t = app_now();
+            if (a->fit_left) slog("section box: %d link%s far away not in the fit (%.0f km)", a->fit_left, a->fit_left > 1 ? "s" : "", a->fit_far_mm / 1e6);
+        }
     }
     buf_free(&o);
 }
@@ -355,6 +370,17 @@ void shell_status(App *a) {
                 slog("GPU budget raised to %s MB from the status bar", q);
             }
         }
+    }
+    if (a->fit_left && a->fit_t && app_now() - a->fit_t < 12000 && a->fit_far_uid) { /* NUI4: a link far away left out of the fit, one click fits it alone */
+        static char fm[300];
+        char km[32];
+        snprintf(km, sizeof km, "%.0f", a->fit_far_mm / 1e6);
+        if (a->fit_left == 1) snprintf(fm, sizeof fm, a->lang_en ? "1 link far away is not in the fit (%s km) - click to fit it alone" : "1 lien éloigné n'est pas dans le cadrage (%s km) - cliquer pour le cadrer seul", km);
+        else snprintf(fm, sizeof fm, a->lang_en ? "%d links far away are not in the fit (up to %s km) - click to fit one alone" : "%d liens éloignés ne sont pas dans le cadrage (jusqu'à %s km) - cliquer pour en cadrer un seul", a->fit_left, km);
+        hint = fm;
+        ImVec2 hs = igCalcTextSize(fm, NULL, false, -1);
+        igSetCursorScreenPos(V2(12 * s, y + 4 * s));
+        if (igInvisibleButton("fitfar", V2(hs.x * s + 8, 24 * s), 0)) fit_far_alone(a);
     }
     ImDrawList_AddText_FontPtr(dl, a->f_text, 13 * s, V2(12 * s, y + 8 * s), C_INK, hint, NULL, 0, NULL);
     /* the counts (StatusBar.vue), and the native frame's own numbers */

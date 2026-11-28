@@ -819,6 +819,7 @@ static struct Snap {
     int read_vis, seen_planned;
     uint64_t frame, tris1;
     uint32_t tiles1, ngates, nmap, cg, cm, nseen; /* nseen: the elements the frame's seen read-back holds */
+    uint32_t standins;
     uint32_t **tel, ntel, ctel; /* NUI3: per test, the element's cold field */
     uint64_t *gate_tris;
     uint32_t *gate_tiles;
@@ -1015,7 +1016,7 @@ static struct {
     uint64_t *gate_tris;
     uint32_t *gate_tiles, cgates;
     uint64_t tris1;
-    uint32_t tiles1, tiles_cold;
+    uint32_t tiles1, tiles_cold, tiles_boxed, standins; /* NUI4: tiles_boxed, outside the section box; standins, ancestors drawn for tiles not loaded */
     uint32_t **tel, ctel; /* NUI3: per test, the element's cold field (NULL: a tile's test) */
     int oom;
 } F;
@@ -1449,10 +1450,21 @@ static int buf_room(R *r, SDL_GPUBuffer **b, uint32_t *cap, uint32_t need, SDL_G
     return 0;
 }
 
+/* NUI4 (section_cull, on): a tile wholly outside the section box is neither drawn (it was drawn and clipped away: the box
+ * cut nothing from the frame's cost) nor loaded; exact (an axis-aligned box against an axis-aligned box) */
+static int box_cull = 1;
+void nv_tiles_section_cull(int on) { box_cull = on != 0; }
+static int clip_out(const R *r, const float *b) {
+    if (r->clip_min[3] < 0.5f) return 0;
+    for (int q = 0; q < 3; q++)
+        if (b[q] > r->clip_max[q] || b[3 + q] < r->clip_min[q]) return 1;
+    return 0;
+}
+
 /* Before the render pass: the walk, the commands, their upload. Returns 1 when tiles draw this frame. */
 int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const double eye[3], const float pl[5][4], double kpx, int ortho, float cut_px) {
     nv_tiles_r *T = &r->tl;
-    F.ncmd = F.ninst = F.ntest = 0, F.ngates = 0, F.tris1 = 0, F.tiles1 = 0, F.tiles_cold = 0, F.oom = 0;
+    F.ncmd = F.ninst = F.ntest = 0, F.ngates = 0, F.tris1 = 0, F.tiles1 = 0, F.tiles_cold = 0, F.tiles_boxed = 0, F.standins = 0, F.oom = 0;
     for (int ps = 0; ps < 2; ps++)
         for (int q = 0; q < NPAGE; q++)
             for (int k = 0; k < NKIND; k++) bk[ps][q][k].n = 0;
@@ -1496,6 +1508,7 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
         T->ms_walk += nv_now_ms() - tw;
         for (uint32_t k = 0; k < ts->nsel; k++) {
             uint32_t t = ts->sel[k];
+            if (box_cull && clip_out(r, &ts->sbox[6ull * t])) { F.tiles_boxed++; continue; } /* NUI4: wholly outside the section box */
             if (!ref) ts->used[t] = fr;
             nv_gtile *g = ts->g[t];
             uint32_t own = 0;
@@ -1549,6 +1562,7 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
                 a = x.parent;
                 if (ts->g[a] && ts->g[a]->kind == 2) break;
             }
+            F.standins++; /* NUI4: a tile shown by an ancestor (or not at all): the frame is not the complete one */
             if (a == CC_TILES_NONE || !ts->g[a]) continue;
             if (ts->standin_at[a] != fr + (ref ? 1ull << 62 : 0)) { /* its first use this frame: its own gate (or drawn at once) */
                 ts->standin_at[a] = fr + (ref ? 1ull << 62 : 0);
@@ -1851,6 +1865,7 @@ void nv_tiles_snapshot(R *r, int slot) {
     nv_tiles_r *T = &r->tl;
     struct Snap *p = &snp[slot];
     p->read_vis = T->read_vis, p->seen_planned = T->seen_planned, p->frame = T->frame, p->tris1 = F.tris1, p->tiles1 = F.tiles1;
+    p->standins = F.standins;
     p->nseen = r->ncolour; /* NUI3: the colour table may grow before this frame is collected (a link added): its read-back holds this many */
     p->ngates = 0, p->nmap = 0;
     if (F.ngates > p->cg) {
@@ -1879,11 +1894,14 @@ void nv_tiles_snapshot(R *r, int slot) {
 }
 
 static struct Snap *last_collected;
+static uint32_t standins_done;
+uint32_t nv_tiles_standins_done(void) { return standins_done; } /* NUI4: the last frame collected: tiles stood in for */
 /* After slot's fence: the tiles seen (pass 1 next, loaded if missing), the triangles drawn; tiles released since freed. */
 uint64_t nv_tiles_collect(R *r, int slot) {
     nv_tiles_r *T = &r->tl;
     struct Snap *p = &snp[slot];
     last_collected = p, lastc = p->frame;
+    standins_done = p->standins;
     uint64_t tris = p->tris1;
     uint32_t tiles = p->tiles1;
     if (p->read_vis && T->downs[slot]) {

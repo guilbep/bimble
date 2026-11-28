@@ -134,19 +134,42 @@ void desk_drop(App *a, const char *path) {
 
 /* ---- the wheel and the touchpad: Ctrl + wheel and a mouse's wheel zoom; a touchpad's two-finger scroll (fractional
  * steps) pans (native.json touchpad_pan, on); a pinch zooms ---- */
+/* NUI4: which device scrolled. SDL 3.4 gives no axis source (Wayland's wheel / finger) in its event, so the values decide:
+ * a mouse's wheel sends whole steps, or with high-resolution scrolling (Wayland's axis_value120) multiples of 1/120 of a
+ * step; a touchpad's fingers send continuous amounts (pixels / 10: 0.043, 0.37, ...). A mouse wheel always zooms (its
+ * high-resolution fractions by their share of a step); a touchpad's two fingers pan, its pinch zooms. wheel_mode (native.json):
+ * auto (default), zoom (every scroll zooms: a free-spinning or unusual wheel), pan (every fractional scroll pans). */
+static int wheel_kind(float x, float y) {
+    float v = fabsf(y) > fabsf(x) ? y : x;
+    if (v == 0) return 0;
+    if (fabsf(v - roundf(v)) < 1e-3f) return 1;               /* whole steps: a wheel */
+    float q = v * 120.0f;
+    if (fabsf(q - roundf(q)) < 0.02f && fabsf(v) >= 1.0f / 120) return 2; /* value120 fractions: a high-resolution wheel */
+    return 3;                                                   /* continuous: a touchpad's fingers */
+}
 int desk_wheel(App *a, const SDL_MouseWheelEvent *w, float mx, float my) {
     int ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
     float x = w->x, y = w->y;
     if (w->direction == SDL_MOUSEWHEEL_FLIPPED) x = -x, y = -y;
-    int smooth = fabsf(y - roundf(y)) > 1e-3f || fabsf(x - roundf(x)) > 1e-3f || (x != 0 && y == 0);
-    static int said = -1; /* the session log says how the wheel was read (a free-spinning mouse wheel sends fractions too:
-                           * touchpad_pan off then) */
-    if (said != smooth) said = smooth, slog("wheel: %s (dx %.3f dy %.3f%s)", smooth ? "fractional steps: a touchpad's scroll, pans (touchpad_pan)" : "whole steps: a mouse's wheel, zooms", x, y, ctrl ? ", Ctrl" : "");
-    if (!ctrl && smooth && nset_num("touchpad_pan", 1) != 0) {
+    int kind = wheel_kind(x, y);
+    static double last_pad; /* a touchpad's stream stays one: a value that happens to be a 1/120 multiple mid-gesture still pans */
+    if (kind == 3) last_pad = app_now();
+    else if (kind == 2 && app_now() - last_pad < 400) kind = 3;
+    const char *mode = nset_get("wheel_mode");
+    int force_zoom = mode && !strcmp(mode, "\"zoom\""), force_pan = mode && !strcmp(mode, "\"pan\"");
+    int pan = !ctrl && !force_zoom && (kind == 3 || (force_pan && kind == 2)) && nset_num("touchpad_pan", 1) != 0;
+    static int said = -1; /* the session log says which device was detected, each time it changes */
+    if (said != kind && kind) {
+        said = kind;
+        static const char *const K[4] = {"", "a mouse wheel (whole steps)", "a mouse wheel (high-resolution steps)", "a touchpad (continuous)"};
+        slog("wheel: %s: %s (dx %.3f dy %.3f%s, device %u, wheel_mode %s)", K[kind], pan ? "pans" : "zooms", x, y, ctrl ? ", Ctrl" : "", (unsigned)w->which, mode ? mode : "auto");
+    }
+    if (pan) {
         nv_cam_pan(&a->cam, -x * 24 * a->scale, y * 24 * a->scale, a->vh);
         return 1;
     }
-    nv_cam_zoom_at(&a->cam, ctrl && smooth ? y : (y > 0 ? 1 : y < 0 ? -1 : 0), mx - a->vx, my - a->vy, a->vw, a->vh);
+    float steps = kind == 1 ? (y > 0 ? 1.f : y < 0 ? -1.f : 0.f) * (fabsf(y) > 1 ? fabsf(y) : 1.f) : y; /* fractions zoom by their share */
+    nv_cam_zoom_at(&a->cam, steps, mx - a->vx, my - a->vy, a->vw, a->vh);
     return 1;
 }
 void desk_pinch(App *a, float scale) {
