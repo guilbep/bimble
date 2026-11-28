@@ -102,6 +102,7 @@ struct nv_render {
     uint32_t *colour_base, *colour_cpu;
     int colour_dirty;
     SDL_GPUTexture *color, *ids, *depth;
+    int ids_storage; /* WINAPP: the id target read as a storage texture, not sampled (a device without R32_UINT sampling: D3D12) */
     SDL_GPUSampler *nearest;
     SDL_GPUTransferBuffer *rb; /* read-back: 16 bytes of counters per part, then the picked pixel */
     uint32_t rb_parts;

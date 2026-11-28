@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/screen_edges.frag (no defines); sha1 49b0ac1f7dd17e59 common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from screen_edges.frag.h sha1 c1ea01b66595b2f5 */
+/* native/build.sh shaders: native/shaders/screen_edges.frag (no defines); sha1 940074ad14af847a common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from screen_edges.frag.h sha1 34d92b298834f23e */
 "#include <metal_stdlib>\n"
 "#include <simd/simd.h>\n"
 "\n"

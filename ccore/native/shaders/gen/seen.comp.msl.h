@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/seen.comp (no defines); sha1 24e0011740d4fe4f common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from seen.comp.h sha1 4d44f86ec33a4f89 */
+/* native/build.sh shaders: native/shaders/seen.comp (no defines); sha1 8c6e00647ef82033 common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from seen.comp.h sha1 663e8b2537abe8d3 */
 "#include <metal_stdlib>\n"
 "#include <simd/simd.h>\n"
 "\n"

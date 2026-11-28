@@ -69,6 +69,9 @@ static const uint32_t SPV_TTEST[] =
 static const uint32_t SPV_SEEN[] =
 #include "seen.comp.h"
     ;
+static const uint32_t SPV_SEEN_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "seen_ids.comp.h"
+    ;
 static const uint32_t SPV_GATE[] =
 #include "gate.comp.h"
     ;
@@ -111,6 +114,9 @@ static const char MSL_TTEST[] =
     ;
 static const char MSL_SEEN[] =
 #include "seen.comp.msl.h"
+    ;
+static const char MSL_SEEN_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "seen_ids.comp.msl.h"
     ;
 static const char MSL_GATE[] =
 #include "gate.comp.msl.h"
@@ -155,6 +161,9 @@ static const unsigned char DXIL_TTEST[] =
     ;
 static const unsigned char DXIL_SEEN[] =
 #include "seen.comp.dxil.h"
+    ;
+static const unsigned char DXIL_SEEN_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "seen_ids.comp.dxil.h"
     ;
 static const unsigned char DXIL_GATE[] =
 #include "gate.comp.dxil.h"
@@ -971,7 +980,7 @@ void nv_tiles_init(R *r) {
     T->hizn2 = cpipe(r, NV_SHADER(HIZN2), 0, 0, 0, 1, 0, 8, 8);
     T->test = cpipe(r, NV_SHADER(TTEST), 1, 0, 1, 0, 2, 64, 1); /* NUI3: the pyramid by a sampler; the tests' answers */
     T->gate = cpipe(r, NV_SHADER(GATE), 0, 0, 3, 0, 1, 64, 1);
-    T->seen = cpipe(r, NV_SHADER(SEEN), 1, 0, 0, 0, 1, 8, 8);
+    T->seen = r->ids_storage ? cpipe(r, NV_SHADER(SEEN_IDS), 0, 1, 0, 0, 1, 8, 8) : cpipe(r, NV_SHADER(SEEN), 1, 0, 0, 0, 1, 8, 8); /* WINAPP */
     if (!T->face_w_back || !T->face_i_back || !T->proxy || !T->hiz0 || !T->hizn || !T->test || !T->gate)
         fprintf(stderr, "bimble: a tile pipeline was refused (%s): tiles draw without it\n", SDL_GetError());
     T->o = (nv_tiles_opts){.occlusion = 1, .error_px = 1, .lod = 1};
@@ -1870,7 +1879,8 @@ void nv_tiles_seen(R *r, SDL_GPUCommandBuffer *cmd) {
     SDL_GPUComputePass *p = SDL_BeginGPUComputePass(cmd, NULL, 0, &bw, 1);
     SDL_BindGPUComputePipeline(p, T->seen);
     SDL_GPUTextureSamplerBinding sb = {.texture = r->ids, .sampler = r->nearest};
-    SDL_BindGPUComputeSamplers(p, 0, &sb, 1);
+    if (r->ids_storage) SDL_BindGPUComputeStorageTextures(p, 0, &r->ids, 1); /* WINAPP: a read-only storage texture */
+    else SDL_BindGPUComputeSamplers(p, 0, &sb, 1);
     SDL_PushGPUComputeUniformData(cmd, 0, u, sizeof u);
     SDL_DispatchGPUCompute(p, ((r->W + seen_step - 1) / seen_step + 7) / 8, ((r->H + seen_step - 1) / seen_step + 7) / 8, 1);
     SDL_EndGPUComputePass(p);

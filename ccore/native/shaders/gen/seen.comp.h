@@ -1,4 +1,4 @@
-/* native/build.sh shaders: native/shaders/seen.comp (no defines); sha1 24e0011740d4fe4f common d1779543cdf14ec2 */
+/* native/build.sh shaders: native/shaders/seen.comp (no defines); sha1 8c6e00647ef82033 common d1779543cdf14ec2 */
 /* 2026.4 */
 {0x07230203,0x00010000,0x000d000b,0x00000057,
 0x00000000,0x00020011,0x00000001,0x0006000b,

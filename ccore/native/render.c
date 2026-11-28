@@ -40,6 +40,9 @@ static const uint32_t SPV_SCREEN[] =
 static const uint32_t SPV_SCREEN_EDGES[] =
 #include "screen_edges.frag.h"
     ;
+static const uint32_t SPV_SCREEN_EDGES_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "screen_edges_ids.frag.h"
+    ;
 #ifdef __APPLE__
 static const char MSL_FACE_WORLD[] =
 #include "face_world.vert.msl.h"
@@ -67,6 +70,9 @@ static const char MSL_SCREEN[] =
     ;
 static const char MSL_SCREEN_EDGES[] =
 #include "screen_edges.frag.msl.h"
+    ;
+static const char MSL_SCREEN_EDGES_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "screen_edges_ids.frag.msl.h"
     ;
 #endif
 #ifdef _WIN32 /* WINAPP (ADR 0089): the DXIL of the same SPIR-V, for Direct3D 12 (render_int.h NV_SHADER) */
@@ -96,6 +102,9 @@ static const unsigned char DXIL_SCREEN[] =
     ;
 static const unsigned char DXIL_SCREEN_EDGES[] =
 #include "screen_edges.frag.dxil.h"
+    ;
+static const unsigned char DXIL_SCREEN_EDGES_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "screen_edges_ids.frag.dxil.h"
     ;
 #endif
 
@@ -290,6 +299,7 @@ static int targets(R *r, uint32_t w, uint32_t h) {
                                    .width = w, .height = h, .layer_count_or_depth = 1, .num_levels = 1};
     r->color = SDL_CreateGPUTexture(r->dev, &ci);
     ci.format = SDL_GPU_TEXTUREFORMAT_R32_UINT;
+    if (r->ids_storage) ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
     r->ids = SDL_CreateGPUTexture(r->dev, &ci);
     ci.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     ci.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -308,7 +318,12 @@ static int make_pipelines(R *r) {
     SDL_GPUShader *ei = shader(d, NV_SHADER(EDGE_INST), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
     SDL_GPUShader *ff = shader(d, NV_SHADER(FACE_ID_FRAG), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
     SDL_GPUShader *sv = shader(d, NV_SHADER(SCREEN), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0);
-    SDL_GPUShader *sf = shader(d, NV_SHADER(SCREEN_EDGES), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1);
+    SDL_GPUShader *sf = NULL;
+    if (r->ids_storage) { /* WINAPP: depth sampled, the ids a read-only storage texture */
+        SDL_GPUShaderCreateInfo ci = {.stage = SDL_GPU_SHADERSTAGE_FRAGMENT, .num_samplers = 1, .num_storage_textures = 1, .num_uniform_buffers = 1};
+        ci.format = nv_shader_pick(d, NV_SHADER(SCREEN_EDGES_IDS), &ci.code, &ci.code_size, &ci.entrypoint);
+        sf = SDL_CreateGPUShader(d, &ci);
+    } else sf = shader(d, NV_SHADER(SCREEN_EDGES), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1);
     r->face_w = pipeline(r, fw, ff, 1, 0, 1, 1);
     r->face_i = pipeline(r, fi, ff, 0, 0, 1, 1);
     r->edge_w = pipeline(r, ew, ff, 1, 1, 1, 1);
@@ -759,7 +774,8 @@ void nv_render_record(R *r, SDL_GPUCommandBuffer *cmd, const nv_camera *cam, int
         SDL_GPURenderPass *sp = SDL_BeginGPURenderPass(cmd, &c2, 1, NULL);
         SDL_BindGPUGraphicsPipeline(sp, r->screen);
         SDL_GPUTextureSamplerBinding tb[2] = {{.texture = r->ids, .sampler = r->nearest}, {.texture = r->depth, .sampler = r->nearest}};
-        SDL_BindGPUFragmentSamplers(sp, 0, tb, 2);
+        if (r->ids_storage) SDL_BindGPUFragmentSamplers(sp, 0, tb + 1, 1), SDL_BindGPUFragmentStorageTextures(sp, 0, &r->ids, 1); /* WINAPP */
+        else SDL_BindGPUFragmentSamplers(sp, 0, tb, 2);
         float eu[8] = {EDGE_SRGB[0], EDGE_SRGB[1], EDGE_SRGB[2], 1, r->crease, 0, 0, 0};
         SDL_PushGPUFragmentUniformData(cmd, 0, eu, sizeof eu);
         SDL_DrawGPUPrimitives(sp, 3, 1, 0, 0);
@@ -872,6 +888,10 @@ nv_render *nv_render_new(SDL_GPUDevice *dev, const nv_render_opts *o, char *err,
     R *r = calloc(1, sizeof *r);
     if (!r) { snprintf(err, errn, "out of memory"); return NULL; }
     r->dev = dev;
+    /* WINAPP: Direct3D 12 cannot sample R32_UINT (SDL refuses the usage): the ids are read as a storage texture there */
+    r->ids_storage = !SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R32_UINT, SDL_GPU_TEXTURETYPE_2D,
+                                                   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) ||
+                     (getenv("BIMBLE_IDS_STORAGE") && !strcmp(getenv("BIMBLE_IDS_STORAGE"), "1")); /* that path on any device (tests) */
     r->edges = o->edges, r->hlod = o->hlod;
     r->cut_px = o->cut_px, r->hlod_px = o->hlod_px > 0 ? o->hlod_px : 1;
     r->crease = o->crease > 0 ? o->crease : 0.0005f; /* a crease where 1/depth bends more than this share a pixel */
