@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/screen_edges.frag (no defines); sha1 6d2d6f70e90f0c5c common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from screen_edges.frag.h sha1 9a0197495154c064 */
+/* native/build.sh shaders: native/shaders/screen_edges.frag (no defines); sha1 49b0ac1f7dd17e59 common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from screen_edges.frag.h sha1 c1ea01b66595b2f5 */
 {
 0x44,0x58,0x42,0x43,0x4a,0xfd,0xa6,0x6e,0x2b,0xcb,0x3d,0x98,0xa4,0xdc,0x55,0x04,
 0xe7,0x29,0x49,0xde,0x01,0x00,0x00,0x00,0xd8,0x13,0x00,0x00,0x07,0x00,0x00,0x00,
