@@ -110,8 +110,9 @@ function inContext(c: KeyContext): boolean {
 function clearSelection(): boolean {
   if (viewportKeys.selectedAnnotation?.()) { viewportKeys.dropAnnotation?.(); return true; }
   const linked = state.value.linked;
-  if (linked) { selectLinked(linked.link, null); return true; }
-  if (state.value.selection.length) { select([]); return true; }
+  // (VIS2: the viewport draws the cleared selection first and tells the host after that frame)
+  if (linked) { if (!viewportKeys.selectAfterFrame?.(linked.link, [])) selectLinked(linked.link, null); return true; }
+  if (state.value.selection.length) { if (!viewportKeys.selectAfterFrame?.(null, [])) select([]); return true; }
   return false;
 }
 

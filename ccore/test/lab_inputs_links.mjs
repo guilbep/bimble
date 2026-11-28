@@ -33,8 +33,16 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => bye(130
 // always; the presented frame at 200 ms on a hardware GPU, reported on a CPU rasteriser (SwiftShader: its GPU process, not
 // the product) and failing only above 1,000 ms
 const DOM = { click: "pointerdown", press: "pointerdown", drag: "pointerdown", key: "keydown", wheel: "wheel" };
-/** Arms lib/input_time's watcher for the input `kind`: its own feedback, a viewport frame drawn after it. */
-const arm = async (kind) => { const n0 = await d.ev("window.__bbGl.frames"); await d.ev(watchSource({ kind: DOM[kind], page: `window.__bbGl.frames > ${n0}` })); };
+/** Arms lib/input_time's watcher for the input `kind`: its own feedback, a viewport frame drawn after it; for a selection
+ *  change (`sel`: the selection key it must show, __bbGl.selDrawn), a frame showing that selection, applied after the input
+ *  (another frame, a refill of the change before, does not end it). */
+const arm = async (kind, sel = null) => {
+  const n0 = await d.ev("window.__bbGl.frames");
+  const page = sel === null ? `window.__bbGl.frames > ${n0}` : `window.__bbGl.frames > ${n0} && !!window.__bbGl.selDrawn && window.__bbGl.selDrawn.key === ${JSON.stringify(sel)} && window.__bbGl.selDrawn.at >= window.__bbInput.t`;
+  await d.ev(watchSource({ kind: DOM[kind], page }));
+};
+let kSel = null, kNone = null; // (the selection keys a click on building 0's facade and Escape show: read while warming up)
+const selArm = (kind) => (kind === "click" ? kSel : kind === "key" ? kNone : null);
 let gpu = null;
 const timed = async (label) => { const v = verdict(await readTimes((e) => d.ev(e)), gpu); check(`${label}: ${v.line}`, v.pageOk && v.presOk); };
 
@@ -79,7 +87,13 @@ async function main() {
   await d.ev(`(() => { if (window.__vis2q) return 0; window.__vis2q = {}; const open = XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open = function (m, u, ...a) { const k = /\\/query\\/([a-z_]+)/.exec(String(u)); if (k) window.__vis2q[k[1]] = (window.__vis2q[k[1]] || 0) + 1; return open.call(this, m, u, ...a); }; return 0; })()`);
   // (a first selection in a link places that link's scene in the host, which moves the links' counter once; the components'
   // computed values are lazy: the next render after it asks again. Both warmed here: two selections and their clearing)
-  for (let i = 0; i < 2; i++) await d.gesture([`click ${at[0]} ${at[1]}`, ...still, "key Escape", ...still]);
+  for (let i = 0; i < 2; i++) {
+    await d.gesture([`click ${at[0]} ${at[1]}`, ...still]);
+    kSel = await d.ev("window.__bbGl.selDrawn?.key ?? null");
+    await d.gesture(["key Escape", ...still]);
+    kNone = await d.ev("window.__bbGl.selDrawn?.key ?? null");
+  }
+  console.log(`  the selection shown after the click: ${JSON.stringify(kSel)}, after Escape: ${JSON.stringify(kNone)}`);
   const q0 = await d.ev("({ ...window.__vis2q })");
   // (the keys the askers use: the components' (the model's rev, the links' count) and the viewport's notes (the mesh's rev
   // and size: a link's detail arriving merges the mesh again))
@@ -91,7 +105,7 @@ async function main() {
   for (const [name, kind, g] of steps) {
     if (kind === "wheel") await d.gesture(["move centre", ...still]); // (a user's pointer rests where the wheel turns: its readout)
     await settle();
-    await arm(kind);
+    await arm(kind, selArm(kind));
     await d.gesture(g);
     await d.gesture(still);
     if (kind === "click") { const sel = await d.ev("[...document.querySelectorAll('[data-bb=status-chip]')].map((e) => e.textContent).find((t) => /selected|sélectionn/.test(t)) ?? null"); check("the click selected an element (the press's feedback is its highlight)", !!sel, `${sel} at ${at}`); }
@@ -137,7 +151,7 @@ async function main() {
       for (const [name, kind, g] of [["press (a click that selects)", "click", [`click ${at3[0]} ${at3[1]}`]], ["Escape", "key", ["key Escape"]], ["wheel (a zoom step)", "wheel", ["zoom 1 50"]], ["drag (an orbit starts)", "drag", ["orbit 200 0 400"]]]) {
         if (kind === "wheel") await d.gesture(["move centre", ...still]);
         await settle();
-        await arm(kind);
+        await arm(kind, selArm(kind));
         await d.gesture([...g, ...still]);
         await timed(`${target}x slower than the reference machine (throttled ${rate}x): ${name}`);
       }
@@ -151,7 +165,7 @@ async function main() {
   const want = await selOf();
   await settle();
   await d.gesture(["key Escape", "sleep 60"]);
-  await arm("click");
+  await arm("click", kSel);
   await d.gesture([`click ${at2[0]} ${at2[1]}`, ...still]);
   const got = await selOf();
   await timed("a click 60 ms after Escape (its feedback frame, before the complete picture)");
