@@ -226,7 +226,9 @@ static uint32_t inputs(cc_session *s, const cc_shell_opts *o, XIn **out, char ke
     buf_puts(&kb, t);
     for (size_t i = 0; i < s->nlinks; i++) {
         cc_link *l = &s->links[i];
-        if (!l->kind || !l->visible || !l->vf || !l->vf->lazy || !l->vf->has_tiles || !l->cache || !l->vf->base) continue;
+        /* NUI4: every link read in place, shown or not: the shell depends on the links' caches and placements only, so an eye
+         * turned off or on (or a section box, a selection) never computes it again (~27 s a time on a 17-link project) */
+        if (!l->kind || !l->vf || !l->vf->lazy || !l->vf->has_tiles || !l->cache || !l->vf->base) continue;
         const cc_viewfile *v = l->vf;
         if (v->tiles_off > v->base_len || v->tiles_len > v->base_len - v->tiles_off) continue;
         cc_tiles_toc toc;

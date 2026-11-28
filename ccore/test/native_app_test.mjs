@@ -356,7 +356,8 @@ quit
   const rep3 = existsSync(join(rtl.out, "report.txt")) ? readFileSync(join(rtl.out, "report.txt"), "utf8") : "";
   check(`tiles-links: drawn by tiles, the truth test found nothing missing (${lf} frames, ${lmi} missing)`, /detail loaded by tiles/.test(rep3) && lf > 5 && lmf === 0 && lmi === 0);
 
-  // ---- 3f. NUI3: the desktop: the window's title (the file's name), a touchpad's two-finger scroll pans, Ctrl + scroll and
+  // ---- 3f. NUI3: the desktop: the window's title (the file's name), a touchpad's two-finger scroll pans (NUI4: continuous
+  // amounts; a high-resolution mouse wheel's 1/120 steps zoom: the old rule panned them), Ctrl + scroll and
   // a pinch zoom, the section box by numbers (its top at 4.5 m), the command palette (Ctrl+K), a file dropped on the window
   // opened (the title follows); the session log has the drop and the box ----
   const dlogs = join(tmp, "desk-sessions");
@@ -364,12 +365,19 @@ quit
 wait complete
 frames 3
 expect_title frame.json
-swheel 0.5 0.5 0.4 0.6
+swheel 0.5 0.5 0.437 0.613
 frames 3
 expect_cam panned
 swheel 0.5 0.5 0 0.5 ctrl
 frames 3
 expect_cam zoomed
+wait 500
+swheel 0.5 0.5 0 0.25
+frames 3
+expect_cam zoomed
+swheel 0.5 0.5 0 -0.043
+frames 3
+expect_cam panned
 pinch 1.3
 frames 3
 expect_cam zoomed
@@ -394,6 +402,28 @@ quit
   expectations("desktop", rd);
   const dl = existsSync(dlogs) ? readdirSync(dlogs).map((d) => join(dlogs, d, "session.log")).filter(existsSync).map((f) => readFileSync(f, "utf8")).join("\n") : "";
   check("desktop: the session log has the drop and the box by numbers", /drop: .*tilt\.ifc: opened/.test(dl) && /section box by numbers: .* -> 200/.test(dl), (dl.match(/(drop|section box by numbers).*/g) ?? []).join(" | ").slice(0, 300));
+
+  // ---- 3g. NUI4: settings hold what the user set. The shared settings.json (the lab's) writes moving_fps on every save, so
+  // its 30 is no choice; an older build's native.json pinned 30 and shell_mode priority (their defaults then): migrated once
+  // (dropped, logged), what the user chose (still_px 2) kept; the report says the native defaults ----
+  const cfg6 = join(tmp, "conf6"), logs6 = join(tmp, "set-sessions");
+  mkdirSync(cfg6);
+  writeFileSync(join(cfg6, "settings.json"), JSON.stringify({ coordinates: "survey", gpu_cull: true, memory_share: 0.8, moving_fps: 30, moving_proxies: true, recent: [], text_size: 12, theme: "grey", ui_font: "roboto", user_email: "", user_name: "" }));
+  writeFileSync(join(cfg6, "native.json"), JSON.stringify({ moving_fps: 30, shell_mode: "priority", still_px: 2 }));
+  const r6 = run("settings", `
+wait complete
+frames 2
+expect_report moving budget (moving_fps) 60 fps
+expect_report exterior shell (shell_mode) off
+expect_report small elements (still_px) 2 px
+quit
+`, fixture, ["--config-dir", cfg6], { BIMBLE_LOG_DIR: logs6 });
+  check("settings: exits 0", r6.code === 0 && !r6.signal, `${r6.code} ${r6.err.trim().split("\n").slice(-1)}`);
+  expectations("settings", r6);
+  const nj = JSON.parse(readFileSync(join(cfg6, "native.json"), "utf8"));
+  check("settings: native.json migrated once: the old defaults dropped, the user's still_px kept, settings_version 2", nj.moving_fps === undefined && nj.shell_mode === undefined && nj.still_px === 2 && nj.settings_version === 2, JSON.stringify(nj));
+  const sl6 = existsSync(logs6) ? readdirSync(logs6).map((d) => join(logs6, d, "session.log")).filter(existsSync).map((f) => readFileSync(f, "utf8")).join("\n") : "";
+  check("settings: the session log says what was migrated and what the user set", /native.json migrated: moving_fps = 30 dropped/.test(sl6) && /settings set by the user \(native.json\): still_px=2/.test(sl6), (sl6.match(/.*settings.*/g) ?? []).slice(0, 4).join(" | "));
 
   // ---- 4. malformed files: the core's error, never a crash ----
   const bad = join(tmp, "bad");

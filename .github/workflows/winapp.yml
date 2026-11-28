@@ -330,7 +330,7 @@ jobs:
           LOCALAPPDATA=$(cygpath -w "$PWD/$O/localappdata") $B --script "$O/window-script.txt" --out "$O/window" --config-dir "$O/conf" golden/frame.json \
             > "$O/window.txt" 2>&1; echo "window: exit $?" >> "$O/window.txt"; tail -8 "$O/window.txt"
           find "$O/localappdata" -maxdepth 5 | head -20
-      - name: test/native_app_test.mjs, test/native_geo_test.mjs (Direct3D 12)
+      - name: test/native_app_test.mjs, native_geo_test.mjs, native_pick_test.mjs (Direct3D 12)
         id: suites
         continue-on-error: true
         working-directory: ccore
@@ -340,6 +340,7 @@ jobs:
           rc=0
           NATIVE_TMP=$PWD/../$OUT node test/native_app_test.mjs 2>&1 | tee "../$OUT/native_app_test.log"; rc=$((rc | PIPESTATUS[0]))
           NATIVE_TMP=$PWD/../$OUT node test/native_geo_test.mjs 2>&1 | tee "../$OUT/native_geo_test.log"; rc=$((rc | PIPESTATUS[0]))
+          NATIVE_TMP=$PWD/../$OUT node test/native_pick_test.mjs 2>&1 | tee "../$OUT/native_pick_test.log"; rc=$((rc | PIPESTATUS[0]))
           exit $rc
       # The release's zip with the native app (stage 4): bimble.exe beside bimble-ccore.exe, checked by release_test
       - name: npm ci
@@ -370,7 +371,7 @@ jobs:
             cat "$OUT/version.txt" 2> /dev/null || true
             grep -E "selftest-window: (video|GPU|claimed|size|ok|FAILED|exit)" "$OUT/selftest.txt" 2> /dev/null || true
             grep -E "exit|first picture|FAIL|refused|error" "$OUT/shot.txt" "$OUT/orbit.txt" "$OUT/truth.txt" 2> /dev/null | head -30 || true
-            grep -E "passed|skipped|FAIL" "$OUT/native_app_test.log" "$OUT/native_geo_test.log" 2> /dev/null | head -60 || true
+            grep -E "passed|skipped|FAIL" "$OUT/native_app_test.log" "$OUT/native_geo_test.log" "$OUT/native_pick_test.log" 2> /dev/null | head -60 || true
             grep -E "exit|crash|last-log" "$OUT/crash.txt" "$OUT/window.txt" 2> /dev/null | head -12 || true
             grep -E "FAIL|SKIP|passed|archive.*bytes" "$OUT/release_test.log" "$OUT/build-release.log" 2> /dev/null | head -20 || true
             head -8 "$OUT/symbolize.txt" 2> /dev/null || true

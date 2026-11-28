@@ -50,6 +50,18 @@ int cc_link_level_find(const struct cc_session *s, cc_str key, size_t *link);
  * first box, a plan's or a section's clip): cc_vis_fit with the links. Unchanged when empty. */
 void cc_vis_fit_session(struct cc_session *s, cc_vis *v, const cc_scene *sc, const cc_gid *primary);
 
+/* NUI4: the links a fit takes (the section box's first fit, Fit all, Home, a plan's box): the drawn links and the open scene
+ * whose boxes chain within CC_FIT_CHAIN_MM of each other make groups; the group with the most triangles (else elements) is
+ * fitted, the others left out (a link in a local frame thousands of km from a georeferenced project). in[i] (s->nlinks bytes)
+ * 1 when link i is drawn and in the fit; *scene_in the open scene's; *left_out how many boxes are left out and *far_mm the
+ * largest gap between one of them and the group's box. A link read in place and not decoded is boxed by its header (nothing
+ * decoded). Answers the number of links in the fit. */
+/* 5 km: two boxes of one site (a building and its neighbours, a tunnel's portals, a road's lots) are far closer; a link in a
+ * local frame beside a georeferenced project (LV95: 2,600 km from 0) or a misplaced one is far beyond. A constant, as
+ * CC_VIS_FAR_MM: both products fit the same box. A selected element's group wins over the weight. */
+#define CC_FIT_CHAIN_MM 5e6
+int cc_links_fit_group(struct cc_session *s, const cc_scene *sc, uint8_t *in, int *scene_in, size_t *left_out, double *far_mm);
+
 /* A linked element's texts, whatever the link's kind: class, name, storey, material. */
 void cc_link_texts(const struct cc_link *k, size_t i, cc_str *cls, cc_str *name, cc_str *storey, cc_str *material);
 /* The view's rules (class, family, storey, link lists) over the links' elements: each hidden

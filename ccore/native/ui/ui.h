@@ -96,7 +96,14 @@ typedef struct {
 
 typedef struct { double t; double ms; char what[48]; } InputTime;
 /* NUI2: a frame submitted, finished at the next frame (frames in flight) */
-typedef struct { SDL_GPUFence *f; int drew3d, pick, moving; double t_ui, t_recui, input_t; char input_what[48]; int pick_add; double st[5]; } Pend; /* st: that frame's logic, acquire, UI build, 3D record, UI record */
+/* NUI4: where an input's time went, from its event to its frame's GPU fence (inputs.csv; the Performance report): before its
+ * frame started, the main thread blocked on a previous frame's fence (q_fence), on the swapchain (q_acquire: vsync), asleep
+ * (q_sleep), else busy (q_other: the previous frame's CPU work, other events); then its handler (the core calls made by the
+ * event itself), its frame's own CPU (logic + UI build), the acquire, the recording, that frame's wait for the frame before
+ * it (fence_wait) and the GPU (submit -> fence, as seen by the main thread). */
+typedef struct { double t_poll, q_fence, q_acquire, q_sleep, handler, t_frame; } InQueue; /* t_frame: the first frame started after it */
+typedef struct { SDL_GPUFence *f; int drew3d, pick, moving; double t_ui, t_recui, input_t; char input_what[48]; int pick_add; double st[5];
+                 double t0, t_submit, fence_wait; InQueue iq; uint64_t tris; int qpick, full; nv_camera cam; } Pend; /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
 
 struct App {
     /* the process */
@@ -210,11 +217,35 @@ struct App {
     /* numbers */
     double frame_ms, ui_ms, gpu_ms;     /* the last frame: 3D record->fence, UI build, whole frame */
     double last3d_ms;
+    int last3d_moving;         /* NUI4: the last 3D frame was a moving one */
     uint64_t frames;
     double t_ui_done;          /* the last frame's UI and core work done (before the GPU) */
     double input_t;            /* time of the oldest input not yet answered by a frame (ms), 0 none */
+    InQueue in_q;              /* NUI4: that input's wait before its frame (above) */
+    double in_split[12];       /* NUI4: the input being answered: start, q_fence, q_acquire, q_sleep, q_other, handler, cpu, acquire, record,
+                                * fence_wait, gpu (ms) and its frame's triangles */
+    int in_kind;               /* its frame: 0 the UI alone, 1 a 3D still frame, 2 a 3D moving frame */
+    double in_worst[12];       /* NUI4: the input whose frame started latest (the report) */
+    char in_worst_what[48];
+    float start_ms[2048];      /* NUI4: event -> its frame started, the last 2048 inputs (a ring: the report) */
+    int nstart;
+    char power[96];            /* NUI4: the power source and profile (app_power) at start */
+    double refresh_hz;         /* NUI4: the display's refresh rate (0 unknown; offscreen none) */
+    uint64_t missed_vbl, presents_moving; /* NUI4: vblanks missed while moving / swapchain images acquired while moving */
+    int anim_on;               /* NUI4: a camera animation running (the view cube, Fit, Home) */
+    int drew_once;             /* NUI4: a 3D frame recorded since the targets were made (its ids answer a pick) */
+    int rec_full;              /* NUI4: the 3D frame being recorded is drawn whole */
+    int qpick_ok;              /* NUI4: the last 3D frame done was complete (still, no budget, no tile stood in for, none wanted) */
+    nv_camera qpick_cam;       /* its camera */
+    int fit_left;              /* NUI4: links left out of the last fit (far from the group holding most of the geometry) */
+    double fit_far_mm, fit_t;  /* the largest gap to one of them; when the fit was asked */
+    uint32_t fit_far_uid;      /* one of them (uid + 1): "fit it alone" */
+    uint32_t fit_only;         /* while set (uid + 1): a fit takes that link alone */
+    int nqpick;                /* NUI4: picks answered from the id target (pick_quick) */
+    double last_input_t;       /* NUI4: the last input event polled (input_quiet_ms) */
     char input_what[48];
-    float ring_move[2048], ring_still[2048];
+    float ring_move[2048], ring_still[2048], ring_ui[2048];
+    int nui;
     int rec_move0, rec_still0, rec_inputs0, ninputs;
     double rec_seconds, rec_slowest;
     int rec_done;
@@ -350,6 +381,10 @@ void drive_frame(App *a, double now, int drew3d);
 void drive_finish(App *a);
 void app_shot(App *a, const char *path);
 void app_input_done(App *a, double now);
+#define INPUT_SPLIT_HEAD "start_ms,q_fence_ms,q_acquire_ms,q_sleep_ms,q_other_ms,handler_ms,cpu_ms,acquire_ms,record_ms,fence_wait_ms,gpu_ms,frame_kind,triangles"
+void input_split_row(App *a, char *o, size_t n); /* NUI4: an input's split, INPUT_SPLIT_HEAD's columns */
+void slog_present(App *a, double now);           /* NUI4: a swapchain texture acquired (the missed vblanks) */
+void app_power(char *o, size_t n);              /* NUI4: "mains" / "battery 62 %", the power profile */
 void app_finish_frame(App *a);
 /* slog.c: the local session log */
 int slog_open(App *a);
@@ -378,10 +413,20 @@ void palette_ui(App *a);
 const char *nset_get(const char *key);
 double nset_num(const char *key, double dflt);
 void nset_set(const char *key, const char *json, int run);
+void nset_del(const char *key);                          /* NUI4: back to the default */
+int nset_user(int i, const char **key, const char **val); /* NUI4: the keys the user set */
+void nset_migrate(void);
+void settings_differ_log(void); /* NUI4: the session log's line of what the user set */                                 /* NUI4: an older build's file, once (settings_version) */
 /* compare.c */
 int compare_main(int argc, char **argv);
 /* app.c */
 void app_fit(App *a);
+void app_rss_split(uint64_t *anon, uint64_t *file); /* NUI4 */
+void app_fit_anim(App *a);  /* NUI4: Fit all, Top, Home as a camera move (anim_ms) */
+void fit_far_alone(App *a); /* NUI4: the link left out of the last fit, fitted alone */
+void view_top_anim(App *a);
+void view_home_anim(App *a);
+void anim_tick(App *a);     /* each frame: the camera's move, when one runs */
 double app_now(void);
 uint64_t app_rss(uint64_t *peak);
 void app_pick_at(App *a, float x, float y);

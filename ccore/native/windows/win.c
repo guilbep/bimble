@@ -195,6 +195,21 @@ void win_crash_install(int fd) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT); /* no Windows Error Reporting dialog: the log has it */
 }
 
+void win_power(char *o, size_t n) {
+    SYSTEM_POWER_STATUS ps;
+    if (!GetSystemPowerStatus(&ps)) {
+        snprintf(o, n, "unknown");
+        return;
+    }
+    int nobat = (ps.BatteryFlag & 128) != 0, pct = ps.BatteryLifePercent <= 100 ? ps.BatteryLifePercent : -1;
+    if (ps.ACLineStatus == 1) snprintf(o, n, nobat ? "mains (no battery)" : "mains");
+    else if (ps.ACLineStatus == 0 && pct >= 0) snprintf(o, n, "battery %d %%", pct);
+    else if (ps.ACLineStatus == 0) snprintf(o, n, "battery");
+    else snprintf(o, n, "unknown");
+    size_t k = strlen(o);
+    if (ps.SystemStatusFlag == 1 && k + 20 < n) snprintf(o + k, n - k, ", battery saver");
+}
+
 /* ---- processes ---- */
 /* one argument quoted as CommandLineToArgvW reads it (backslashes before a quote doubled) */
 static void quote(wchar_t *out, size_t *o, size_t cap, const wchar_t *a) {

@@ -106,6 +106,40 @@ quit
       check(what, l.startsWith("drive: ok"));
     }
   }
+  // NUI4: the fit (Fit all, the section box's first fit) takes the group of links holding most of the geometry: the local
+  // link 2,600 km away is left out and said; fitted alone on request; an element of it selected, its group is fitted (the
+  // old fit took every link: a box 2,600 km wide, and no such step)
+  const rf = run("geo-fit", `
+open :new
+wait 300
+link_folder ${g1}
+wait complete
+frames 3
+action section_box
+frames 3
+expect_box on
+action section_box
+frames 3
+action fit
+frames 3
+expect_fit_left 1
+fit_far
+wait 500
+click 0.41 0.5
+frames 5
+expect_link a-local.ifc
+action fit
+frames 3
+expect_fit_left 1
+quit
+`);
+  check("geo-fit: exits 0, no signal", rf.code === 0 && !rf.signal, `${rf.code} ${rf.signal ?? ""} ${rf.err.trim().split("\n").slice(-2).join(" | ")}`);
+  for (const l of rf.err.split("\n").filter((x) => /^drive: (ok|FAIL) /.test(x))) check(`geo-fit: ${l.slice(7).replace(/^(ok|FAIL) /, "")}`, l.startsWith("drive: ok"));
+  const bx = rf.err.match(/section box on \(got on; min (\S+) (\S+) (\S+) max (\S+) (\S+) (\S+)\)/);
+  const size = bx ? Math.max(bx[4] - bx[1], bx[5] - bx[2], bx[6] - bx[3]) : Infinity;
+  check(`geo-fit: the section box's first fit is around the building, not the far link (${(size / 1000).toFixed(1)} m, at most 100 m)`, size <= 100000);
+  const lefts = [...rf.err.matchAll(/left out: (\S+)\)/g)].map((m) => m[1]);
+  check(`geo-fit: the far link left out, then (its element selected) the building (${lefts.join(", ")})`, lefts[0] === "a-local.ifc" && lefts[1] === "b-building.ifc");
   let share = 1, detail = "";
   try {
     const a = readPng(join(r0.out, "geo.png")), b = readPng(join(r1.out, "geo.png"));

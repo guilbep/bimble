@@ -134,6 +134,21 @@ int compare_main(int argc, char **argv) {
             fprintf(o[w], "\n");
         }
         fprintf(o[w], "\n(runs one after the other, in this order: the first warms the system's file cache)\n");
+        { /* NUI4: battery against mains moves the numbers by tens of percent: never compared silently (the source's first word
+           * and the profile; a battery's charge may change between runs) */
+            char p0[200] = "";
+            int differ = 0, seen = 0;
+            for (int s = 0; s < nsets; s++)
+                for (int k = 0; k < nr[s]; k++)
+                    if (!strcmp(rows[s][k][0], "power")) {
+                        char key[200];
+                        const char *v = rows[s][k][1], *pr = strstr(v, "profile ");
+                        snprintf(key, sizeof key, "%.*s/%s", (int)strcspn(v, " ,"), v, pr ? pr : "");
+                        if (!seen++) snprintf(p0, sizeof p0, "%s", key);
+                        else if (strcmp(p0, key)) differ = 1;
+                    }
+            if (differ) fprintf(o[w], "\nWARNING: the runs were not all in one power state (the power row): do not compare them\n");
+        }
     }
     if (f) fclose(f);
     return 0;

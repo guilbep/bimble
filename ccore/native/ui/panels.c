@@ -253,7 +253,9 @@ void panel_links(App *a) {
             else {
                 char cnt[64];
                 link_count(a, L, cnt, sizeof cnt);
-                if (!strcmp(st, "ready")) igTextColored(col4(C_MOSS), "%s", jnum(L, "elements", 0) > 0 && strcmp(cnt, T(a, "native.loading")) && strcmp(cnt, T(a, "links.proxiesOnly")) ? T(a, "links.state.ready") : cnt);
+                if (!strcmp(st, "ready") && jb(L, "indexing") && strstr(js(L, "message"), "re-indexing")) /* NUI4: a bake setting changed */
+                    igTextColored(col4(C_OCHRE), "%s", a->lang_en ? "re-indexing (settings changed)" : "réindexation (réglages changés)");
+                else if (!strcmp(st, "ready")) igTextColored(col4(C_MOSS), "%s", jnum(L, "elements", 0) > 0 && strcmp(cnt, T(a, "native.loading")) && strcmp(cnt, T(a, "links.proxiesOnly")) ? T(a, "links.state.ready") : cnt);
                 else igTextColored(col4(C_OCHRE), "%s", cnt);
             }
             igTableNextColumn(), igText("%.2f M tri", jnum(L, "triangles", 0) / 1e6);

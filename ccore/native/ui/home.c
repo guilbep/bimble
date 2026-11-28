@@ -337,8 +337,11 @@ static void raw_settings_load(App *a) {
 static double opt_num(App *a, const char *key, double dflt) {
     const JrVal *v = a->settings.root ? jr_get(a->settings.root, "values") : NULL, *x = v ? jr_get(v, key) : NULL;
     if (x && raw_settings.root && raw_settings.root->type == JR_OBJ && !jr_get(raw_settings.root, key) &&
-        (!strcmp(key, "draw_visible") || !strcmp(key, "still_px") || !strcmp(key, "cull_back") || !strcmp(key, "moving_fps")))
+        (!strcmp(key, "draw_visible") || !strcmp(key, "still_px") || !strcmp(key, "cull_back")))
         x = NULL; /* never set by the user: the native default (the A/B tables), not the page's */
+    /* NUI4: the shared file writes these on every save, set or not (session/settings.c FIELDS, Rust's format): their value
+     * there says nothing of the user's choice; the native app's are native.json's (the user's) or its default */
+    if (!strcmp(key, "moving_fps") || !strcmp(key, "moving_proxies") || !strcmp(key, "gpu_cull") || !strcmp(key, "memory_share")) x = NULL;
     double run = nset_num(key, NAN);
     const char *nv = nset_get(key);
     if (!isnan(run) && nv) return run; /* a run's --set or the app's own file first: the A/B runs set any key */
@@ -359,12 +362,10 @@ static int opt_str_is(const char *key, const char *val, int dflt) {
 #define D_OCCLUSION 1
 #define D_TILES 1
 void optimisations_apply(App *a) {
-    const JrVal *v = a->settings.root ? jr_get(a->settings.root, "values") : NULL;
     raw_settings_load(a);
     a->moving_fps = (int)opt_num(a, "moving_fps", 60); /* NUI2: the owner's target (60 fps) when he never set it */
     a->adaptive = a->moving_fps > 0;
-    a->hlod = !v || !jr_get(v, "moving_proxies") || jb(v, "moving_proxies");
-    if (nset_get("moving_proxies")) a->hlod = nset_num("moving_proxies", 1) != 0;
+    a->hlod = nset_num("moving_proxies", 1) != 0; /* NUI4: native.json's, else on */
     nv_render_set_hlod(a->r, a->hlod, 0);
     const char *g = getenv("BIMBLE_LINK_GPU_MB"); /* a run's own */
     double mb = g && *g ? atof(g) : opt_num(a, "link_gpu_mb", 768);
@@ -375,17 +376,17 @@ void optimisations_apply(App *a) {
     a->topts.error_px = opt_num(a, "error_px", D_ERROR_PX);
     a->topts.lod = opt_num(a, "lod", 1) != 0 && a->topts.error_px > 0;
     a->topts.cull_back = opt_num(a, "cull_back", D_CULL_BACK) != 0;
-    { /* NUI3: SHELL1's shell_mode (the core's key): priority (default) and filter order the walk exterior first (the native
-       * renderer has no filter: occlusion decides what is seen), off the plain order */
-        const JrVal *sm = v ? jr_get(v, "shell_mode") : NULL;
-        a->topts.priority = !(sm && sm->type == JR_STR && !strcmp(sm->s, "off"));
-        if (nset_get("shell_mode")) a->topts.priority = !opt_str_is("shell_mode", "off", 0);
-    }
+    /* NUI4: shell_mode is the native app's own (native.json), OFF by default: the exterior-first order needs the cross-link
+     * shell (~27 s of a core's CPU on the owner's project, again at each change of the links shown) and NUI3's A/B found it
+     * no sooner (the loaders' throughput is the bound). The web lab keeps the core's shell_mode (priority). */
+    a->topts.priority = opt_str_is("shell_mode", "priority", 0) || opt_str_is("shell_mode", "filter", 0);
     a->topts.groups = opt_num(a, "occlusion_groups", 1) != 0;
     nv_tiles_group_size((uint32_t)opt_num(a, "occlusion_group", 2));
     nv_tiles_cluster_tris((uint32_t)opt_num(a, "cluster_tris", 512));
     nv_tiles_tile_gate(opt_num(a, "occlusion_tiles", 1) != 0);
     nv_tiles_cold((int)opt_num(a, "occlusion_cold", 1));
+    nv_tiles_section_cull(opt_num(a, "section_cull", 1) != 0); /* NUI4 */
+    nv_tiles_pass1_gap((uint32_t)opt_num(a, "pass1_gap", 0)); /* NUI4: measured below */
     nv_tiles_hiz_pair(opt_num(a, "hiz_pair", 1) != 0);
     nv_tiles_seen_step((uint32_t)opt_num(a, "seen_step", 1));
     nv_tiles_page_grow((uint32_t)opt_num(a, "page_grow", 3));
@@ -411,6 +412,43 @@ static void set_opt(App *a, const char *key, const char *json) {
     optimisations_apply(a);
 }
 
+/* NUI4: the native app's settings that differ from the defaults (native.json: only what the user set), each with its default
+ * and "Reset to default" */
+static const struct { const char *key, *dflt; } NDEF[] = {
+    {"anim_ms", "250"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"input_quiet_ms", "200"}, {"loaders", "4"}, {"lod", "true"},
+    {"moving_fps", "60"}, {"moving_proxies", "true"}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
+    {"pick_quick", "true"}, {"renderer_path", "\"tiles\""}, {"section_cull", "true"}, {"session_log", "true"}, {"shell_mode", "\"off\""}, {"still_ramp", "true"},
+    {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"auto\""},
+};
+static void settings_differ_ui(App *a) {
+    float s = a->scale;
+    const char *k, *v;
+    int n = 0;
+    for (int i = 0; nset_user(i, &k, &v); i++) n++;
+    igSpacing();
+    igTextColored(col4(C_STONE), "%s", a->lang_en ? "Set by you (native.json; everything else follows the defaults)" : "Réglés par vous (native.json ; le reste suit les valeurs par défaut)");
+    if (!n) { igTextUnformatted(a->lang_en ? "nothing: every setting is its default" : "rien : chaque réglage a sa valeur par défaut", NULL); return; }
+    char del[40] = "";
+    for (int i = 0; nset_user(i, &k, &v); i++) {
+        const char *d = "?";
+        for (size_t j = 0; j < sizeof NDEF / sizeof *NDEF; j++) if (!strcmp(NDEF[j].key, k)) d = NDEF[j].dflt;
+        igText("%s = %s  (%s %s)", k, v, a->lang_en ? "default" : "défaut", d);
+        igSameLine(0, 10 * s);
+        char id[64];
+        snprintf(id, sizeof id, "%s##r%d", a->lang_en ? "Reset to default" : "Valeur par défaut", i);
+        if (igSmallButton(id)) snprintf(del, sizeof del, "%s", k);
+    }
+    if (del[0]) slog("settings: %s reset to its default", del), nset_del(del), optimisations_apply(a);
+}
+/* the session log: what differs from the defaults (each open) */
+void settings_differ_log(void) {
+    const char *k, *v;
+    char line[600] = "";
+    size_t o = 0;
+    for (int i = 0; nset_user(i, &k, &v) && o + 80 < sizeof line; i++) o += (size_t)snprintf(line + o, sizeof line - o, "%s%s=%s", o ? ", " : "", k, v);
+    slog("settings set by the user (native.json): %s", o ? line : "none (every setting is its default)");
+}
+
 void optimisations_ui(App *a) {
     float s = a->scale;
     if (!a->settings.root) core_query(a, "settings", NULL, &a->settings);
@@ -424,10 +462,10 @@ void optimisations_ui(App *a) {
         snprintf(nb, sizeof nb, "%d", FPS[k]);
         const char *l = FPS[k] ? Tf(a, lab, sizeof lab, "settings.moving.fps", "{fps}", nb) : T(a, "settings.moving.0");
         if (k) igSameLine(0, 10 * s);
-        if (igRadioButton_Bool(l, fps == FPS[k])) set_setting(a, "moving_fps", nb), nset_set("moving_fps", nb, 0), optimisations_apply(a);
+        if (igRadioButton_Bool(l, fps == FPS[k])) nset_set("moving_fps", nb, 0), optimisations_apply(a); /* NUI4: native.json only */
     }
-    bool px = !v || !jr_get(v, "moving_proxies") || jb(v, "moving_proxies");
-    if (igCheckbox(T(a, "settings.proxies"), &px)) set_setting(a, "moving_proxies", px ? "true" : "false"), optimisations_apply(a);
+    bool px = a->hlod;
+    if (igCheckbox(T(a, "settings.proxies"), &px)) nset_set("moving_proxies", px ? "true" : "false", 0), optimisations_apply(a);
     int mbv = (int)jnum(v, "link_gpu_mb", 768);
     bool lim = mbv < LINK_GPU_OFF;
     if (igCheckbox(T(a, "settings.linkGpu"), &lim)) {
@@ -446,15 +484,14 @@ void optimisations_ui(App *a) {
         }
     }
     { /* SHELL1: the exterior shell's walk */
-        const JrVal *sm = v ? jr_get(v, "shell_mode") : NULL;
-        const char *cur = sm && sm->type == JR_STR ? sm->s : "priority";
+        const char *cur = opt_str_is("shell_mode", "priority", 0) ? "priority" : opt_str_is("shell_mode", "filter", 0) ? "filter" : "off"; /* NUI4: native.json's */
         static const char *const SM[] = {"priority", "off", "filter"}, *const SMK[] = {"native.shellMode.priority", "native.shellMode.off", "native.shellMode.filter"};
         igTextColored(col4(C_STONE), "%s", T(a, "native.shellMode"));
         for (int k = 0; k < 3; k++) {
             char q[16];
             snprintf(q, sizeof q, "\"%s\"", SM[k]);
             if (k) igSameLine(0, 10 * s);
-            if (igRadioButton_Bool(T(a, SMK[k]), !strcmp(cur, SM[k]))) set_setting(a, "shell_mode", q), optimisations_apply(a);
+            if (igRadioButton_Bool(T(a, SMK[k]), !strcmp(cur, SM[k]))) nset_set("shell_mode", q, 0), optimisations_apply(a);
         }
     }
     bool ed = nv_render_edges(a->r) != NV_EDGES_NONE;
@@ -478,21 +515,21 @@ void optimisations_ui(App *a) {
         if (igIsItemDeactivatedAfterEdit()) { char q[32]; snprintf(q, sizeof q, "%.2f", m); set_opt(a, "still_px", q); }
     }
     igTextColored(col4(C_STONE), "%s", T(a, "native.cullAlways"));
+    settings_differ_ui(a);
 }
 
 static void optimisations_report(App *a, Buf *b) {
-    char t[900];
-    const JrVal *sv = a->settings.root ? jr_get(a->settings.root, "values") : NULL, *sm = sv ? jr_get(sv, "shell_mode") : NULL;
-    buf_puts(b, "optimisations: exterior shell (shell_mode) "), buf_puts(b, sm && sm->type == JR_STR ? sm->s : "priority"), buf_puts(b, "; "); /* SHELL1 */
+    char t[900], grp[96], f1[40], f2[40]; /* NUI4: the pieces in buffers of their own (they were written inside t while t was written) */
+    buf_puts(b, "optimisations: exterior shell (shell_mode) "), buf_puts(b, a->topts.priority ? "priority" : "off (the native default)"), buf_puts(b, "; "); /* SHELL1, NUI4 */
     snprintf(t, sizeof t, "moving budget (moving_fps) %s; far parts as proxies (moving_proxies) %s; links' GPU budget (link_gpu_mb) %s; edges (action edges) %s; cull pass on the GPU (no setting) on\n",
-             a->moving_fps > 0 ? (snprintf(t + 300, 40, "%d fps", a->moving_fps), t + 300) : "off", a->hlod ? "on" : "off",
-             a->gpu_budget ? (snprintf(t + 340, 40, "%llu MB", (unsigned long long)(a->gpu_budget >> 20)), t + 340) : "off (no limit)",
+             a->moving_fps > 0 ? (snprintf(f1, sizeof f1, "%d fps", a->moving_fps), f1) : "off", a->hlod ? "on" : "off",
+             a->gpu_budget ? (snprintf(f2, sizeof f2, "%llu MB", (unsigned long long)(a->gpu_budget >> 20)), f2) : "off (no limit)",
              nv_render_edges(a->r) == NV_EDGES_SCREEN ? "screen" : nv_render_edges(a->r) == NV_EDGES_LINES ? "lines" : "off");
     t[strcspn(t, "\n")] = 0;
     size_t k = strlen(t);
     if (a->use_tiles)
         snprintf(t + k, sizeof t - k, "; tiles (renderer_path) on: occlusion (draw_visible) %s%s, error (error_px) %.2g px, levels of detail (lod) %s, small elements (still_px) %.2g px, back faces (cull_back) %s\n",
-                 a->topts.occlusion ? "on" : "off", a->topts.occlusion ? (a->topts.groups ? " to groups of 8 elements (occlusion_groups)" : " by tile (occlusion_groups off)") : "", a->topts.error_px, a->topts.lod ? "on" : "off", a->still_cut, a->topts.cull_back ? "culled" : "drawn");
+                 a->topts.occlusion ? "on" : "off", a->topts.occlusion ? (a->topts.groups ? (snprintf(grp, sizeof grp, " to groups of %d elements (occlusion_groups, occlusion_group)", (int)opt_num(a, "occlusion_group", 2)), grp) : " by tile (occlusion_groups off)") : "", a->topts.error_px, a->topts.lod ? "on" : "off", a->still_cut, a->topts.cull_back ? "culled" : "drawn");
     else snprintf(t + k, sizeof t - k, "; tiles (renderer_path) off: parts\n");
     buf_puts(b, t);
     snprintf(a->settings_line, sizeof a->settings_line, "%.*s", (int)strcspn(t + 15, "\n"), t + 15);
@@ -547,14 +584,35 @@ void perf_report(App *a, Buf *b) {
     optimisations_report(a, b);
     snprintf(t, sizeof t, "adapter: %s (%s)\n", a->gpu_name ? a->gpu_name : "unknown", a->gpu_driver ? a->gpu_driver : "?"), buf_puts(b, t);
     snprintf(t, sizeof t, "canvas: %u x %u px, device pixel ratio %.2g\n", a->vpw, a->vph, a->offscreen ? 1.0 : SDL_GetWindowPixelDensity(a->win)), buf_puts(b, t);
+    /* NUI4: the power state (battery against mains moves every number by tens of percent: compare in one state only) and the
+     * display (vsync presents at its rate: the frames as vblanks missed) */
+    snprintf(t, sizeof t, "power: %s\n", a->power[0] ? a->power : "unknown"), buf_puts(b, t);
+    if (a->refresh_hz > 0)
+        snprintf(t, sizeof t, "display: %.2f Hz, vsync; vblanks missed while moving %llu of %llu presents\n", a->refresh_hz, (unsigned long long)a->missed_vbl,
+                 (unsigned long long)(a->presents_moving + a->missed_vbl)), buf_puts(b, t);
+    else buf_puts(b, "display: offscreen (no vsync)\n");
     buf_puts(b, "frame time (draw to pixels: record to the GPU's fence), last 2048 frames:\n");
-    fline(b, "  moving: ", stats(a->ring_move, a->nmove, 0));
-    fline(b, "  still:  ", stats(a->ring_still, a->nstill, 0));
+    fline(b, "  moving:    ", stats(a->ring_move, a->nmove, 0));
+    fline(b, "  3D still:  ", stats(a->ring_still, a->nstill, 0));
+    fline(b, "  UI alone (idle redraws, panels): ", stats(a->ring_ui, a->nui, 0));
+    if (a->nstart) { /* NUI4: event -> its frame started (the input rule: 33 ms, 200 ms worst) and the slowest one's split */
+        Stats ss = stats(a->start_ms, a->nstart, 0);
+        char sm[64], sp[64], sx[64];
+        msf(sm, sizeof sm, ss.median), msf(sp, sizeof sp, ss.p95), msf(sx, sizeof sx, ss.max);
+        snprintf(t, sizeof t, "inputs: event -> its frame started: n %d, median %s, p95 %s, max %s\n", ss.n, sm, sp, sx), buf_puts(b, t);
+        const double *x = a->in_worst;
+        snprintf(t, sizeof t, "  slowest start (%s): waited on a previous frame's fence %.1f ms, on the swapchain (vsync) %.1f ms, other work %.1f ms, its handler %.1f ms; "
+                              "then its CPU %.1f ms, record %.1f ms, fence wait %.1f ms, GPU %.1f ms (%.0f triangles)\n",
+                 a->in_worst_what, x[1], x[2], x[4], x[5], x[6], x[8], x[9], x[10], x[11]), buf_puts(b, t);
+    }
     nv_render_stats st = nv_render_get_stats(a->r);
     snprintf(t, sizeof t, "last frame: %llu triangles, %u draw calls; parts %u, commands %u; proxies drawn %u\n", (unsigned long long)st.tris, st.draws,
              st.parts, st.commands, st.proxies), buf_puts(b, t);
     uint64_t peak = 0, rss = app_rss(&peak);
-    snprintf(t, sizeof t, "memory: GPU buffers %.1f MB, process %.1f MB (peak %.1f MB)\n", st.gpu_bytes / 1048576.0, rss / 1048576.0, peak / 1048576.0), buf_puts(b, t);
+    uint64_t an, fl;
+    app_rss_split(&an, &fl);
+    snprintf(t, sizeof t, "memory: GPU buffers %.1f MB, process %.1f MB (peak %.1f MB; now %.0f MB heap, %.0f MB of files read in place)\n", st.gpu_bytes / 1048576.0,
+             rss / 1048576.0, peak / 1048576.0, an / 1048576.0, fl / 1048576.0), buf_puts(b, t);
     uint32_t nel = 0;
     uint64_t tris = 0;
     for (uint32_t k = 0; k < nv_render_nparts(a->r); k++) nel += nv_part_scene(nv_render_part(a->r, k))->nelements, tris += nv_part_scene(nv_render_part(a->r, k))->tris_total;

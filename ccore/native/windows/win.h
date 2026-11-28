@@ -29,6 +29,9 @@ char *win_realpath(const char *path, char *out);
  * abort() writes one line and the stack as "bimble(+0x<offset>)" lines to fd (the session log) and to stderr; then the
  * process ends with the exception's code (native/symbolize.sh reads the lines against the build's .pdb) */
 void win_crash_install(int fd);
+/* the power source as app_power says it (NUI4): "mains", "battery 62 %", "mains (no battery)" or "unknown"
+ * (GetSystemPowerStatus); ", battery saver" when Windows' saver is on */
+void win_power(char *o, size_t n);
 /* runs exe with argv (argv[0] first, NULL-terminated; each quoted as CommandLineToArgvW reads it) and waits: its exit code,
  * -1 when it cannot start */
 int win_run_wait(const char *exe, char *const *argv);

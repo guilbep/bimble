@@ -683,7 +683,10 @@ static void run(cc_link_job *j) {
                 char tt[160];
                 if (!o.leaf_tris) cc_tiles_default(&o);
                 cc_tiles_opts_text(&o, tt, sizeof tt);
-                if (!cc_link_cache_tiles_match(vf->source.p, vf->source.n, tt)) j->incomplete = 1;
+                if (!cc_link_cache_tiles_match(vf->source.p, vf->source.n, tt)) {
+                    j->incomplete = 1;
+                    if (!j->note[0]) snprintf(j->note, sizeof j->note, "re-indexing (settings changed)"); /* NUI4: said, not mysterious */
+                }
             }
             snprintf(j->cache, sizeof j->cache, "%s", cp);
             if (c) snprintf(j->log, sizeof j->log, "%s", alt_log);

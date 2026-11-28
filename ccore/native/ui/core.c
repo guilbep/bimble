@@ -15,10 +15,22 @@
 int core_call(App *a, const char *op, const char *name, const char *body, Buf *out) {
     if (!body) body = "";
     buf_clear(out);
+    double t0 = app_now();
     nv_ses_wr(a->loader);
+    double t1 = app_now();
     int st = cc_call(a->ses, op, name ? name : "", body, strlen(body), out);
     nv_ses_unwr(a->loader);
-    if (strcmp(op, "query")) a->core_rev++; /* anything but a query may change what the queries answer */
+    double t2 = app_now();
+    /* NUI4: a slow call on the UI thread named (the session log; inputs.csv's cpu_ms says when, this says what) */
+    if (t2 - t0 > 30) {
+        static int said;
+        if (said++ < 200) slog("core: %s %s %.0f ms (%.0f ms waiting for the session's lock)", op, name ? name : "", t2 - t0, t1 - t0);
+        if (getenv("BIMBLE_DEBUG_CORE")) fprintf(stderr, "core: %s %s %.0f ms (lock %.0f ms)\n", op, name ? name : "", t2 - t0, t1 - t0);
+    }
+    /* anything but a query may change what the queries answer; NUI4: but a pointer's preview (a box handle followed, the
+     * measure's hover) changes nothing they show: no 8 queries again at every move */
+    int preview = !strcmp(op, "tool") && name && (!strcmp(name, "box_move") || !strcmp(name, "box_press") || !strcmp(name, "measure_pointer"));
+    if (strcmp(op, "query") && !preview) a->core_rev++;
     return st;
 }
 
@@ -370,9 +382,23 @@ int data_load(App *a) {
 void core_visibility(App *a) {
     if (!a->r) return;
     Json v = {0}, b = {0};
-    nv_render_clear_states(a->r);
     uint32_t total = a->next_elem;
-    if (core_query(a, "visibility_sets", NULL, &v) == 0 && total > NV_ELEM0) {
+    /* NUI4: the elements' states set again only when what decides them changed (the sets, the selection, the elements): a
+     * section box's drag asked this at every move, and each time every element's state was cleared and set (the tiles'
+     * marks and walks made again: 50-115 ms of the UI thread a move on a 252k-element project) */
+    static uint64_t vis_key;
+    Buf raw;
+    buf_init(&raw);
+    int vst = core_call(a, "query", "visibility_sets", "", &raw);
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; raw.p && i < raw.len; i++) h = (h ^ (uint8_t)raw.p[i]) * 1099511628211ull;
+    uint64_t extra[4] = {a->selected, total, a->link_gen, (uint64_t)a->nmsel};
+    for (int i = 0; i < 4; i++) h = (h ^ extra[i]) * 1099511628211ull;
+    for (int i = 0; i < a->nmsel; i++) h = (h ^ a->msel[i]) * 1099511628211ull;
+    int same = vst == CC_OK && h == vis_key;
+    vis_key = vst == CC_OK ? h : 0;
+    if (!same) nv_render_clear_states(a->r);
+    if (!same && vst == CC_OK && json_parse(&v, raw.p ? raw.p : "null", raw.len ? raw.len : 4) == 0 && total > NV_ELEM0) {
         uint8_t *mark = calloc(total, 1); /* 1 hidden, 2 isolated */
         const JrVal *now = jr_get(v.root, "now"), *hid = jr_get(v.root, "hidden_in_view"), *iso = jr_get(v.root, "isolated_in_view");
         const JrVal *byv = jr_get(v.root, "by_view");
@@ -393,8 +419,9 @@ void core_visibility(App *a) {
         if (mark && a->selected > NV_ELEM0 && a->selected - 1 < total && (mark[a->selected - 1] & 1)) a->selected = 0;
         free(mark);
     }
-    if (a->selected > NV_ELEM0) nv_render_set_state(a->r, a->selected - 1, 1);
-    for (int i = 0; i < a->nmsel; i++) if (a->msel[i] > NV_ELEM0 && a->msel[i] - 1 < total) nv_render_set_state(a->r, a->msel[i] - 1, 1);
+    if (!same && a->selected > NV_ELEM0) nv_render_set_state(a->r, a->selected - 1, 1);
+    for (int i = 0; !same && i < a->nmsel; i++) if (a->msel[i] > NV_ELEM0 && a->msel[i] - 1 < total) nv_render_set_state(a->r, a->msel[i] - 1, 1);
+    buf_free(&raw);
     if (core_query(a, "visibility", NULL, &b) == 0) {
         const JrVal *sb = jr_get(b.root, "section_box"), *box = sb ? jr_get(sb, "box") : NULL;
         const JrVal *mn = box && box->type == JR_OBJ ? jr_get(box, "min") : NULL, *mx = box && box->type == JR_OBJ ? jr_get(box, "max") : NULL;
