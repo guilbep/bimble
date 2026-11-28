@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/seen.comp (no defines); sha1 24e0011740d4fe4f common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from seen.comp.h sha1 4d44f86ec33a4f89 */
+/* native/build.sh shaders: native/shaders/seen.comp (no defines); sha1 8c6e00647ef82033 common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from seen.comp.h sha1 663e8b2537abe8d3 */
 {
 0x44,0x58,0x42,0x43,0xc8,0xc8,0x11,0x5c,0x57,0x1d,0x37,0x5b,0x76,0x81,0x8d,0x03,
 0x0f,0xc9,0xe9,0x8d,0x01,0x00,0x00,0x00,0xd4,0x0e,0x00,0x00,0x07,0x00,0x00,0x00,

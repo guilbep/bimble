@@ -24,7 +24,8 @@
 #         checked (native/deps.sh --check), the shaders' committed SPIR-V against their sources (native/build.sh
 #         shaders --check), the shell's data against the TypeScript sources, build.sh
 #         native-app, then test/native_app_test.mjs with CCORE_NATIVE_REQUIRED=1 (no skip: a missing
-#         SDL3 or Vulkan device fails), and the same under ASan and UBSan (native/build.sh asan).
+#         SDL3 or Vulkan device fails), native_app and native_pick again with BIMBLE_IDS_STORAGE=1 (Direct3D 12's id
+#         buffer path, WINAPP), and the same under ASan and UBSan (native/build.sh asan).
 #   clang for a machine with neither tcc nor wasm-ld (macOS, ticket MAC1, the job ccore-macos):
 #         test/run.sh with clang (the kernel when deps.sh built it), then test/host.sh on the host
 #         built by build.sh native (clang -O2 -Werror, every suite and tool too).
@@ -175,6 +176,9 @@ native_suites() {
     suite native_app env CCORE_NATIVE_REQUIRED=1 node test/native_app_test.mjs
     suite native_geo env CCORE_NATIVE_REQUIRED=1 node test/native_geo_test.mjs
     suite native_pick env CCORE_NATIVE_REQUIRED=1 node test/native_pick_test.mjs
+    # WINAPP (ADR 0089): Direct3D 12's path (the id buffer a read-only storage texture) forced on this device too
+    suite native_app_ids env CCORE_NATIVE_REQUIRED=1 BIMBLE_IDS_STORAGE=1 node test/native_app_test.mjs
+    suite native_pick_ids env CCORE_NATIVE_REQUIRED=1 BIMBLE_IDS_STORAGE=1 node test/native_pick_test.mjs
     suite build-native-asan native/build.sh asan
     suite native_app_asan env CCORE_NATIVE_REQUIRED=1 NATIVE_BIN=out/app-asan/bimble ASAN_OPTIONS=detect_leaks=0 node test/native_app_test.mjs
 }

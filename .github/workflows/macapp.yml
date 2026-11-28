@@ -177,6 +177,8 @@ jobs:
           rc=0
           NATIVE_TMP=$PWD/../$OUT node test/native_app_test.mjs 2>&1 | tee "../$OUT/native_app_test.log"; rc=$((rc | PIPESTATUS[0]))
           NATIVE_TMP=$PWD/../$OUT node test/native_geo_test.mjs 2>&1 | tee "../$OUT/native_geo_test.log"; rc=$((rc | PIPESTATUS[0]))
+          # WINAPP (ADR 0089): Direct3D 12's path (the id buffer a read-only storage texture) forced on Metal too
+          NATIVE_TMP=$PWD/../$OUT BIMBLE_IDS_STORAGE=1 node test/native_app_test.mjs 2>&1 | tee "../$OUT/native_app_ids_test.log"; rc=$((rc | PIPESTATUS[0]))
           exit $rc
       - name: Summary
         if: always()
@@ -190,7 +192,7 @@ jobs:
             grep -E "macapp_test:|FAIL" "$OUT/macapp_test.log" || true
             grep -E "selftest-window: (video|GPU|claimed|size|ok|FAILED|exit)" "$OUT/selftest.txt" 2> /dev/null || true
             grep -E "exit|first picture|FAIL|refused|error" "$OUT/shot.txt" "$OUT/orbit.txt" "$OUT/truth.txt" 2> /dev/null | head -30 || true
-            grep -E "passed|skipped|FAIL" "$OUT/native_app_test.log" "$OUT/native_geo_test.log" 2> /dev/null | head -40 || true
+            grep -E "passed|skipped|FAIL" "$OUT/native_app_test.log" "$OUT/native_geo_test.log" "$OUT/native_app_ids_test.log" 2> /dev/null | head -40 || true
             grep -E "exit|crash|last-log" "$OUT/crash.txt" "$OUT/window.txt" 2> /dev/null | head -12 || true
             head -6 "$OUT/symbolize.txt" 2> /dev/null || true
             echo '```'
