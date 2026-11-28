@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/screen.vert (no defines); sha1 1814661868cd1be7 common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from screen.vert.h sha1 a865e13e6a0affed */
+/* native/build.sh shaders: native/shaders/screen.vert (no defines); sha1 ea87c716092e2003 common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from screen.vert.h sha1 d218a100b5fa028d */
 "#include <metal_stdlib>\n"
 "#include <simd/simd.h>\n"
 "\n"
@@ -7,17 +7,13 @@
 "\n"
 "struct main0_out\n"
 "{\n"
-"    float2 m_24 [[user(locn0)]];\n"
 "    float4 gl_Position [[position]];\n"
 "};\n"
 "\n"
 "vertex main0_out main0(uint gl_VertexIndex [[vertex_id]])\n"
 "{\n"
 "    main0_out out = {};\n"
-"    float _18 = float((int(gl_VertexIndex) << 1) & 2);\n"
-"    float _21 = float(int(gl_VertexIndex) & 2);\n"
-"    out.m_24 = float2(_18, 1.0 - _21);\n"
-"    out.gl_Position = float4((float2(_18, _21) * 2.0) - float2(1.0), 0.0, 1.0);\n"
+"    out.gl_Position = float4((float2(float((int(gl_VertexIndex) << 1) & 2), float(int(gl_VertexIndex) & 2)) * 2.0) - float2(1.0), 0.0, 1.0);\n"
 "    return out;\n"
 "}\n"
 "\n"

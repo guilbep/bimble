@@ -5,7 +5,6 @@
 layout(set = 2, binding = 0) uniform usampler2D ids;
 layout(set = 2, binding = 1) uniform sampler2D depth;
 layout(set = 3, binding = 0) uniform Edge { vec4 colour; vec4 k; }; // k.x: crease threshold
-layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 o;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);

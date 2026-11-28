@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/screen_edges.frag (no defines); sha1 6d2d6f70e90f0c5c common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from screen_edges.frag.h sha1 9a0197495154c064 */
+/* native/build.sh shaders: native/shaders/screen_edges.frag (no defines); sha1 49b0ac1f7dd17e59 common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from screen_edges.frag.h sha1 c1ea01b66595b2f5 */
 "#include <metal_stdlib>\n"
 "#include <simd/simd.h>\n"
 "\n"
@@ -25,19 +25,19 @@
 "    int2 _38 = _17 + int2(1, 0);\n"
 "    int2 _46 = _17 + int2(0, 1);\n"
 "    bool _59 = (_32 != _24.read(uint2(_38), 0).x) || (_32 != _24.read(uint2(_46), 0).x);\n"
-"    bool _152;\n"
+"    bool _150;\n"
 "    if ((!_59) && (_32 != 0u))\n"
 "    {\n"
 "        float4 _76 = _72.read(uint2(_17), 0);\n"
 "        float _77 = _76.x;\n"
 "        float _112 = 2.0 * _77;\n"
-"        _152 = fast::max(abs((_72.read(uint2((_17 - int2(1, 0))), 0).x + _72.read(uint2(_38), 0).x) - _112), abs((_72.read(uint2((_17 - int2(0, 1))), 0).x + _72.read(uint2(_46), 0).x) - _112)) > (_126._m1.x * _77);\n"
+"        _150 = fast::max(abs((_72.read(uint2((_17 - int2(1, 0))), 0).x + _72.read(uint2(_38), 0).x) - _112), abs((_72.read(uint2((_17 - int2(0, 1))), 0).x + _72.read(uint2(_46), 0).x) - _112)) > (_126._m1.x * _77);\n"
 "    }\n"
 "    else\n"
 "    {\n"
-"        _152 = _59;\n"
+"        _150 = _59;\n"
 "    }\n"
-"    if (!_152)\n"
+"    if (!_150)\n"
 "    {\n"
 "        discard_fragment();\n"
 "    }\n"
