@@ -46,6 +46,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <fcntl.h> /* WINAPP: _O_BINARY */
+#include <io.h>    /* _setmode */
 #endif
 #include <fcntl.h>
 #include <stdint.h>
@@ -645,6 +647,12 @@ int main(int argc, char **argv) {
         char **u = utf8_argv(&argc);
         if (u) argv = u;
     }
+    /* WINAPP: the standard streams in binary mode: "\n" stays one byte, as on POSIX, so a reader of the printed URL
+     * or of MCP's JSON lines gets the same bytes on every system (text mode wrote "\r\n": release_test read the URL
+     * with a "\r" at its end). The console still starts a new line on "\n". */
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
 #endif
     if (argc > 1 && !strcmp(argv[1], "mcp")) return cc_mcp_main(argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "--version")) {

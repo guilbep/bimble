@@ -23,6 +23,10 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <io.h>
+#define mkdir(path, mode) mkdir(path) /* WINAPP: no mode argument there */
+#endif
 #include "../host/host.h"
 #include "../session/calls.h"
 #include "../session/links.h"

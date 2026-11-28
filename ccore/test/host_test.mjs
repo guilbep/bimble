@@ -189,12 +189,17 @@ try {
   check("1000 query state, all 200", lat.length === 1000);
   if (lat.length) console.log(`query state latency over 1000 (node:http, keep-alive): p50 ${lat[499].toFixed(3)} ms, p95 ${lat[949].toFixed(3)} ms, max ${lat[999].toFixed(3)} ms`);
 
-  // SIGTERM -> exit 0.
+  // WINAPP: POST /quit needs the token, as every call.
+  check("POST /quit without the token -> 403", (await req("POST", "/quit")).status === 403);
+  check("host still serves after it", (await req("POST", `/query/state?t=${TOKEN}`)).status === 200);
+  // SIGTERM -> exit 0. Windows (ticket WIN1): Node kills with TerminateProcess there and no handler runs, so the clean
+  // stop there is POST /quit (WINAPP), checked the same way.
   agent.destroy();
-  host.kill("SIGTERM");
+  let qst = 0;
+  if (process.platform === "win32") qst = (await req("POST", `/quit?t=${TOKEN}`, { ag: new http.Agent({ keepAlive: false }) })).status;
+  else host.kill("SIGTERM");
   const ex = await Promise.race([exited, sleep(3000).then(() => null)]);
-  // Windows (ticket WIN1): Node kills with TerminateProcess there, no handler runs (exit code 1).
-  if (process.platform === "win32") console.log("skip SIGTERM -> exits 0 (win32: no SIGTERM)");
+  if (process.platform === "win32") check("POST /quit -> 204, exits 0", qst === 204 && ex && ex.code === 0, `${qst} ${JSON.stringify(ex)}`);
   else check("SIGTERM -> exits 0", ex && ex.code === 0, JSON.stringify(ex));
 } catch (e) {
   check("no exception in the test", false, e.stack ?? String(e));

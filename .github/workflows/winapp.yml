@@ -1,0 +1,170 @@
+name: winapp
+# Bimble on Windows (ticket WINAPP, ADR 0089): the core and its host (bimble-ccore), then the native app `bimble` on
+# Direct3D 12, then the release's zip, on GitHub's windows-latest (x86_64), alone and cheap so one change is one round
+# trip of minutes. One toolchain for the whole Windows build: MSYS2 CLANG64 (clang and lld for x86_64-w64-mingw32,
+# the UCRT, libc++; the same LLVM, mingw-w64 headers and UCRT as llvm-mingw, which cross-compiles the same code on a
+# Linux machine before a round). Every step that can only report says so and goes on; the logs, the GPU probe and the
+# archive are uploaded whatever happened.
+# Job core: the GPU probe (DXGI adapters, D3D12 on each and on WARP, a Vulkan loader), a compile check of every C file
+# (-Werror), the boolean kernel (deps.sh, cached), ccore/ci/run.sh clang (every C suite, then host_test and lab_boot
+# on the clang host), the host's node suites that run without a browser, then build.sh release and release_test.
+# On a manual run and on a pull request that touches what it builds (paths).
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, next]
+    paths:
+      - "ccore/**"
+      - "web-ui/scripts/**"
+      - ".github/workflows/winapp.yml"
+
+concurrency:
+  group: winapp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CCORE_PORT_BASE: auto
+      CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+      OUT: ccore/out/winapp-ci
+    steps:
+      # The goldens are compared byte for byte: no LF -> CRLF at checkout (the runner's git has core.autocrlf true).
+      - name: No line-end conversion at checkout
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (v4 on 26 Nov 2026)
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0 (v2 on 26 Nov 2026)
+        with:
+          msystem: CLANG64
+          update: false
+          path-type: inherit # node and Chrome from the runner
+          install: >-
+            git
+            zip
+            unzip
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - name: npm ci
+        shell: pwsh
+        working-directory: web-ui
+        run: npm ci --no-audit --no-fund
+      - name: Versions and the GPU
+        id: keys
+        run: |
+          mkdir -p "$OUT"
+          echo "manifold=$(sed -n 's/^MANIFOLD_TAG=\([^ ]*\).*/\1/p' ccore/deps.sh)" >> "$GITHUB_OUTPUT"
+          {
+            echo "uname -a: $(uname -a)"
+            powershell -NoProfile -Command "Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List; Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors | Format-List; Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, AdapterRAM | Format-List" 2>&1
+            clang --version | head -n 2
+            node --version
+            echo "nproc $(nproc)"
+            clang -O1 -Wall -Wextra ccore/native/windows/gpu_probe.c -ldxgi -ld3d12 -lole32 -o "$OUT/gpu_probe.exe" && "$OUT/gpu_probe.exe" || echo "gpu probe: exit $?"
+          } 2>&1 | tee "$OUT/versions.txt"
+      - name: Compile check (clang x86_64-w64-mingw32, each file)
+        working-directory: ccore
+        run: |
+          fails=0 files=0
+          for f in src/*.c session/*.c host/*.c tools/*.c test/*_test.c; do
+            [[ $f == src/wasm_stub.c ]] && continue
+            files=$((files + 1))
+            if ! clang -std=c11 -fsyntax-only -ferror-limit=0 -Wall -Wextra -Werror -Wno-unused-function \
+                -DRYU_ONLY_64_BIT_OPS -pthread -Isrc -Ivendor/ryu -Isession -Ihost "$f"; then
+              echo "::error file=ccore/$f::does not compile with clang for Windows"
+              fails=$((fails + 1))
+            fi
+          done
+          echo "compile check: $files files, $fails failed"
+          ((fails == 0))
+      - name: manifold (cache)
+        id: manifold
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ccore/out/deps/manifold
+          key: manifold-winapp-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.manifold }}-${{ hashFiles('ccore/deps.sh', 'ccore/portable.sh') }}
+      - name: ccore/deps.sh (manifold, clang++ and Ninja)
+        if: steps.manifold.outputs.cache-hit != 'true'
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_GENERATOR: Ninja
+        run: JOBS=4 ccore/deps.sh && ls -l ccore/out/deps/manifold/lib
+      - name: ccore/ci/run.sh clang (the C suites, host_test, lab_boot)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          CCORE_CI_TIMEOUT: "480"
+          CCORE_CI_LOGS: ccore/out/winapp-ci/clang
+        run: ccore/ci/run.sh clang
+      - name: The host's node suites (no browser)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 35
+        working-directory: ccore
+        env:
+          HOST_BIN: ${{ github.workspace }}\ccore\out\native\bimble-ccore.exe
+        run: |
+          mkdir -p out/winapp-ci/node
+          bad=0
+          for t in fs_test files_test mcp_test mesh_http_test session_test session_log_test versions_test links_test verbs_session_test \
+              link_folder_test link_index_test link_lazy_test link_retry_test link_tiles_test link_large_test large_test refresh_test \
+              annotations_test views_test schedules_test visibility_test palette_test open_app_test web_session_log_test; do
+            [[ -f test/$t.mjs ]] || { echo "skip  $t (no such suite)"; continue; }
+            t0=$(date +%s)
+            rc=0
+            timeout -k 15 300 node test/$t.mjs > out/winapp-ci/node/$t.log 2>&1 < /dev/null || rc=$?
+            sums=$(grep -oE '[0-9]+ passed, [0-9]+ failed' out/winapp-ci/node/$t.log | tail -n 1)
+            sk=$(grep -m1 -E '^skipped: ' out/winapp-ci/node/$t.log | cut -c1-120)
+            if ((rc)) || grep -qE '^FAIL' out/winapp-ci/node/$t.log; then
+              bad=$((bad + 1)); echo "FAIL  $t $(( $(date +%s) - t0 )) s ${sums:-$sk} (exit $rc)"
+              grep -E '^FAIL' out/winapp-ci/node/$t.log | head -n 12 | cut -c1-300
+            else echo "ok    $t $(( $(date +%s) - t0 )) s ${sums:-$sk}"; fi
+          done
+          echo "node suites: $bad failed"
+          ((bad == 0))
+      - name: build.sh release and release_test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          rc=0
+          ccore/build.sh release > "$OUT/build-release.log" 2>&1 || rc=$?
+          tail -n 15 "$OUT/build-release.log"
+          ((rc == 0)) || exit $rc
+          node ccore/test/release_test.mjs 2>&1 | tee "$OUT/release_test.log"
+          exit "${PIPESTATUS[0]}"
+      - name: Logs of the failed suites
+        if: ${{ !cancelled() }}
+        run: |
+          for f in "$OUT"/clang/*.log "$OUT"/node/*.log ccore/out/t9b-*.log ccore/out/run-clang/log/*; do
+            [[ -f $f ]] || continue
+            grep -qE '^FAIL|FAIL | [1-9][0-9]* failed|error:' "$f" || continue
+            echo "::group::$f"
+            grep -nE 'FAIL|error|Error|passed, ' "$f" | head -n 80 | cut -c1-400 || true
+            echo "--- last 60 lines"
+            tail -n 60 "$f" | cut -c1-400
+            echo "::endgroup::"
+          done
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (v4 on 26 Nov 2026)
+        with:
+          name: winapp-core-logs
+          path: |
+            ccore/out/winapp-ci/
+            ccore/out/t9b-*.log
+            ccore/out/run-clang/log/
+            ccore/out/release/*.zip
+          retention-days: 14

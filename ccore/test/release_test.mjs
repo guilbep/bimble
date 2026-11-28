@@ -28,7 +28,8 @@
 // Windows (ticket WIN2): bimble-ccore-<VERSION>-x86_64-windows.zip, listed and unpacked by the
 // system's tar.exe (bsdtar reads zip), bimble-ccore.exe; llvm-objdump -p for ldd (no libc++,
 // libunwind, winpthreads DLL: linked static); the web/ links are a file link and a junction to
-// C:\Windows; no SIGTERM and no stand-in for ShellExecuteW: those two checks print a skip line.
+// C:\Windows; no stand-in for ShellExecuteW: that check prints a skip line. WINAPP: no SIGTERM there (node's kill() is
+// TerminateProcess): the host is stopped by POST /quit, checked to exit 0 (on every system for the --port host).
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -109,8 +110,16 @@ async function waitUrl(st) {
   for (let i = 0; i < 400 && !/\n/.test(st.out) && st.proc.exitCode === null; i++) await sleep(5);
   return st.out.split("\n")[0];
 }
-async function stop(st) {
-  st.proc.kill("SIGTERM");
+/** WINAPP: POST /quit with the printed URL's token (the clean stop on Windows, where node's kill() is TerminateProcess
+ *  and no handler runs); its status, or 0 without a URL. */
+async function quit(st) {
+  const m = /^http:\/\/127\.0\.0\.1:(\d+)\/.*[?&]token=([0-9a-f]{32})/.exec(st.out.split("\n")[0]);
+  return m ? (await post(Number(m[1]), `/quit?t=${m[2]}`)).status : 0;
+}
+/** Stops a host: SIGTERM, or on Windows POST /quit; then its exit ({code, sig}), or null after 3 s. */
+async function stop(st, how = WIN ? "quit" : "SIGTERM") {
+  if (how === "quit") st.quit = await quit(st);
+  else st.proc.kill("SIGTERM");
   return Promise.race([st.exited, sleep(3000).then(() => null)]);
 }
 
@@ -299,9 +308,9 @@ try {
   check("two GETs on one connection", (two.head + two.body.toString()).split("HTTP/1.1 200").length === 3);
 
   const ex = await stop(host);
+  // WINAPP: on Windows the clean stop is POST /quit (no SIGTERM there; node's kill() is TerminateProcess)
+  check(WIN ? "POST /quit -> 204, exits 0" : "SIGTERM -> exits 0", ex && ex.code === 0 && (!WIN || host.quit === 204), `${JSON.stringify(ex)} ${host.quit ?? ""}`);
   host = null;
-  if (WIN) console.log("skip SIGTERM -> exits 0 (win32: no SIGTERM; node ends the process with TerminateProcess)");
-  else check("SIGTERM -> exits 0", ex && ex.code === 0, JSON.stringify(ex));
 
   // SIZE1: Roboto from the user's folder (BIMBLE_FONTS), as a user who adds the files would.
   if (plan) {
@@ -344,7 +353,9 @@ try {
   const url2 = await waitUrl(host);
   check("--port N: the URL names N", url2.startsWith(`http://127.0.0.1:${p2}/?native=1&gl=1&port=${p2}&token=`), url2);
   check("--port N, no model: GET / -> 200", (await get(p2, "/")).status === 200);
-  await stop(host);
+  check("POST /quit without the token -> 403, still serving", (await post(p2, "/quit")).status === 403 && (await get(p2, "/")).status === 200);
+  const exq = await stop(host, "quit"); // WINAPP: the clean stop over HTTP, on every system
+  check("POST /quit -> 204, exits 0", exq && exq.code === 0 && host.quit === 204, `${JSON.stringify(exq)} ${host.quit}`);
   host = null;
 
   // The browser: xdg-open gets the URL, detached, with none of the host's sockets (a browser it
@@ -389,8 +400,13 @@ try {
 } catch (e) {
   check("no exception", false, e?.stack ?? String(e));
 } finally {
-  if (host) host.proc.kill("SIGKILL");
-  rmSync(tmp, { recursive: true, force: true });
+  // WINAPP: wait for the killed host's end before removing its folder. On Windows a running process holds its
+  // working directory (here inside tmp) and its open files: rmSync right after kill() failed with EPERM.
+  if (host) {
+    host.proc.kill("SIGKILL");
+    await Promise.race([host.exited, sleep(5000)]);
+  }
+  rmSync(tmp, { recursive: true, force: true, maxRetries: WIN ? 10 : 0 });
 }
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

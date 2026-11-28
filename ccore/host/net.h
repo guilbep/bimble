@@ -61,9 +61,21 @@ static const char *net_error(void) {
     snprintf(m, sizeof m, "Winsock error %d", WSAGetLastError());
     return m;
 }
+/* WINAPP: the console's events too: Ctrl+C and Ctrl+Break stop as SIGINT does; closing the console window,
+ * logging off and shutting down stop the same way, and the handler then waits (the system ends the process when it
+ * returns, about 5 s after a close at most) so main() can write the session's last change and exit first. */
+static void (*net_on_stop)(int);
+static BOOL WINAPI net_console(DWORD ev) {
+    if (!net_on_stop) return FALSE;
+    net_on_stop(SIGINT);
+    if (ev == CTRL_CLOSE_EVENT || ev == CTRL_LOGOFF_EVENT || ev == CTRL_SHUTDOWN_EVENT) Sleep(4500);
+    return TRUE;
+}
 static void net_signals(void (*on_stop)(int)) {
     signal(SIGINT, on_stop);
     signal(SIGTERM, on_stop);
+    net_on_stop = on_stop;
+    SetConsoleCtrlHandler(net_console, TRUE);
 }
 #else
 #include <arpa/inet.h>
