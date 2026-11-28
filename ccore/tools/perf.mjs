@@ -47,6 +47,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { port } from "../test/ports.mjs";
 import { CHROMIUM, LAB_GPU, gpuFlags } from "../test/lib/chromium.mjs";
+import { powerState } from "./power.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = resolve(CCORE, "../web-ui");
@@ -528,6 +529,7 @@ async function main() {
   L.push("## Measuring conditions", "");
   L.push(`- ${new Date().toISOString().slice(0, 10)}, commit ${rev}, mode ${FULL ? `full (${LH_RUNS} Lighthouse runs, ${LOADS} loads, large model)` : `CI (${LH_RUNS} Lighthouse run, ${LOADS} loads, sample model only)`}, ${Math.round((Date.now() - t00) / 1000)} s.`);
   L.push(`- Machine: ${platform()} ${release().split("-")[0]} ${arch()}, ${cpu.length} CPUs (${cpu[0]?.model && cpu[0].model !== "unknown" ? cpu[0].model : "model not reported"}), ${(totalmem() / 2 ** 30).toFixed(0)} GiB; load average at start ${load0.map((x) => x.toFixed(2)).join(" / ")}, at end ${load1.map((x) => x.toFixed(2)).join(" / ")} (1 / 5 / 15 min).`);
+  L.push(`- ${powerState().line}.`);
   L.push(`- Browser: ${browserInfo.product}, headless, \`LAB_GPU=${LAB_GPU}\` (\`${gpuFlags().join(" ")}\`); GL renderer: ${browserInfo.gpu}. Node ${process.version}. Lighthouse ${LH ? LH.version : "not run"}.`);
   if (LAB_GPU === "software") L.push("- **SwiftShader is software rendering on the CPU.** The frame times below are NOT what a user's GPU gives: compare them across runs and machines through the triangles drawn per frame, not as user-facing fps.");
   else L.push(`- **The machine's GPU draws** (\`LAB_GPU=${LAB_GPU}\`, DEV.md): these frame times are not comparable with a SwiftShader run.`);

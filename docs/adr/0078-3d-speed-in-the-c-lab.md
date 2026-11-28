@@ -969,6 +969,21 @@ on his data; every optimisation a setting with a good default and an off value).
    (`boxHidden`'s `beyond`). The whole frame after such a resize drew 22 M triangles instead of 105 M.
 73. **The pyramid's read-back waits for the last frame's fence**: its `getBufferSubData` is a synchronous round trip to
    the GPU process, which waited behind the frame drawn since.
+74. **The wheel's and an orbit's pivots come from the pointer's readout** (28 Nov 2026, the red `main` after preview.8): the
+   status bar's readout, made while the pointer rested on the picture now on screen (after the frame, the GPU idle, 200
+   ms after an input), is kept with its pointer position and frame; a wheel or a press there takes its element and point
+   without reading anything. A one-pixel read at the input, even with the page's last frame done, waited behind the GPU
+   process's other work (another canvas: 1.6 s on SwiftShader). A pointer that did not rest (moved and wheeled within one
+   frame or 200 ms of an input) still reads at the input when the GPU is idle (`nav.pivotPick` "readout read now"), else
+   the plane at once ("gpu busy"). **Alternative:** the plane whenever no readout is there (no read on an input's path at
+   all): a quick move and wheel would zoom about the plane for the whole gesture; left open (see "What is left").
+75. **A canvas resize waits for the GPU** (28 Nov 2026): the size comes from the viewport's box, and a new drawing buffer
+   is made only once the last frame's fence has signalled; meanwhile the canvas keeps its size in CSS px (the viewport
+   clips it, or shows its ground beside it), the fill stops and each loop asks again. Setting `canvas.width` is a
+   synchronous round trip to the GPU process that waited behind the frames still drawn: 190 to 815 ms of a click's or an
+   Escape's main thread on 2 cores with SwiftShader (the properties panel opens and closes with the selection).
+   `lab_links_3d`'s hide feedback (the panel closes): 72.6 and 123.7 ms against 252.7 ms on the code before, at load
+   3.6-7.1. **Alternative:** the panel over the canvas (no resize at all): a design change, left to step 2's ticket.
 
 ### Evidence (ticket VIS2)
 
@@ -1056,6 +1071,10 @@ From ticket VIS1 (amendment 7):
   the masks for the resized pyramid on the feedback frame, the canvas resize itself (the panel over the canvas instead);
   the skip is removed when the cases pass 10 of 10 on the real GPU. The same path is the lead for the press after
   Escape on the owner's project.
+- **Reads on an input's path** (decision 74): a pointer that did not rest still reads one pixel at the wheel or the press
+  (1.6 s behind another canvas's work on SwiftShader, `lab_input_time.mjs`); a click's pick reads the element attachment
+  too (and a link's triangles by `getBufferSubData` when its detail is not in the page). Without them: the plane for a
+  quick move and wheel, and a pick from a read-back copy of the element attachment made while idle.
 - **`draw_visible` on a real project of links**: done by amendment 9 (VIS2: f32 at georeferenced coordinates, copies'
   shape offsets; on by default). **The fill counts what culling left out**: done (amendment 9, decision 67).
 

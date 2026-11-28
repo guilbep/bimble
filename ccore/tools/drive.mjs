@@ -32,10 +32,12 @@
 // Gesture steps (a JSON array of strings, or --do with steps separated by ';'):
 //   wait ready|first-picture|complete|idle   ready: the page drew with every link's detail loaded; first-picture: any
 //                         picture (stand-ins or detail); complete: the complete picture; idle: no frame for 500 ms
+//   wait gpu              the page's GL commands done on the GPU (a fence, polled; WebGL's finish() is a flush in Chromium)
 //   orbit DX DY MS [pause]  a held left drag of DX, DY CSS px over MS ms, moves at 60 Hz (fire and forget, as the OS
 //                         sends them); "pause" adds 2 human pauses of 200 ms
 //   pan DX DY MS          the same with the middle button
 //   zoom STEPS MS         STEPS wheel notches (negative: out) spread over MS ms, at the centre
+//   move X Y | move centre  the pointer moved there, no button (a user's pointer rests before a wheel or a press)
 //   click X Y | click element GLOBALID | click centre     a left click (an element: at its box's centre on screen)
 //   key KEY               a key press (KeyboardEvent.key, e.g. "Escape", "f")
 //   fit                   the home camera fitted (the page's bench hook)
@@ -67,6 +69,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { port, vitePort } from "../test/ports.mjs";
 import { CHROMIUM, chromiumEnv, gpuFlags, RENDERER_EXPR } from "../test/lib/chromium.mjs";
+import { powerState } from "./power.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = process.env.DRIVE_UI ? resolve(process.env.DRIVE_UI) : resolve(CCORE, "../web-ui"); // DRIVE_UI: another tree's web-ui (the code before a change)
@@ -83,6 +86,9 @@ const f0 = (v) => f1(v, 0);
 
 /** VIS2: where --georef places the synthetic links (mm from the project's origin): as far as Swiss coordinates put a
  *  real project's links from an empty project's origin (f32 steps of 256 mm there). Synthetic numbers. */
+/** A page expression: resolves when the viewport's GL commands so far are done on the GPU (a fence polled every 5 ms, at
+ *  most 20 s), with the ms waited. (WebGL's finish() is a flush in Chromium: it does not wait.) */
+export const GPU_DONE = `(async () => { const g = document.getElementById('bimble').getContext('webgl2'), s = g.fenceSync(g.SYNC_GPU_COMMANDS_COMPLETE, 0), t0 = performance.now(); g.flush(); while (g.getSyncParameter(s, g.SYNC_STATUS) !== g.SIGNALED && performance.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 5)); g.deleteSync(s); return performance.now() - t0; })()`;
 export const GEOREF = [2600000000, 1200000000, 450000];
 
 export const PRESETS = {
@@ -207,6 +213,8 @@ export class Drive {
 
   async open() {
     const o = this.o;
+    this.power = powerState(); // (VIS2: never compare runs taken in different power states)
+    if (!o.quiet || this.power.battery) console.log(`drive: ${this.power.line}`);
     const [cw, ch] = String(o.size).split("x").map(Number);
     this.cw = cw, this.ch = ch;
     const root = o.scratchRoot ?? SCRATCH_ROOT; // (a test: its own temp folder)
@@ -408,7 +416,23 @@ export class Drive {
       let last = -1, since = Date.now();
       return this.waitFor("idle", 120000, async () => { const n = await this.ev(`${g}.frames`); if (n !== last) last = n, since = Date.now(); return Date.now() - since >= 500; }, 50);
     }
+    if (what === "gpu") return this.ev(GPU_DONE);
     throw new Error(`wait ${what}?`);
+  }
+  /** VIS2: the CPU time (ms) this Drive's Chromium GPU process has used (Linux /proc; null elsewhere): a settle check (a
+   *  CPU rasteriser's GPU process still drawing is busy here while the page's own frame counter is quiet). */
+  gpuCpuMs() {
+    let ms = null;
+    try {
+      for (const pid of readdirSync("/proc").filter((x) => /^\d+$/.test(x))) {
+        let cmd;
+        try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
+        if (!cmd.includes(this.temps[0]) || !cmd.includes("--type=gpu-process")) continue;
+        const st = readFileSync(`/proc/${pid}/stat`, "utf8"), f = st.slice(st.lastIndexOf(")") + 2).split(" ");
+        ms = (ms ?? 0) + (Number(f[11]) + Number(f[12])) * 10; // (utime, stime in clock ticks: 100 a second on Linux)
+      }
+    } catch { /* not Linux */ }
+    return ms;
   }
   async screenshot(name, small = false) {
     const dir = this.dir;
@@ -447,6 +471,12 @@ export class Drive {
         case "orbit": await this.drag(Number(a[1]), Number(a[2]), Number(a[3]), "left", a[4] === "pause"); break;
         case "pan": await this.drag(Number(a[1]), Number(a[2]), Number(a[3]), "middle", a[4] === "pause"); break;
         case "zoom": await this.zoom(Number(a[1]), Number(a[2] ?? 500)); break;
+        case "move": { // the pointer moved there (no button), as before a wheel or a press
+          const b = await this.canvasBox();
+          if (a[1] === "centre" || a[1] === "center") await this.mouse("mouseMoved", b.x + b.w / 2, b.y + b.h / 2);
+          else await this.mouse("mouseMoved", Number(a[1]), Number(a[2]));
+          break;
+        }
         case "click": {
           const b = await this.canvasBox();
           if (a[1] === "centre" || a[1] === "center") await this.click(b.x + b.w / 2, b.y + b.h / 2);
@@ -592,7 +622,7 @@ export class Drive {
     const gpuOf = (f) => f.gpu ?? f.fence;
     const moving = kinds("m"), still = [...kinds("w")], slices = kinds("s");
     const s = {
-      name: basename(dir), at: new Date().toISOString(), load: loadNow(), browser: this.browserVersion, adapter: this.gpu.renderer, software: this.gpu.software, extensions: this.ext, timer: page.timer,
+      name: basename(dir), at: new Date().toISOString(), load: loadNow(), power: this.power ?? powerState(), browser: this.browserVersion, adapter: this.gpu.renderer, software: this.gpu.software, extensions: this.ext, timer: page.timer,
       size: this.o.size, dpr: Number(this.o.dpr), canvas: page.canvas, settings: this.o.settings ?? null,
       optimisations: page.settings ? Object.fromEntries(["draw_visible", "edge_mode", "cull_back", "still_px", "refill_offscreen", "moving_fps", "moving_proxies", "link_gpu_mb"].map((k) => [k, page.settings[k] ?? null])) : null, panel: !!this.o.panel, minMemGb: this.minMem, stopped: this.stopWhy,
       open: { firstPictureMs: page.proxyPreview ? page.proxyPreview.at : page.firstFrameMs, firstDetailMs: page.firstFrameMs, completeMs: page.fullFrameMs }, // performance.now() of the page (navigation start = 0)
@@ -659,7 +689,7 @@ export function profileTop(p, n) {
 
 function summaryMd(s) {
   const st = (x) => (x && x.n ? `${f1(x.median)} / ${f1(x.p95)} / ${f1(x.max)} (n ${x.n})` : "–");
-  const L = [`# drive: ${s.name}`, "", `${s.at}; load ${s.load}; ${s.browser ?? "?"}; adapter \`${s.adapter}\`${s.software ? " — SOFTWARE (a CPU rasteriser): not a GPU's numbers" : " (real GPU)"}; GPU time by ${s.timer ? "timer query" : "fence (draw start to the GPU's end, to a loop's resolution)"}`,
+  const L = [`# drive: ${s.name}`, "", `${s.at}; load ${s.load}; ${s.power?.line ?? "power: not recorded"}; ${s.browser ?? "?"}; adapter \`${s.adapter}\`${s.software ? " — SOFTWARE (a CPU rasteriser): not a GPU's numbers" : " (real GPU)"}; GPU time by ${s.timer ? "timer query" : "fence (draw start to the GPU's end, to a loop's resolution)"}`,
     `optimisations in force: ${s.optimisations ? Object.entries(s.optimisations).map(([k, v]) => `${k} ${v}`).join(", ") : "unknown (an older page)"}`,
     `window ${s.size} css px at dpr ${s.dpr} (canvas ${s.canvas.join(" x ")}); settings ${s.settings ?? "default"}; panel ${s.panel ? "open" : "closed"}; extensions: ${s.extensions.join(", ") || "none"}`, "",
     "| | median / p95 / max ms |", "|---|---|",
@@ -692,7 +722,10 @@ function compare(a, b) {
     ["moving script median", (s) => s.moving.js.median], ["moving GPU median", (s) => s.moving.gpu.median], ["moving triangles", (s) => s.moving.tris], ["moving draws", (s) => s.moving.draws],
     ["whole script median", (s) => s.whole.js.median], ["whole GPU median", (s) => s.whole.gpu.median], ["whole triangles", (s) => s.whole.tris], ["whole draws", (s) => s.whole.draws],
     ["slices", (s) => s.slices.n], ["first picture", (s) => s.open.firstPictureMs], ["complete", (s) => s.open.completeMs]];
+  const pw = (s) => (s.power ? `${s.power.source}, ${s.power.profile}` : "not recorded");
+  if (pw(A) !== pw(B)) console.log(`WARNING: the two runs were taken in different power states (${pw(A)} against ${pw(B)}): not comparable`);
   console.log(`| | ${A.name} | ${B.name} |\n|---|---|---|`);
+  console.log(`| power | ${pw(A)} | ${pw(B)} |`);
   for (const [k, fn] of rows) console.log(`| ${k} | ${f1(fn(A))} | ${f1(fn(B))} |`);
 }
 
