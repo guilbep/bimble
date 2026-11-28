@@ -108,7 +108,9 @@ quit
   }
   // NUI4: the fit (Fit all, the section box's first fit) takes the group of links holding most of the geometry: the local
   // link 2,600 km away is left out and said; fitted alone on request; an element of it selected, its group is fitted (the
-  // old fit took every link: a box 2,600 km wide, and no such step)
+  // old fit took every link: a box 2,600 km wide, and no such step). WINAPP: fitted alone, the far link is drawn at the
+  // scene origin (f32 steps under a mm: expect_origin_near) and five clicks along its beam each select it (the old code
+  // drew it 2,864 km away in 171 mm steps: the beam elsewhere, the clicks on the background; WARP missed the one click)
   const rf = run("geo-fit", `
 open :new
 wait 300
@@ -126,7 +128,20 @@ expect_fit_left 1
 fit_far
 wait 500
 shot fitfar.png
-click 0.41 0.5
+expect_origin_near a-local.ifc
+click 0.438 0.18
+frames 5
+expect_link a-local.ifc
+click 0.467 0.39
+frames 5
+expect_link a-local.ifc
+click 0.509 0.71
+frames 5
+expect_link a-local.ifc
+click 0.524 0.81
+frames 5
+expect_link a-local.ifc
+click 0.482 0.5
 frames 5
 expect_link a-local.ifc
 action fit
