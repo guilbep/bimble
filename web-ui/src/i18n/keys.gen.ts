@@ -868,6 +868,7 @@ export type PartKey =
   | "props.op.sleeve"
   | "props.op.title"
   | "props.op.width"
+  | "props.reading"
   | "props.triangles"
   | "props.volume"
   | "qty1.cols.apply"

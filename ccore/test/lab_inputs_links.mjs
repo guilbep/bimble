@@ -170,6 +170,48 @@ async function main() {
   const got = await selOf();
   await timed("a click 60 ms after Escape (its feedback frame, before the complete picture)");
   check("that click selected the same element", !!want && got === want, got === want ? "" : `selected ${got}, expected ${want}`);
+  // a selection drawn first never stays wrong (ADR 0078 decision 76): every animation frame sampled (the selection drawn, the
+  // host's, whether the panels wait for it, the properties panel's element); the host's answer is drawn within one frame
+  // of reaching the page, a select the host refuses (an id it does not have) is drawn as the host's, and the properties
+  // panel never shows another element than the highlight's (it reads, or shows nothing, meanwhile)
+  await d.ev(`(async () => { const b = await import('/src/bimble.ts'); window.__vis2s = []; window.__vis2b = b; const g = window.__bbGl; let last = '';
+    const key = () => { const s = b.state.value; return s.selection.join(',') + '|' + (s.linked?.link ?? '') + '|' + (s.linked?.id ?? ''); };
+    const f = () => { if (window.__vis2s === null) return; const x = { f: g.frames, drawn: g.selDrawn?.key ?? null, host: key(), pending: b.selectionPending?.value ?? false, props: document.querySelector('[data-bb=props-id]')?.textContent ?? null, reading: !!document.querySelector('[data-bb=props-reading]') }, k = JSON.stringify(x); if (k !== last) { last = k; window.__vis2s.push(x); } requestAnimationFrame(f); };
+    requestAnimationFrame(f); return 1; })()`);
+  const samples = async () => { const x = await d.ev("(() => { const s = window.__vis2s; window.__vis2s = []; return s; })()"); return x; };
+  // (a) a click from element A to element B (the next panel of building 0's facade): the panel never shows A while B is
+  // highlighted (before: A's values until the host's answer and B's data came)
+  // (the facade's next panel: buildings_synth's south facade is 3 m panels, this point's is 18 to 21 m)
+  const atB = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 22500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 1500}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+  if (!atB) throw new Error("the facade's next panel not on screen");
+  await d.gesture(["key Escape", ...still, `click ${at2[0]} ${at2[1]}`, ...still, "sleep 300"]);
+  await samples();
+  await d.gesture([`click ${atB[0]} ${atB[1]}`, ...still, "sleep 300"]);
+  const sa = await samples();
+  const ab = [...new Set(sa.map((x) => x.drawn))];
+  console.log(`  the selections drawn from A to B: ${ab.map((k) => k?.split("|")[2] || k).join(" -> ")}`);
+  const idOf = (k) => (k ? (k.split("|")[2] || k.split("|")[0]) : "");
+  const wrongPanel = sa.filter((x) => x.props !== null && !x.reading && x.props !== idOf(x.drawn));
+  const panelSeen = sa.some((x) => x.props !== null);
+  check("a click drawn first: the properties panel never shows another element than the highlight's (it reads meanwhile)", panelSeen && wrongPanel.length === 0,
+    `${sa.length} changes sampled, the panel's element seen ${panelSeen}, reading in ${sa.filter((x) => x.reading).length}, wrong in ${wrongPanel.length}${wrongPanel.length ? `: ${JSON.stringify(wrongPanel[0])}` : ""}`);
+  const lastA = sa[sa.length - 1];
+  check("a click drawn first: the host's selection is the one drawn at the end, nothing pending", !!lastA && lastA.drawn === lastA.host && lastA.pending === false, JSON.stringify(lastA));
+  // (b) a select the host refuses or changes: an id no model has
+  const bogus = "0000000000000000000000";
+  await samples();
+  await d.ev(`(window.__vis2b.viewportKeys.selectAfterFrame(null, [${JSON.stringify(bogus)}]), 1)`);
+  await d.gesture(["sleep 200", ...still]);
+  const sb = await samples();
+  const drewLocal = sb.some((x) => x.drawn?.startsWith(bogus));
+  // once the copy is let go (nothing pending), the frame after shows the host's selection and every later one too (a sample
+  // per animation frame that changed something: one sample of lag allowed, the frame that draws it)
+  const fin = sb[sb.length - 1];
+  const settledAt = sb.findIndex((x) => x.pending === false);
+  const late = settledAt < 0 ? sb : sb.slice(settledAt + 1).filter((x) => x.f > sb[settledAt].f && x.drawn !== x.host);
+  check("a select the host refuses or changes: drawn first, then the host's selection from the next frame on, the copy gone", drewLocal && settledAt >= 0 && late.length === 0 && fin.drawn === fin.host && !fin.drawn.startsWith(bogus),
+    `drawn first ${drewLocal}, settled at frame ${settledAt} of ${sb.length}, wrong after it ${late.length}, at the end ${JSON.stringify(fin)}, refused ${await d.ev("window.__bbGl.selectRefused ?? 0")}`);
+  await d.ev("(window.__vis2s = null, 1)");
   console.log(`lab_inputs_links: ${passed} passed, ${failed} failed (LAB_GPU=${LAB_GPU}, ${d.gpu?.renderer})`);
   await bye(failed ? 1 : 0);
 }

@@ -281,6 +281,10 @@ export const project = shallowRef<ProjectSummary | null>(null);
 export const placing = shallowRef<Placing | null>(null);
 /** Not pushed by on_change: polled while the pointer is over the viewport (`watchPointer`). */
 export const pointer = shallowRef<Pointer | null>(null);
+/** VIS2: a selection the viewport drew first and the host has not answered yet (viewportKeys.selectAfterFrame): the
+ *  panels showing the selected element's data show that they are reading it ("select") or nothing ("clear"), never the
+ *  previous element's values. */
+export const selectionPending = shallowRef<false | "select" | "clear">(false);
 /** Refreshed on each change, and every second while the viewer draws (not idle). */
 export const status = shallowRef<Status | null>(null);
 

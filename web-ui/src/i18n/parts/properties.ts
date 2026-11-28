@@ -7,6 +7,8 @@ export const fr = {
   "props.family": "Famille",
   "props.triangles": "Triangles",
   "props.volume": "Volume",
+  // VIS2: the viewport drew a new selection, the host's answer (and the element's data) not there yet
+  "props.reading": "Lecture de l'élément…",
 } as const;
 export const en: Record<keyof typeof fr, string> = {
   "props.linkedReadOnly": "Linked model, read-only: {name}",
@@ -14,4 +16,5 @@ export const en: Record<keyof typeof fr, string> = {
   "props.family": "Family",
   "props.triangles": "Triangles",
   "props.volume": "Volume",
+  "props.reading": "Reading the element…",
 };
