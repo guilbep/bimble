@@ -271,6 +271,7 @@ static void links_sync(App *a) {
             slog("link %zu: %.0f km from the scene origin: its f32 positions step by %.0f mm", k, sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]) / 1e6,
                  sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]) / 16777216.0);
         snprintf(L->name, sizeof L->name, "%s", l->name ? l->name : "");
+        if (l->msg && *l->msg) slog("link %s: %s", L->name, l->msg); /* NUI4: e.g. "re-indexing (settings changed)" */
         L->nelem = (uint32_t)cc_link_rows(l)->nelements;
         L->elem0 = take_elems(a, L->nelem);
         L->tris = cc_link_triangles(l);

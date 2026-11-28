@@ -1032,6 +1032,28 @@ Planned as its own tickets, each behind the setting `tiles` (off until measured 
    dropped for links. The open model keeps today's path unless tiles come out simpler. WebGPU follows (its panel row says
    WebGL2 only until then).
 
+## Amendment 10 (28 Nov 2026, ticket NUI4): the exterior shell not baked by default
+
+Decided by the orchestrator under the owner's delegation, from the numbers of ticket NUI4:
+
+- **What it costs.** Baking the per-link shell (amendment 8) added 73 % to re-indexing the owner's 17-link project (55 s
+  without, 95 s with, on mains). On the 17 synthetic links, a fresh index took 18-30 % longer. On battery, his first open
+  after the format change took 178 s.
+- **Nobody uses it yet.**
+  - The native app's exterior-first order measured no sooner (NUI3: loader throughput is the bound), and the native app
+    now leaves the cross-link shell off.
+  - The page has no tile path: nothing in it walks with `CC_TILES_SEL_PRIORITY` or fetches `&shell=1`.
+
+So:
+
+- `cc_tiles_default` bakes no shell (`shell=0`).
+- The bake and the walk modes stay behind their settings: `BIMBLE_TILES shell=64x1024` bakes it, and `shell_mode`
+  orders the walk by it.
+- `shell_mode` defaults to `off` in the core too. The page's settings row stays and says that it needs the bake.
+- Existing caches record the old bake settings, so they are re-indexed once (not reconverted). The links' message says
+  "re-indexing (settings changed)": the session log and the native Links panel show it.
+- The shell returns as a default when the page's tile path can show a gain in the time to the first correct picture.
+
 ## What is left
 
 From ticket TILE1 (amendment 6): the page drawing by tiles (VIS1) and a native viewer (NAT2); then `HLOD` dropped (or

@@ -21,7 +21,10 @@ void cc_tiles_default(cc_tiles_opts *o) {
     o->root_tris = CC_TILES_ROOT_TRIS;
     o->res = CC_TILES_RES;
     o->occ = CC_TILES_OCC;
-    o->shell_views = CC_TILES_SHELL_VIEWS, o->shell_res = CC_TILES_SHELL_RES, o->shell_tol = CC_TILES_SHELL_TOL, o->shell_cross = 1;
+    /* NUI4 (ADR 0078 amendment 10): no shell baked by default (shell=0): it added 73 % to indexing a 17-link project (55 s ->
+     * 95 s) and nothing uses it yet (the native app's exterior-first measured no sooner; the page has no tile path); its
+     * settings kept (BIMBLE_TILES shell=64x1024 bakes it) */
+    o->shell_views = 0, o->shell_res = CC_TILES_SHELL_RES, o->shell_tol = CC_TILES_SHELL_TOL, o->shell_cross = 1;
 }
 
 void cc_tiles_opts_text(const cc_tiles_opts *o, char *out, size_t n) {

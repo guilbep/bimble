@@ -234,6 +234,7 @@ struct App {
     uint64_t missed_vbl, presents_moving; /* NUI4: vblanks missed while moving / swapchain images acquired while moving */
     int anim_on;               /* NUI4: a camera animation running (the view cube, Fit, Home) */
     int drew_once;             /* NUI4: a 3D frame recorded since the targets were made (its ids answer a pick) */
+    int rec_full;              /* NUI4: the 3D frame being recorded is drawn whole */
     int qpick_ok;              /* NUI4: the last 3D frame done was complete (still, no budget, no tile stood in for, none wanted) */
     nv_camera qpick_cam;       /* its camera */
     int fit_left;              /* NUI4: links left out of the last fit (far from the group holding most of the geometry) */

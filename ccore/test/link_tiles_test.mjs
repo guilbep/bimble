@@ -108,7 +108,7 @@ async function allTiles(H, who, toc) {
 }
 
 // ---- a link through a cache, indexed ----
-let A = await startHost("link_tiles_test", { BIMBLE_LINK_CACHE_MIN: "0" });
+let A = await startHost("link_tiles_test", { BIMBLE_LINK_CACHE_MIN: "0", BIMBLE_TILES: "shell=64x1024" }); // NUI4: the shell baked on request (off by default)
 await A.call("action", "new");
 await A.call("action", "link_model", JSON.stringify({ path: join(tmp, "a.ifc") }));
 let r = await until(async () => { const m = await A.row("a.ifc"); return m?.state === "ready" ? m : null; });
@@ -248,7 +248,7 @@ g = await B.get("link=0&tiles=toc");
 check("then re-indexed: format 8, complete, its TILE served", c7.includes("bimble-link-cache 8") && /"complete":true/.test(c7) && g.status === 200);
 
 // ---- the bake settings (BIMBLE_TILES): recorded in SRCE; a cache baked otherwise is indexed again, not converted ----
-check("its source record names the bake settings", /"tiles":"leaf=40000 proxy=16384 root=512 res=64 occ=64 shell=64x1024 shell_d=100"/.test(c7), c7.match(/"tiles":"[^"]*"/)?.[0] ?? "none");
+check("its source record names the bake settings (NUI4: no shell by default)", /"tiles":"leaf=40000 proxy=16384 root=512 res=64 occ=64 shell=0"/.test(c7), c7.match(/"tiles":"[^"]*"/)?.[0] ?? "none");
 B.h.kill("SIGKILL");
 const D = await startHost("link_tiles_test_4", { BIMBLE_LINK_CACHE_MIN: "0", BIMBLE_TILES: "leaf=20000 occ=0 shell=0" });
 await D.call("action", "new");

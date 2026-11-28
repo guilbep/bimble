@@ -617,6 +617,7 @@ static void frame(App *a) {
             to.reference = 0;
         }
         nv_render_tiles_opts(a->r, &to);
+        a->rec_full = !mv && !to.tri_budget; /* NUI4: drawn whole (no moving cut, no budget): its ids may answer a pick */
         nv_render_record(a->r, cmd, &a->cam, pick, a->pick_x, a->pick_y);
         if (a->truth && a->use_tiles) truth_grab(a, cmd, 1);
         else if (a->correct_mode) truth_grab(a, cmd, 0); /* NUI3: the elements this frame shows (the first correct picture) */
@@ -661,7 +662,7 @@ static void frame(App *a) {
     Pend cur = {SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), drew3d, pick && drew3d, a->moving, t_ui, t_recui, a->input_t, "", a->pick_add};
     if (pick && (drew3d || qpick)) a->pick_pending = 0, a->pick_add = 0; /* the pick is this frame's (answered when it is done) */
     cur.qpick = qpick, cur.pick = pick && (drew3d || qpick);
-    cur.cam = a->cam, cur.full = drew3d && !(a->moving && a->adaptive && a->moving_fps > 0) && !a->ramp_budget;
+    cur.cam = a->cam, cur.full = drew3d && a->rec_full;
     snprintf(cur.input_what, sizeof cur.input_what, "%s", a->input_what);
     memcpy(cur.st, st_now, sizeof cur.st);
     cur.t0 = a->in_q.t_frame ? a->in_q.t_frame : t0, cur.t_submit = t_sub, cur.fence_wait = fw, cur.iq = a->in_q, cur.tris = tris3d;
@@ -976,7 +977,7 @@ int main(int argc, char **argv) {
     a->bench_skip = (unsigned)nset_num("bench_skip", 0);
     a->in_flight = (int)nset_num("frames_in_flight", 2) > 1 ? 2 : 1; /* NUI2 */
     a->pace_tiles = nset_num("pace_tiles", 0) != 0;
-    a->still_ramp = nset_num("still_ramp", 0) != 0; /* NUI3: measured below */                     /* NUI3: measured worse for still frames: off */
+    a->still_ramp = nset_num("still_ramp", 1) != 0; /* NUI4: on (still p95 16.7-17.0 against 20.4-20.8 ms on the owner's project, both orders; NUI3 had it off) */
     { /* the local session log: on in a window unless session_log is false; offscreen only when BIMBLE_LOG_DIR is set */
         const char *ld = getenv("BIMBLE_LOG_DIR");
         a->session_log = (int)nset_num("session_log", a->offscreen ? (ld && *ld) : 1);

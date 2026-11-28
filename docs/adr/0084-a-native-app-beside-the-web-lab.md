@@ -328,8 +328,9 @@ by Claude under the owner's delegation. Numbers on his project: the ticket's rep
 29. **The section box culls tiles** (`section_cull`, on): a tile wholly outside it is neither drawn nor loaded.
 30. **The cross-link shell is off in the native app** (`shell_mode` is native.json's, default off). Its key no longer
     depends on the links' eyes: an eye turned off or on recomputed it (~27 s of a core each time). The per-link shell
-    bake stays on (`BIMBLE_TILES`): it adds 73 % to re-indexing his project (55 s without, 95 s with). It is shared with
-    the web lab's caches, so a different default for one product would make the two re-index each other's caches.
+    bake is off by default for both products (ADR 0078 amendment 10): it added 73 % to re-indexing his project (55 s
+    without, 95 s with) and nothing uses it yet. One default for both products, because the caches are shared: different
+    defaults would make each product re-index the other's caches.
 31. **Settings hold what the user set.** native.json is written only for a key the user changed. Older files are migrated
     once (`settings_version` 2: keys equal to an older build's default are dropped, and the session log says so). The
     shared file's always-written keys (`moving_fps`, `moving_proxies`) are no choice and are not read. Settings lists what

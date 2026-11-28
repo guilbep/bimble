@@ -19,7 +19,7 @@ void cc_settings_default(cc_settings *s) { /* settings.rs:43-58 */
     s->gpu_cull = 0;
     s->draw_visible = 1; /* VIS2: on, exact on a real project of links since the render origin (ADR 0078 amendment 9) */
     strcpy(s->edge_mode, "screen"), s->cull_back = 0, s->still_px = 0, s->refill_offscreen = 1; /* VIS1 */
-    strcpy(s->shell_mode, "priority"); /* SHELL1 */
+    strcpy(s->shell_mode, "off"); /* SHELL1; NUI4: off by default, as the shell's bake (ADR 0078 amendment 10) */
     s->session_log = 1; /* VIS2 */
     strcpy(s->theme, "grey");    /* ui_theme::THEMES[0] */
     strcpy(s->ui_font, "roboto"); /* UiFont::Roboto */
@@ -667,7 +667,7 @@ static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
         if (k == 6 && (strcmp(v->renderer, "auto") || c->has_renderer)) m[nm++] = (cc_settings_member){"renderer", rj, strlen(rj)};
         /* VIS2: session_log, once set off or already in the text (sorted: after renderer) */
         if (k == 6 && (!v->session_log || c->has_session_log)) m[nm++] = (cc_settings_member){"session_log", v->session_log ? "true" : "false", v->session_log ? 4u : 5u};
-        if (k == 6 && (strcmp(v->shell_mode, "priority") || c->has_shell)) m[nm++] = (cc_settings_member){"shell_mode", shj, strlen(shj)}; /* SHELL1 */
+        if (k == 6 && (strcmp(v->shell_mode, "off") || c->has_shell)) m[nm++] = (cc_settings_member){"shell_mode", shj, strlen(shj)}; /* SHELL1 (NUI4: the default off) */
         if (k == 6 && (v->still_px != 0 || c->has_vis1[2])) m[nm++] = (cc_settings_member){"still_px", sj, strlen(sj)};
         buf_init(&vals[k]);
         JsonW w;
