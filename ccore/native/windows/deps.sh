@@ -10,10 +10,10 @@
 #   file is written into the prefix and used through CMAKE_TOOLCHAIN_FILE)
 # Licences: SDL zlib, brotli MIT, FreeType FTL (licences/ in the zip: build.sh release).
 set -euo pipefail
-cd "$(dirname "$0")/../.."
 prefix=${1:?usage: native/windows/deps.sh <prefix>}
 mkdir -p "$prefix"
-prefix=$(cd "$prefix" && pwd)
+prefix=$(cd "$prefix" && pwd) # relative to the caller's folder, before the cd below
+cd "$(dirname "$0")/../.."
 BROTLI=db24a98aed38a16de78cc05ca15cdd8dc2a0d92d   # google/brotli v1.2.1 (the macOS pin)
 FREETYPE=0a0221a1347e2f1e07c395263540026e9a0aa7c7 # freetype/freetype VER-2-14-3 (the macOS pin)
 gen=()
