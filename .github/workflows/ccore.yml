@@ -616,9 +616,8 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           [[ "${{ steps.windeps.outputs.cache-hit }}" == true ]] || ccore/native/windows/deps.sh ccore/out/windeps
-          # a Windows path (D:/...): the value goes through the runner's environment to MSYS2's native pkg-config
-          echo "PKG_CONFIG_PATH=$(cygpath -m "$PWD/ccore/out/windeps/lib/pkgconfig")" >> "$GITHUB_ENV"
-          ls ccore/out/windeps/lib/pkgconfig
+          ls ccore/out/windeps/lib/pkgconfig # (PKG_CONFIG_PATH is set in the build step itself: through GITHUB_ENV neither
+          # an MSYS2 path nor a D:/ one reached MSYS2's pkg-config: dispatched runs 46174205339 and 46177251699)
           command -v windres > /dev/null || echo "WINDRES=llvm-windres" >> "$GITHUB_ENV"
           echo "NATIVE_APP=1" >> "$GITHUB_ENV"
       # Code signing on Windows, later (unsigned to start: Pierre, 28 Nov 2026). Skipped while the secrets do not exist.
@@ -703,7 +702,9 @@ jobs:
       - working-directory: web-ui
         shell: bash
         run: npm ci --no-audit --no-fund
-      - run: ccore/build.sh release
+      - run: |
+          [[ $RUNNER_OS != Windows ]] || export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig # WINAPP (as winapp.yml)
+          ccore/build.sh release
       # x86_64 on the arm64 runner: the test runs the binary under Rosetta 2 (installed if missing).
       - name: test/release_test.mjs
         run: |
