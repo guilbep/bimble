@@ -1546,6 +1546,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // (a select whose change the host did not give at once: the copy stays until the host's selection changes, at most 1 s)
   let hostWait: { before: string; until: number } | null = null;
   let selAppliedAt = 0, selFull = "";
+  // VIS2: the pictures drawn (draw(), not overpaint) and the click's pick from the element attachment's copy, read back
+  // while idle (gl/target.ts readIds): a click picks without a pixel read or a scan when that copy is the picture on screen
+  let pictureGen = 0;
   // Camera (bimble-render Camera): orbit around `target` at `distance`, z up.
   let yaw = HOME_YAW + projectNorth(), pitch = HOME_PITCH, distance = 10000;
   /** A view-cube turn in progress (lib.rs `turn`). */
@@ -3412,6 +3415,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     drawOverlay();
     stats.frames++;
     stats.selDrawn = { key: selFull, at: selAppliedAt }; // VIS2: the selection this frame shows, applied at
+    pictureGen++; // VIS2: a picture drawn (not a selection painted over it): the element attachment's copy is of another
     const rec: FrameRec = { at: tNow, kind: movingNow ? "m" : slice ? "s" : "w", js: performance.now() - tNow, draws: fDraws, tris: fTris, culled, batches: dbs.length,
       proxied: prxCells.length + linkCut.reduce((n, c) => n + c.cells.length, 0), outlines: unfinished.length, linkPrxTris, budget, gpu: null, fence: null };
     ftime.end(rec); // VIS1: the frame log
@@ -3931,6 +3935,19 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
 
   /** The element under canvas pixel (x, y) (CSS px from the top-left), or -1. */
   const pick = (x: number, y: number): number => pickHit(x, y)?.el ?? -1;
+  /** VIS2: a click's element: from the element attachment's copy when it is the picture on screen (the element drawn
+   *  under the pixel, as seen; the background answers none when that picture was complete), else `pick` (a pixel read,
+   *  the ray against that element, or the scan of every element). */
+  const pickClick = (x: number, y: number): number => {
+    const c = tgt?.idsTag;
+    if (tgt && c && !plan && lastPresented && c.startsWith(`${pictureGen}|${canvas.width}x${canvas.height}|`)) {
+      const X = (x * canvas.width) / Math.max(1, canvas.clientWidth), Y = canvas.height - 1 - (y * canvas.height) / Math.max(1, canvas.clientHeight);
+      const a = tgt.elementAtCopy(X, Y);
+      if (a === "background" && c.endsWith("|c")) { stats.pickFrom = "copy-background"; return -1; }
+      if (a && a !== "background" && a.el < (mesh?.ids.length ?? 0)) { stats.pickFrom = "copy"; return a.el; }
+    }
+    return pick(x, y);
+  };
   /** The element under canvas pixel (x, y) and the point hit (scene mm), or null. */
   const pickHit = (x: number, y: number, readout = false): { el: number; point: V3 } | null => {
     const t0 = performance.now();
@@ -4320,7 +4337,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       const nt = ni !== null ? notes[ni] : undefined;
       if (nt) { if (!nt.n.orphan) { const err = selectLinked(nt.n.link, nt.n.element); if (err) console.warn("gl viewport: note:", err); } return; }
     }
-    const k = pick(e.clientX - r.left, e.clientY - r.top);
+    const k = pickClick(e.clientX - r.left, e.clientY - r.top); // (VIS2: from the attachment's copy when it is on screen)
     stats.picks++;
     const id = k >= 0 ? mesh?.ids[k] : undefined;
     const link = k >= 0 ? linkOf(k) : null;
@@ -4948,6 +4965,13 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // read-back's getBufferSubData waited for the GPU behind that frame (170 to 300 ms after a whole frame on the owner's project)
     // (and not on an input's path: not with a frame to draw, nor within 200 ms of an input; the pyramid before serves meanwhile)
     if (gpuIdle() && !dirty && performance.now() - lastInputAt > 200) hiz?.poll();
+    // VIS2: the picture on screen's element attachment copied to the page while idle (asked once per picture, read once
+    // the GPU has it): a click's pick from it (pickClick)
+    if (tgt && !plan && !gpuR && lastPresented && fill === null && !fillEdges && !dirty && gpuIdle() && performance.now() - lastInputAt > 200) {
+      const tag = `${pictureGen}|${canvas.width}x${canvas.height}|${idPickKey !== null ? "c" : "p"}`;
+      if (tgt.idsPending) tgt.pollIds();
+      else if (tgt.idsTag !== tag) tgt.readIds(tag);
+    }
     if (!dirty && fill === null && !fillEdges && !drag && performance.now() - lastInputAt > 300) warmHists(); // VIS2
     if (!dirty && stillDue && !drag && !resizePending && performance.now() >= stillDue && performance.now() - lastInputAt >= motionWin()) {
       stillDue = 0;

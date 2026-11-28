@@ -73,8 +73,9 @@ async function main() {
   };
   const whole = await d.ev("({ tris: window.__bbGl.frameTris, ms: window.__bbGl.frameMs ?? null })");
   console.log(`  a still picture: ${whole.tris.toLocaleString("en-US")} triangles, the last frame ${Math.round(whole.ms ?? 0)} ms (draw start to the GPU's end)`);
-  // a point on building 0's south facade (world mm; buildings_synth: 36 x 24 m, 3.2 m storeys), in CSS px of the page
-  const at = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 18000}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+  // a point on building 0's south facade, the middle of one 3 m panel (world mm; buildings_synth: 36 x 24 m, 3.2 m storeys, panels
+  // from x = 0 every 3 m: a point on a joint picks either panel), in CSS px of the page
+  const at = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 19500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
   if (!at) throw new Error("building 0 not on screen");
   const steps = [
     ["press (a click that selects)", "click", [`click ${at[0]} ${at[1]}`]],
@@ -145,7 +146,7 @@ async function main() {
   for (const { target, rate } of rates) {
     console.log(`  ${target}x the reference machine: the CPU throttled ${rate}x`);
     await d.gesture(["fit", ...still]);
-    const at3 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 18000}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+    const at3 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 19500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
     await d.S("Emulation.setCPUThrottlingRate", { rate });
     try {
       for (const [name, kind, g] of [["press (a click that selects)", "click", [`click ${at3[0]} ${at3[1]}`]], ["Escape", "key", ["key Escape"]], ["wheel (a zoom step)", "wheel", ["zoom 1 50"]], ["drag (an orbit starts)", "drag", ["orbit 200 0 400"]]]) {
@@ -159,7 +160,7 @@ async function main() {
   }
   // a click right after a feedback frame (Escape), before the complete picture: answered within 200 ms, the same element
   await d.gesture(["fit", ...still]); // (the home camera again: the pan moved the building)
-  const at2 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 18000}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+  const at2 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 19500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
   const selOf = () => d.ev("(async () => { const s = (await import('/src/bimble.ts')).state.value; return s.linked ? `${s.linked.link}/${s.linked.id}` : s.selection.join(','); })()");
   await d.gesture([`click ${at2[0]} ${at2[1]}`, ...still]);
   const want = await selOf();
