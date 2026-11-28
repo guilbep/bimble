@@ -33,6 +33,7 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync, renameSync } from "node:fs";
 import { cpus, tmpdir, totalmem, loadavg } from "node:os";
+import { powerState } from "../tools/power.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -189,7 +190,7 @@ async function main() {
 
   const machine = {
     cpu: `${cpus().length} x ${cpus()[0]?.model ?? "?"}`, mem_gib: (totalmem() / 2 ** 30).toFixed(1),
-    node: process.version, loadavg_start: loadavg().map((x) => x.toFixed(2)).join(" "),
+    power: powerState().line, node: process.version, loadavg_start: loadavg().map((x) => x.toFixed(2)).join(" "),
     tcc: execFileSync("tcc", ["-v"]).toString().trim(), clang: execFileSync("clang", ["--version"]).toString().split("\n")[0],
     chromium: execFileSync(CHROMIUM, ["--version"]).toString().trim(),
   };

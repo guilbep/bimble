@@ -709,7 +709,9 @@ interface GlStats {
    *  what they came from, double-click fits. */
   nav: { picks: number; zoomPivot: number[] | null; zoomFrom: "hit" | "plane" | null; orbitPivot: number[] | null;
     orbitFrom: "hit" | "selection" | "target" | null; fits: number;
-    /** VIS2: the pick the last pivot came from ("readout": the last picture's element attachment, that element alone). */
+    /** VIS2: where the last pivot came from: "readout" (the pointer's readout made on this picture: no read on the input's
+     *  path), "readout read now" (none made yet: the one-pixel read at the input, the GPU idle), "gpu busy" (the plane, the
+     *  selection or the target at once). */
     pivotPick?: string | null };
   /** Test hooks (NAV1): the eye (world mm, 3D), an element's box (world mm) by GlobalId (the open model). */
   navEye?: () => number[] | null;
@@ -807,6 +809,8 @@ interface GlStats {
   linkDraw?: { name: string; visible: boolean; colour: number; xf: ModelXf }[];
   /** LNK3D (E): the notes on linked elements as last drawn (client px of the anchor) and the selected one. */
   notes?: { link: string; element: string; text: string; drawn: boolean; x: number; y: number }[];
+  /** VIS2: canvas resizes put off until the GPU had finished the last frame (a new drawing buffer waits for it). */
+  resizeDeferred?: number;
   /** VIS2: the key the viewport last asked `link_notes` with (the links' count, the mesh's rev and size): a test tells a
    * re-ask the mesh caused (a link's detail arriving) from one a selection caused. */
   notesKey?: string;
@@ -4061,8 +4065,12 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // on a project of links; a miss falls back to the plane, as before)
     // (VIS2: and only when the GPU has finished the last frame: else the plane at once, never a read that waits for the GPU:
     // a wheel step took 575 ms on a slow runner whose CPU rasteriser was still drawing)
-    const idle = gpuIdle(), h = idle ? pickHit(x, y, true) : null;
-    stats.nav.pivotPick = idle ? stats.pickFrom ?? null : "gpu busy";
+    // (VIS2, 28 Nov: first the pointer's own readout, made while it rested on this picture (the status bar's, after the frame,
+    // the GPU idle): no read on the wheel's path; a one-pixel read with the page's last frame done can still wait behind the
+    // GPU process's other work (the compositor, another canvas): 2 s on a CPU rasteriser. A pointer that did not rest (moved
+    // and wheeled in one frame): the read as above)
+    const hv = hoverHit(x, y), idle = hv === undefined && gpuIdle(), h = hv !== undefined ? hv : idle ? pickHit(x, y, true) : null;
+    stats.nav.pivotPick = hv !== undefined ? "readout" : idle ? "readout read now" : "gpu busy";
     stats.nav.zoomFrom = h ? "hit" : "plane";
     if (h) return h.point;
     const r = rayAt(x, y);
@@ -4089,8 +4097,8 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   /** lib.rs orbit_pivot_at: the geometry under the press, else the selection's centre, else null (the target). */
   const orbitPivotAt = (x: number, y: number): V3 | null => {
     stats.nav.picks++;
-    const idle = gpuIdle(), h = idle ? pickHit(x, y, true) : null; // (VIS2: as wheelPivot)
-    stats.nav.pivotPick = idle ? stats.pickFrom ?? null : "gpu busy";
+    const hv = hoverHit(x, y), idle = hv === undefined && gpuIdle(), h = hv !== undefined ? hv : idle ? pickHit(x, y, true) : null; // (VIS2: as wheelPivot)
+    stats.nav.pivotPick = hv !== undefined ? "readout" : idle ? "readout read now" : "gpu busy";
     const p = h ? h.point : selectionCentre();
     stats.nav.orbitFrom = h ? "hit" : p ? "selection" : "target";
     stats.nav.orbitPivot = p ? toWorld(p) : null;
@@ -4119,16 +4127,36 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // observer alone runs after the frame's rAF callbacks: the first frame after a layout change (the
   // properties panel shown or gone with the selection) was drawn at the old size, stretched, then the
   // observer's resize cleared it until the next frame. Assigned only on a change (a write clears). ----
+  // VIS2 (28 Nov): the size comes from the viewport's box (the canvas's parent), and a new drawing buffer is made only when
+  // the GPU has finished the last frame: resizing it is a synchronous round trip to the GPU process, which waited behind the
+  // frames still being drawn (190 to 815 ms of a click's or an Escape's main thread on 2 cores with a CPU rasteriser: the
+  // properties panel opens and closes with the selection). Meanwhile the canvas keeps its size in CSS px (the viewport
+  // clips it, or shows its ground beside it), the fill stops (the GPU goes idle sooner) and each loop asks again.
+  let resizePending = false;
   const fitCanvas = (): void => {
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width === w && canvas.height === h) return;
+    const dpr = window.devicePixelRatio || 1, box = canvas.parentElement ?? canvas;
+    const w = Math.max(1, Math.round(box.clientWidth * dpr)), h = Math.max(1, Math.round(box.clientHeight * dpr));
+    if (canvas.width === w && canvas.height === h) {
+      if (resizePending) resizePending = false, canvas.style.width = canvas.style.height = "";
+      return;
+    }
+    if (latestSync && !gpuIdle()) {
+      if (!resizePending) {
+        resizePending = true, fill = null, fillEdges = false;
+        canvas.style.width = `${canvas.width / dpr}px`, canvas.style.height = `${canvas.height / dpr}px`;
+        stats.resizeDeferred = (stats.resizeDeferred ?? 0) + 1;
+      }
+      return;
+    }
+    resizePending = false;
+    canvas.style.width = canvas.style.height = "";
     canvas.width = w;
     canvas.height = h;
     dirty = true;
     if (mesh) feedbackFrame(); // VIS2: a panel shown by a click resizes the canvas: the feedback first, the whole picture after
   };
   new ResizeObserver(fitCanvas).observe(canvas);
+  if (canvas.parentElement) new ResizeObserver(fitCanvas).observe(canvas.parentElement);
   // ---- end BUG1 ----
 
   /** A press held on the canvas; `orbit`: the pivot of an orbit drag (NAV1), picked when it starts (null: the target). */
@@ -4341,8 +4369,14 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   let ptrAt: [number, number] | null = null, ptrDone = "";
   canvas.addEventListener("pointermove", (e) => { const r = canvas.getBoundingClientRect(); ptrAt = [e.clientX - r.left, e.clientY - r.top]; });
   canvas.addEventListener("pointerleave", () => { ptrAt = null; ptrDone = ""; pointer.value = null; });
+  /** VIS2: the pointer's last readout (pointerFrame: the element under it and the point, from the last picture's element
+   *  attachment) when it was made at this pointer position on the picture now on screen; undefined: none (no read made here). */
+  let hover: { x: number; y: number; frames: number; h: { el: number; point: V3 } | null } | null = null;
+  const hoverHit = (x: number, y: number): { el: number; point: V3 } | null | undefined =>
+    hover && hover.x === x && hover.y === y && hover.frames === stats.frames ? hover.h : undefined;
   const pointerWorld = (x: number, y: number): [number, number, number] | null => {
     const h = pickHit(x, y, true); // VIS1: from the element attachment
+    hover = { x, y, frames: stats.frames, h };
     let p: V3 | null = h ? h.point : null;
     const box = plan ? clipBox() : null;
     if (!p && box) {
@@ -4866,16 +4900,16 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // pyramid is back; an input abandons it between two slices), not one whole frame: with the pyramid stale (the change that
     // asked for feedback) that frame drew everything in view, 22 to 105 M triangles on the owner's project, about a second
     // in which the next click waited (the press after Escape, 620 to 750 ms)
-    if (wholeNext && !dirty && performance.now() >= wholeAt) wholeNext = false, lastCamChangeAt = -Infinity, stillDue = 0, fill = { t: Infinity, id: ++fillSerial }, fillEdges = false, dirty = fillStep = true;
+    if (wholeNext && !dirty && !resizePending && performance.now() >= wholeAt) wholeNext = false, lastCamChangeAt = -Infinity, stillDue = 0, fill = { t: Infinity, id: ++fillSerial }, fillEdges = false, dirty = fillStep = true;
     // VIS1: the last picture's pyramid, when the GPU has it. VIS2: not while a later frame is in flight (its fence pending): the
     // read-back's getBufferSubData waited for the GPU behind that frame (170 to 300 ms after a whole frame on the owner's project)
     // (and not on an input's path: not with a frame to draw, nor within 200 ms of an input; the pyramid before serves meanwhile)
     if (gpuIdle() && !dirty && performance.now() - lastInputAt > 200) hiz?.poll();
     if (!dirty && fill === null && !fillEdges && !drag && performance.now() - lastInputAt > 300) warmHists(); // VIS2
-    if (!dirty && stillDue && !drag && performance.now() >= stillDue && performance.now() - lastInputAt >= motionWin()) {
+    if (!dirty && stillDue && !drag && !resizePending && performance.now() >= stillDue && performance.now() - lastInputAt >= motionWin()) {
       stillDue = 0;
       if ((stats.moving?.t ?? 0) > 0 || (stats.moving?.outlines ?? 0) > 0 || (stats.moving?.proxied ?? 0) > 0) fill = { t: Infinity, id: ++fillSerial }, fillEdges = false, dirty = fillStep = true; // 3D2: proxies at 3 px
-    } else if (!dirty && (fill !== null || fillEdges)) dirty = fillStep = true;
+    } else if (!dirty && !resizePending && (fill !== null || fillEdges)) dirty = fillStep = true;
     if (!dirty && occPending && pollOcc()) dirty = true; // 3D2 (step 3): a hidden batch showed again
     if (dirty && !fillStep) fill = null, fillEdges = false;
     if (dirty && !previewNow && (treeWait === null || treeWait !== mesh)) { // (3D2: a box preview is this loop's frame; the lists, after the octree, and the first frame come next)

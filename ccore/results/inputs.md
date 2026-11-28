@@ -60,3 +60,27 @@ The gate's form (the slow-machine cases out, `LAB_SLOW` unset), 10 runs beside O
 17 of 17: unthrottled 21–44 ms; 4× (throttled 3.34×) press 149.0, Escape 63.1, wheel 29.5, orbit start 38.4 ms; 6×
 (5.02×) press 78.7, Escape 98.1, wheel 30.2, orbit start 40.4 ms; a click 60 ms after Escape 70.7 ms. One green run;
 the requirement stays open until 10 of 10.
+
+## On 2 cores, as GitHub's runner (28 Nov 2026, after preview.8)
+
+The red `main` (GitHub `ccore-lab`, push run): "wheel (a zoom step): page 426.2 ms" once in three runs of the same code.
+Command: `taskset -c 0,1 node ccore/test/lab_inputs_links.mjs` (node, the host, Vite, Chromium and its GPU process on two
+cores), software rasteriser, power: mains, profile performance; the machine shared with other builders (1-minute load
+10-13; the page's calibration loop read 3.3 to 15.7 times the reference: SwiftShader's eight worker threads take both
+cores while a picture is drawn).
+
+What a wheel's page part was made of (the page instrumented, 24 wheels on 2 cores): the handler 0.1-3.4 ms, its frame 2-33
+ms of script, no synchronous GL call over 16 ms; the rest, up to 2 s, before the event reached the page, its main thread
+idle (the compositor starved by the GPU process). Fixed in the instrument (`lib/input_time.mjs`, ADR 0074: that idle wait
+is the GPU process's on a software rasteriser) and in the product (ADR 0078 decisions 74 and 75: no pixel read for the
+wheel's pivot when the pointer rested; a canvas resize waits for the GPU).
+
+10 runs after the fixes (the gate's form): **8 of 10**. The wheel passed in all 10 (page 26.7-55.2 ms) and in every 2-core
+run since the fix (about 30). The two failures were the press that selects: 228.5 ms (calibration 15.7x the reference) and
+274.1 ms (13.6x). The other presses 55-159 ms, Escape 48-180 ms, orbit start 41-64 ms, pan start 28-58 ms. The press's
+page part on 2 cores is the selection change's own work (three synchronous host requests, the properties panel's DOM,
+the masks of the next picture): the open requirement above.
+
+Also seen: "a click 60 ms after Escape" reads 1.3-6.8 ms in half the runs: the frame that ends its page part is a frame
+of Escape's own refill, not the click's. Its page expression (`frames > n0`) does not say which frame; to be tightened
+(the selection drawn) with step 2.

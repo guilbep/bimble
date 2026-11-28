@@ -51,6 +51,8 @@ LOGS=${CCORE_CI_LOGS:-out/ci}
 mkdir -p "$LOGS"
 
 n=0 failed=0 t_all=$(ms_now)
+# the power state in the header (VIS2: on battery a 200 ms check failed that passes on mains; never compare the two)
+if command -v node > /dev/null 2>&1; then printf 'ci: %s, %s\n' "$mode" "$(node tools/power.mjs 2> /dev/null || echo 'power: unknown')"; fi
 # limit <seconds> <command...>: GNU timeout -k 15 where there is one; else the command in the
 # background and a watchdog that sends TERM at the limit, KILL 15 s later. Exit 124 on a timeout.
 if command -v timeout > /dev/null 2>&1; then
