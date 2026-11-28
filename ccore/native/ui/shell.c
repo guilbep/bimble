@@ -14,6 +14,9 @@
 #ifdef __APPLE__
 #include "mac.h"
 #endif
+#ifdef _WIN32
+#include "win.h" /* WINAPP: win_open_lab */
+#endif
 
 int text_button(App *a, const char *id, const char *label, int primary, int on) {
     ImVec2 sz = igCalcTextSize(label, NULL, false, -1);
@@ -49,6 +52,19 @@ static int tool_native_not_yet(const RTool *t) {
 
 /* The web lab on the same file, beside this app (bimble-ccore open <file>: the browser opens it). */
 static void open_web_lab(App *a) {
+#ifdef _WIN32
+    { /* WINAPP: bimble-ccore.exe beside bimble.exe (the zip holds both), started without a console window */
+        char dir[1024];
+        if (win_exe_path(dir, sizeof dir)) dir[0] = 0;
+        char *s = strrchr(dir, '/');
+        if (s) s[1] = 0;
+        const char *wf = jb(a->state.root, "editable") || *js(a->state.root, "file") ? a->ses->path : NULL;
+        int wrc = win_open_lab(dir, wf && *wf ? wf : NULL);
+        snprintf(a->notice, sizeof a->notice, "%s: bimble-ccore open%s%s%s", T(a, "native.openInLab"), wf && *wf ? " " : "", wf && *wf ? wf : "",
+                 wrc ? " (bimble-ccore.exe is not beside bimble.exe)" : "");
+        a->notice_t = app_now();
+    }
+#else
     char exe[1024], cmd[4096];
 #ifdef __APPLE__
     if (mac_exe_path(exe, sizeof exe)) exe[0] = 0;
@@ -83,6 +99,7 @@ static void open_web_lab(App *a) {
     snprintf(a->notice, sizeof a->notice, "%s: bimble-ccore open%s (%d)", T(a, "native.openInLab"), q.p ? q.p : "", rc);
     a->notice_t = app_now();
     buf_free(&q);
+#endif
 }
 
 /* An action of the ribbon, a key, the File menu or the right-click menu. */

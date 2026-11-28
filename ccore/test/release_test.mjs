@@ -148,7 +148,7 @@ try {
   // FIXDOC: every licence file THIRD-PARTY.txt names under licences/ is in the archive, and it
   // names the parts built in and the fonts of web/.
   const tp = execFileSync(TAR, WIN ? ["xOf", ARCHIVE, `${NAME}/THIRD-PARTY.txt`] : ["xzOf", ARCHIVE, `${NAME}/THIRD-PARTY.txt`], { encoding: "utf8" });
-  const NATIVE = !WIN && !MAC && list.includes(`${NAME}/bimble`); // NUI1
+  const NATIVE = !MAC && list.includes(`${NAME}/${WIN ? "bimble.exe" : "bimble"}`); // NUI1; WINAPP: bimble.exe beside bimble-ccore.exe
   const NATIVE_LIC = ["licences/DearImGui-LICENSE.txt", "licences/cimgui-LICENSE.txt", "licences/nanosvg-LICENSE.txt"];
   const named = [...tp.matchAll(/licences\/[\w.-]+/g)].map((m) => m[0]).filter((l) => NATIVE || !NATIVE_LIC.includes(l));
   const missing = named.filter((l) => !list.includes(`${NAME}/${l}`));
@@ -160,7 +160,7 @@ try {
   check("THIRD-PARTY.txt gives their SPDX identifiers", spdx.length === 0, spdx.join(", "));
   const ttf = list.filter((p) => /\.(ttf|otf)$/i.test(p) || /\/fonts\//.test(p));
   check("SIZE1: no font file in the archive", ttf.length === 0, ttf.join(" "));
-  const rest = list.filter((p) => !(WIN ? /^[^/]+\/(bimble-ccore\.exe|LICENSE|README\.txt|THIRD-PARTY\.txt|licences\/.*|web\/.*)?$/ : /^[^/]+\/(bimble-ccore|bimble|LICENSE|README\.txt|THIRD-PARTY\.txt|licences\/.*|web\/.*|desktop\/.*)?$/).test(p));
+  const rest = list.filter((p) => !(WIN ? /^[^/]+\/(bimble-ccore\.exe|bimble\.exe|LICENSE|README\.txt|THIRD-PARTY\.txt|licences\/.*|web\/.*)?$/ : /^[^/]+\/(bimble-ccore|bimble|LICENSE|README\.txt|THIRD-PARTY\.txt|licences\/.*|web\/.*|desktop\/.*)?$/).test(p));
   check("nothing else in the archive", rest.length === 0, rest.join(" "));
   // NUI3: with the native app, its desktop parts (the menu entry, the file types, the icons, the install script)
   if (list.some((p) => /^[^/]+\/bimble$/.test(p))) {
@@ -195,10 +195,22 @@ try {
 
   // NUI1: the native app
   if (NATIVE) {
-    const nb = join(root, "bimble");
-    const ldd = execFileSync("ldd", [nb], { encoding: "utf8" });
-    check("bimble: ldd names no libstdc++ nor libmanifold (static)", !/libstdc\+\+|manifold/.test(ldd), ldd.replace(/\s+/g, " ").trim());
-    check("bimble: readelf -d: BIND_NOW", /\(BIND_NOW\)|Flags:.*\bNOW\b/.test(execFileSync("readelf", ["-d", nb], { encoding: "utf8" })));
+    const nb = join(root, WIN ? "bimble.exe" : "bimble");
+    if (WIN) { // WINAPP: only Windows' own DLLs (System32, or the UCRT's api-ms-win-*): SDL, FreeType, libc++ are inside
+      const dlls = [...execFileSync("llvm-objdump", ["-p", nb], { encoding: "utf8" }).matchAll(/DLL Name: (\S+)/g)].map((x) => x[1]);
+      const sys = join(process.env.SystemRoot || "C:\\Windows", "System32");
+      const other = dlls.filter((d) => !/^api-ms-win-/i.test(d) && !existsSync(join(sys, d)));
+      check(`bimble.exe imports only system DLLs (${dlls.length})`, dlls.length > 3 && other.length === 0, `not in System32: ${other.join(" ")} | all: ${dlls.join(" ")}`);
+      const heads = execFileSync("llvm-objdump", ["-p", nb], { encoding: "utf8" });
+      check("bimble.exe is a GUI program (no console window of its own)", /Subsystem\s+0*2\b|Subsystem.*windows gui/i.test(heads), (/Subsystem.*$/m.exec(heads) ?? [""])[0]);
+      for (const l of ["licences/DearImGui-LICENSE.txt", "licences/SDL3-LICENSE.txt", "licences/README-bimble.txt"])
+        check(`the zip holds ${l}`, list.includes(`${NAME}/${l}`));
+      check("README.txt says the SmartScreen step (More info, then Run anyway)", readme.join("\n").includes("More info, then Run anyway"));
+    } else {
+      const ldd = execFileSync("ldd", [nb], { encoding: "utf8" });
+      check("bimble: ldd names no libstdc++ nor libmanifold (static)", !/libstdc\+\+|manifold/.test(ldd), ldd.replace(/\s+/g, " ").trim());
+      check("bimble: readelf -d: BIND_NOW", /\(BIND_NOW\)|Flags:.*\bNOW\b/.test(execFileSync("readelf", ["-d", nb], { encoding: "utf8" })));
+    }
     const nv = execFileSync(nb, ["--version"], { encoding: "utf8" }).trim();
     check("bimble --version prints ccore/VERSION", nv === `bimble ${VERSION} (native)`, nv);
     const fixture = join(tmp, "native-frame.json"), shot = join(tmp, "native-shot.png");
@@ -215,7 +227,7 @@ try {
       const ink = img ? inkShare(img, Math.floor(img.width * 0.3), Math.floor(img.height * 0.35), Math.floor(img.width * 0.9), Math.floor(img.height * 0.9)) : 0;
       if (img) check(`bimble's shot draws the fixture (${(ink * 100).toFixed(1)} % of the 3D view off its ground, over 2 %)`, ink > 0.02, `${img.width}x${img.height}`);
     }
-  } else if (!WIN && !MAC) console.log("SKIP native app: the archive has no bimble (SDL3 >= 3.4, FreeType or glslc absent where it was built)");
+  } else if (!MAC) console.log(`SKIP native app: the archive has no ${WIN ? "bimble.exe (built with NATIVE_APP=1 only: SDL 3 and FreeType from native/windows/deps.sh)" : "bimble (SDL3 >= 3.4, FreeType or glslc absent where it was built)"}`);
 
   // Untrusted web/ content added after unpacking: a link out of the tree and a hidden file.
   const webFiles = files(web);

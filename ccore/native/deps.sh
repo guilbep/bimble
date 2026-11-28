@@ -88,6 +88,9 @@ SRC=("$D"/imgui/imgui.cpp "$D"/imgui/imgui_demo.cpp "$D"/imgui/imgui_draw.cpp "$
 OSX=()
 SO=1
 [[ $(uname -s) == Darwin ]] && SO=0 OSX=(-arch "${CMAKE_OSX_ARCHITECTURES:-$(uname -m)}" -mmacosx-version-min="${MACOSX_DEPLOYMENT_TARGET:-11.0}")
+# WINAPP (ADR 0089): on Windows (MSYS2 CLANG64) the archive only (no tcc there), SDL 3 and FreeType from
+# native/windows/deps.sh's prefix (PKG_CONFIG_PATH); ImGui's SDL_GPU backend takes its own DXIL there
+case $(uname -s) in MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*) SO=0 ;; esac
 newest=$(ls -t "${SRC[@]}" native/deps.sh native/macos/imgui_msl.h | head -1)
 # the archive's own architecture and target: built again when they change (a stamp beside it)
 stamp="${OSX[*]+${OSX[*]}}"

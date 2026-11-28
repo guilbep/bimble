@@ -536,6 +536,9 @@ void perf_report(App *a, Buf *b) {
     buf_puts(b, "Bimble performance report\n");
 #ifdef __APPLE__
     const char *sys = "macOS", *api = "Metal"; /* MACAPP: SDL's Metal backend */
+#elif defined(_WIN32)
+    /* WINAPP: SDL's Direct3D 12 backend, or its Vulkan one (SDL_GPU_DRIVER=vulkan) */
+    const char *sys = "Windows", *api = a->gpu_driver && !strcmp(a->gpu_driver, "vulkan") ? "Vulkan" : "Direct3D 12";
 #else
     const char *sys = "Linux", *api = "Vulkan";
 #endif

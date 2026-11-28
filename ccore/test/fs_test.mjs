@@ -24,7 +24,7 @@
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -248,7 +248,7 @@ try {
     mkdirSync(J(home, "Long Folder Name"));
     let short = "";
     try {
-      short = execFileSync("cmd", ["/d", "/c", `for %I in ("${J(home, "Long Folder Name").replace(/\//g, "\\")}") do @echo %~sI`], { encoding: "utf8" }).trim();
+      short = execFileSync("powershell", ["-NoProfile", "-Command", `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${J(home, "Long Folder Name").replace(/\//g, "\\")}').ShortPath`], { encoding: "utf8" }).trim();
     } catch { /* no cmd */ }
     const shortName = short.split("\\").pop();
     if (!short || shortName.toLowerCase() === "long folder name") console.log("SKIP fs_list of a short 8.3 name: this volume makes no 8.3 names (fsutil 8dot3name)");
@@ -263,7 +263,11 @@ try {
   check("fs_list a missing folder -> 400", gone.status === 400 && gone.text === "fs_list: no such folder", gone.text);
   const file = await H.ls(J(home, "b.ifc"));
   check("fs_list a file -> 400 not a folder", file.status === 400 && file.text === "fs_list: not a folder", file.text);
-  if (process.getuid?.() !== 0) {
+  // WINAPP: on Windows the deny entry binds this account only when the system enforces it for it (an account with the
+  // backup privilege in use reads through): checked first with node's own listing; if node can list it, said
+  let lockable = process.getuid?.() !== 0;
+  if (WIN) { try { readdirSync(J(home, "locked")); lockable = false; console.log("SKIP fs_list an unreadable folder: this account lists a folder that denies it (the deny entry is not enforced for it here)"); } catch { lockable = true; } }
+  if (lockable) {
     const lock = await H.ls(J(home, "locked"));
     check("fs_list an unreadable folder -> 400", lock.status === 400 && lock.text === "fs_list: the folder cannot be read", lock.text);
   }

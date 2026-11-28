@@ -16,10 +16,14 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#ifndef _WIN32
 #include <execinfo.h>
+#endif
 #include <fcntl.h>
 #ifdef __APPLE__
 #include "mac.h" /* MACAPP: the load address and LC_UUID, ~/Library/Logs */
+#elif defined(_WIN32)
+#include "win.h" /* WINAPP: the crash handler (SEH), the .pdb's id, %LOCALAPPDATA%/bimble/Logs */
 #else
 #include <link.h>
 #endif
@@ -53,6 +57,9 @@ static int base_dir(char *out, size_t n) {
     if (e && *e) return snprintf(out, n, "%s", e) > 0;
 #ifdef __APPLE__
     return mac_library(out, n, "Logs/bimble/sessions");
+#endif
+#ifdef _WIN32
+    return win_local_appdata(out, n, "bimble/Logs/sessions"); /* WINAPP (ADR 0089) */
 #endif
     const char *x = getenv("XDG_STATE_HOME"), *h = getenv("HOME");
     if (x && *x) return snprintf(out, n, "%s/bimble/sessions", x) > 0;
@@ -176,7 +183,8 @@ void slog_sdl_hooks(App *a) {
     SDL_SetLogOutputFunction(sdl_log, NULL);
 }
 
-/* ---- a crash ---- */
+/* ---- a crash (WINAPP: on Windows, native/windows/win.c win_crash_install) ---- */
+#ifndef _WIN32
 static void wr(const char *s) {
     if (crash_fd >= 0) {
         ssize_t r = write(crash_fd, s, strlen(s));
@@ -209,9 +217,10 @@ static void on_signal(int sig) {
     signal(sig, SIG_DFL);
     raise(sig);
 }
+#endif
 
 static char build_id[48];
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 static int exe_base(struct dl_phdr_info *info, size_t size, void *data) {
     (void)size;
     if (!info->dlpi_name || !info->dlpi_name[0]) { /* the executable: its base and its GNU build id (native/symbolize.sh) */
@@ -259,6 +268,9 @@ int slog_open(App *a) {
     snprintf(p, sizeof p, "%s/inputs.csv", dir), f_inputs = fopen(p, "w");
     if (!f_log) { dir[0] = 0; return 0; }
     crash_fd = fileno(f_log);
+#ifdef _WIN32
+    win_crash_install(crash_fd); /* WINAPP: an unhandled exception or abort(): a line and the stack into the log */
+#else
     void *warm[2];
     backtrace(warm, 2); /* loads libgcc's unwinder now, not in the handler */
     struct sigaction sa;
@@ -267,6 +279,7 @@ int slog_open(App *a) {
     sigemptyset(&sa.sa_mask);
     int sigs[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE};
     for (size_t i = 0; i < sizeof sigs / sizeof *sigs; i++) sigaction(sigs[i], &sa, NULL);
+#endif
     static const char FH[] = "t_s,frames,frames_3d,frame_ms_median,frame_ms_p95,frame_ms_max,input_ms_median,input_ms_max,triangles,draws,tiles,gpu_mb,rss_mb,state\n",
                       IH[] = "t_s,what,app_ms,frame_ms\n";
     if (f_frames) out(f_frames, FH, sizeof FH - 1); /* the header's newline (it was cut: the first row glued to it) */
@@ -274,6 +287,8 @@ int slog_open(App *a) {
     uintptr_t eb = 0;
 #ifdef __APPLE__
     eb = mac_exe_base(build_id, sizeof build_id); /* the Mach-O header's address; the build id is the LC_UUID (the .dSYM's) */
+#elif defined(_WIN32)
+    eb = win_exe_base(build_id, sizeof build_id); /* WINAPP: the image base; the build id names the .pdb (GUID and age) */
 #else
     dl_iterate_phdr(exe_base, &eb);
 #endif

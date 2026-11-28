@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { readPng, inkShare, diffShare } from "./lib/png.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BIN = process.env.NATIVE_BIN ?? join(CCORE, "out/app/bimble");
+const BIN = process.env.NATIVE_BIN ?? join(CCORE, process.platform === "win32" ? "out/app/bimble.exe" : "out/app/bimble"); // WINAPP: .exe
 const REQUIRED = process.env.CCORE_NATIVE_REQUIRED === "1";
 let passed = 0, failed = 0;
 const check = (name, ok, detail = "") => {

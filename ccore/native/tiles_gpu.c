@@ -116,6 +116,50 @@ static const char MSL_GATE[] =
 #include "gate.comp.msl.h"
     ;
 #endif
+#ifdef _WIN32 /* WINAPP (ADR 0089): the DXIL of the same SPIR-V, for Direct3D 12 (render_int.h NV_SHADER) */
+static const unsigned char DXIL_PROXY[] =
+#include "face_proxy.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_WORLD2[] =
+#include "face_world.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST2[] =
+#include "face_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_ID_FRAG2[] =
+#include "face_id.frag.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_WORLD_C[] =
+#include "face_world_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST_C[] =
+#include "face_inst_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_PROXY_C[] =
+#include "face_proxy_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_ND[] =
+#include "face_id_nodiscard.frag.dxil.h"
+    ;
+static const unsigned char DXIL_HIZ0[] =
+#include "hiz0.comp.dxil.h"
+    ;
+static const unsigned char DXIL_HIZN[] =
+#include "hizn.comp.dxil.h"
+    ;
+static const unsigned char DXIL_HIZN2[] =
+#include "hizn2.comp.dxil.h"
+    ;
+static const unsigned char DXIL_TTEST[] =
+#include "ttest.comp.dxil.h"
+    ;
+static const unsigned char DXIL_SEEN[] =
+#include "seen.comp.dxil.h"
+    ;
+static const unsigned char DXIL_GATE[] =
+#include "gate.comp.dxil.h"
+    ;
+#endif
 
 typedef struct nv_render R;
 static uint32_t *seen_cpu; /* per element: the last frame that showed it (seen.comp, read back) */

@@ -46,7 +46,7 @@ writeFileSync(join(dir, "notes.txt"), "not a model");
 
 async function startHost(name, args = []) {
   const h = spawn(BIN, [String(port(name)), ...args], {
-    env: hostEnv({ BIMBLE_TOKEN: TOKEN, HOME: home, BIMBLE_LINK_CACHE_MIN: "0", BIMBLE_CACHE_DIR: join(home, "cache") }),
+    env: hostEnv({ BIMBLE_TOKEN: TOKEN, HOME: home, USERPROFILE: home, BIMBLE_LINK_CACHE_MIN: "0", BIMBLE_CACHE_DIR: join(home, "cache") }), // WINAPP: Windows' home is USERPROFILE
     stdio: ["ignore", "ignore", "pipe"],
   });
   h.log = "";

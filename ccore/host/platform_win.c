@@ -188,12 +188,51 @@ static int wp_set_aside(const wchar_t *to) {
 /* rename(2) that replaces `to`. A scanner (Windows Defender) or an indexer may hold the target a
  * moment: a sharing or access error is tried again, 10 times 20 ms at most. WINAPP: a target this
  * process has mapped is set aside first (wp_set_aside). */
+/* WINAPP: the POSIX rename of Windows 10 1709 and newer (NTFS): SetFileInformationByHandle(FileRenameInfoEx) with
+ * REPLACE_IF_EXISTS | POSIX_SEMANTICS replaces a target that another handle holds open with FILE_SHARE_DELETE (the
+ * session file's append handle, session.c), which MoveFileExW refuses (ERROR_ACCESS_DENIED: a classic delete leaves the
+ * name taken until that handle closes). 1 done; 0 not supported here (an older system, FAT, a network share) or failed. */
+typedef struct {
+    DWORD Flags; /* the union of BOOLEAN ReplaceIfExists and ULONG Flags in FILE_RENAME_INFO (FileRenameInfoEx) */
+    HANDLE RootDirectory;
+    DWORD FileNameLength;
+    WCHAR FileName[1];
+} wp_rename_info;
+static int wp_rename_posix(const wchar_t *from, const wchar_t *to) {
+    wchar_t *full = wp_full(to);
+    if (!full) return 0;
+    size_t tn = wcslen(full) + 8; /* "\\?\" (or "\\?\UNC\") + the full path: the NT form */
+    size_t sz = sizeof(wp_rename_info) + tn * sizeof(WCHAR);
+    wp_rename_info *ri = calloc(1, sz);
+    int ok = 0;
+    if (ri) {
+        if (!wcsncmp(full, L"\\\\?\\", 4)) wcscpy(ri->FileName, full);
+        else if (full[0] == L'\\' && full[1] == L'\\') swprintf(ri->FileName, tn + 1, L"\\\\?\\UNC\\%ls", full + 2);
+        else swprintf(ri->FileName, tn + 1, L"\\\\?\\%ls", full);
+        ri->Flags = 0x1 | 0x2; /* FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS */
+        ri->FileNameLength = (DWORD)(wcslen(ri->FileName) * sizeof(WCHAR));
+        HANDLE h = CreateFileW(from, DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            ok = SetFileInformationByHandle(h, (FILE_INFO_BY_HANDLE_CLASS)22 /* FileRenameInfoEx */, ri, (DWORD)sz) != 0;
+            CloseHandle(h);
+        }
+        free(ri);
+    }
+    free(full);
+    return ok;
+}
+
 int cc_win_rename(const char *from, const char *to) {
     wchar_t *a = cc_win_wpath(from), *b = cc_win_wpath(to);
     int ok = 0;
     if (a && b && !wp_set_aside(b)) {
         free(a), free(b);
         return -1;
+    }
+    if (a && b && wp_rename_posix(a, b)) {
+        free(a), free(b);
+        return 0;
     }
     for (int i = 0; a && b && i < 10; i++) {
         if ((ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0)) break;

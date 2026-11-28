@@ -169,3 +169,218 @@ jobs:
             ccore/out/run-clang/log/
             ccore/out/release/*.zip
           retention-days: 14
+
+  # The DXIL of the committed SPIR-V (ADR 0089): SDL_shadercross (SPIR-V -> HLSL, shader model 6.0) and Microsoft's DXC
+  # for Linux x86_64 (HLSL -> DXIL, signed by its validator), at pinned versions: native/build.sh shaders --dxil. Its
+  # headers are uploaded (winapp-dxil): the app job below builds with them while they are not committed yet; once they
+  # are, this job checks that the same tools make the same bytes.
+  dxil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (v4 on 26 Nov 2026)
+      - run: scripts/apt-install.sh clang cmake ninja-build pkg-config
+        timeout-minutes: 12
+      - name: SDL 3 (cache; shadercross links it)
+        id: sdl3
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ~/.local/sdl3
+          key: sdl3-winapp-dxil-${{ runner.arch }}-${{ hashFiles('ccore/ci/sdl3.sh') }}
+      - if: steps.sdl3.outputs.cache-hit != 'true'
+        run: ccore/ci/sdl3.sh ~/.local/sdl3
+      - name: SDL_shadercross and DXC (cache)
+        id: tools
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: |
+            ccore/out/native/shadercross
+            ccore/out/native/dxc
+          key: winapp-dxil-tools-${{ hashFiles('ccore/native/macos/shadercross.sh', 'ccore/native/windows/dxc.sh', 'ccore/ci/sdl3.sh') }}
+      - name: Build the tools
+        run: |
+          export CMAKE_PREFIX_PATH=$HOME/.local/sdl3 PKG_CONFIG_PATH=$HOME/.local/sdl3/lib/pkgconfig
+          JOBS=4 ccore/native/macos/shadercross.sh
+          ccore/native/windows/dxc.sh
+      - name: native/build.sh shaders --dxil
+        run: |
+          export LD_LIBRARY_PATH=$HOME/.local/sdl3/lib
+          mkdir -p ccore/out/winapp-dxil
+          cp ccore/native/shaders/gen/*.dxil.h ccore/out/winapp-dxil/ 2> /dev/null || echo "no DXIL committed yet"
+          ccore/native/build.sh shaders --dxil
+          n=0 same=0
+          for f in ccore/native/shaders/gen/*.dxil.h; do
+            n=$((n + 1)); b=$(basename "$f")
+            [[ -f ccore/out/winapp-dxil/$b ]] && cmp -s "$f" "ccore/out/winapp-dxil/$b" && same=$((same + 1))
+            printf '%-36s %7d bytes of DXIL\n' "$b" "$(grep -o '0x' "$f" | wc -l)"
+          done
+          echo "dxil: $n headers, $same identical to the committed ones"
+          if ls ccore/out/winapp-dxil/*.dxil.h > /dev/null 2>&1 && ((same != n)); then echo "::error::the DXIL made here differs from the committed one"; exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (v4 on 26 Nov 2026)
+        with:
+          name: winapp-dxil
+          path: ccore/native/shaders/gen/*.dxil.h
+          retention-days: 14
+
+  # The native app on Windows (ADR 0089): SDL 3, brotli and FreeType static (native/windows/deps.sh, cached), ImGui,
+  # the kernel; native/build.sh app (bimble.exe, its .pdb); then on the runner's Direct3D 12 device (WARP, the software
+  # adapter): --version from a console, the hidden-window selftest, a shot of the fixture, orbit-zoom, the truth test, a
+  # crash and native/symbolize.sh, a real window, then test/native_app_test.mjs and test/native_geo_test.mjs.
+  app:
+    needs: dxil
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      OUT: ccore/out/winapp-app
+    steps:
+      - name: No line-end conversion at checkout
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (v4 on 26 Nov 2026)
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0 (v2 on 26 Nov 2026)
+        with:
+          msystem: CLANG64
+          update: false
+          path-type: inherit
+          install: >-
+            git
+            zip
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Versions and keys
+        id: keys
+        run: |
+          mkdir -p "$OUT"
+          echo "manifold=$(sed -n 's/^MANIFOLD_TAG=\([^ ]*\).*/\1/p' ccore/deps.sh)" >> "$GITHUB_OUTPUT"
+          for t in clang clang++ windres llvm-windres llvm-readobj llvm-objdump llvm-symbolizer pkg-config cmake ninja; do printf '%-16s %s\n' "$t" "$(command -v $t || echo -)"; done | tee "$OUT/versions.txt"
+      - name: The DXIL (made by the dxil job when not committed)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          name: winapp-dxil
+          path: ccore/out/winapp-dxil-new
+      - run: |
+          if ls ccore/native/shaders/gen/*.dxil.h > /dev/null 2>&1; then echo "the committed DXIL"
+          else cp ccore/out/winapp-dxil-new/*.dxil.h ccore/native/shaders/gen/ && echo "the dxil job's DXIL: $(ls ccore/native/shaders/gen/*.dxil.h | wc -l) headers"; fi
+      - name: SDL 3, brotli, FreeType static (cache)
+        id: windeps
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ccore/out/windeps
+          key: windeps-${{ runner.os }}-${{ hashFiles('ccore/ci/sdl3.sh', 'ccore/native/windows/deps.sh') }}
+      - if: steps.windeps.outputs.cache-hit != 'true'
+        run: ccore/native/windows/deps.sh ccore/out/windeps
+      - name: manifold (cache)
+        id: manifold
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ccore/out/deps/manifold
+          key: manifold-winapp-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.manifold }}-${{ hashFiles('ccore/deps.sh', 'ccore/portable.sh') }}
+      - if: steps.manifold.outputs.cache-hit != 'true'
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_GENERATOR: Ninja
+        run: JOBS=4 ccore/deps.sh
+      - name: ImGui, cimgui, nanosvg (cache; checked by native/deps.sh)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ccore/out/native/deps
+          key: native-deps-win-${{ hashFiles('ccore/native/deps.sh') }}
+      - name: native/build.sh app
+        run: |
+          export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig
+          command -v windres > /dev/null || export WINDRES=llvm-windres
+          ccore/native/build.sh app 2>&1 | tee "$OUT/build.log"
+          exit "${PIPESTATUS[0]}"
+      - name: The GPU path (version, selftest, shot, orbit-zoom, truth, a crash, a window)
+        id: gpu
+        continue-on-error: true
+        working-directory: ccore
+        run: |
+          B=out/app/bimble.exe
+          O=../$OUT
+          set +e
+          $B --version > "$O/version.txt" 2>&1; echo "version: exit $?" >> "$O/version.txt"; cat "$O/version.txt"
+          $B --selftest-window > "$O/selftest.txt" 2>&1; echo "selftest-window: exit $?" >> "$O/selftest.txt"; cat "$O/selftest.txt"
+          BIMBLE_LOG_DIR="$O/logs-shot" $B --offscreen --quit-after 2 --config-dir "$O/conf" --shot "$O/shot-fixture.png" golden/frame.json \
+            > "$O/shot.txt" 2>&1; echo "shot: exit $?" >> "$O/shot.txt"; tail -40 "$O/shot.txt"
+          BIMBLE_LOG_DIR="$O/logs-orbit" $B --offscreen --preset orbit-zoom --out "$O/orbit-zoom" --config-dir "$O/conf" golden/frame.json \
+            > "$O/orbit.txt" 2>&1; echo "orbit-zoom: exit $?" >> "$O/orbit.txt"; tail -20 "$O/orbit.txt"
+          cat "$O/orbit-zoom/summary.md" 2> /dev/null || echo "no summary.md"
+          BIMBLE_LOG_DIR="$O/logs-truth" $B --offscreen --truth --preset orbit-zoom --out "$O/truth" --config-dir "$O/conf" golden/frame.json \
+            > "$O/truth.txt" 2>&1; echo "truth: exit $?" >> "$O/truth.txt"; tail -20 "$O/truth.txt"
+          printf 'frames 3\ncrash\n' > "$O/crash-script.txt"
+          BIMBLE_TEST_CRASH=1 BIMBLE_LOG_DIR="$O/logs-crash" $B --offscreen --script "$O/crash-script.txt" --out "$O/crash" --config-dir "$O/conf" \
+            golden/frame.json > "$O/crash.txt" 2>&1; echo "crash: exit $?" >> "$O/crash.txt"; tail -14 "$O/crash.txt"
+          d=$(BIMBLE_LOG_DIR="$O/logs-crash" $B --last-log); echo "--last-log: $d" | tee -a "$O/crash.txt"
+          native/symbolize.sh "$d" 2>&1 | tee "$O/symbolize.txt" | head -12
+          printf 'frames 30\nswheel 0.5 0.5 0 1\nframes 10\nshot window.png\nreport report.txt\nquit\n' > "$O/window-script.txt"
+          LOCALAPPDATA=$(cygpath -w "$PWD/$O/localappdata") $B --script "$O/window-script.txt" --out "$O/window" --config-dir "$O/conf" golden/frame.json \
+            > "$O/window.txt" 2>&1; echo "window: exit $?" >> "$O/window.txt"; tail -8 "$O/window.txt"
+          find "$O/localappdata" -maxdepth 5 | head -20
+      - name: test/native_app_test.mjs, test/native_geo_test.mjs (Direct3D 12)
+        id: suites
+        continue-on-error: true
+        working-directory: ccore
+        env:
+          NATIVE_KEEP: "1"
+        run: |
+          rc=0
+          NATIVE_TMP=$PWD/../$OUT node test/native_app_test.mjs 2>&1 | tee "../$OUT/native_app_test.log"; rc=$((rc | PIPESTATUS[0]))
+          NATIVE_TMP=$PWD/../$OUT node test/native_geo_test.mjs 2>&1 | tee "../$OUT/native_geo_test.log"; rc=$((rc | PIPESTATUS[0]))
+          exit $rc
+      # The release's zip with the native app (stage 4): bimble.exe beside bimble-ccore.exe, checked by release_test
+      - name: npm ci
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        working-directory: web-ui
+        run: npm ci --no-audit --no-fund
+      - name: build.sh release (NATIVE_APP=1) and release_test
+        id: release
+        if: ${{ !cancelled() }}
+        run: |
+          export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig NATIVE_APP=1
+          command -v windres > /dev/null || export WINDRES=llvm-windres
+          rc=0
+          ccore/build.sh release > "$OUT/build-release.log" 2>&1 || rc=$?
+          tail -n 25 "$OUT/build-release.log"
+          ((rc == 0)) || exit $rc
+          ls -l ccore/out/release/
+          node ccore/test/release_test.mjs 2>&1 | tee "$OUT/release_test.log"
+          exit "${PIPESTATUS[0]}"
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### winapp app"
+            echo '```'
+            grep -E "^native/build.sh app" "$OUT/build.log" || true
+            cat "$OUT/version.txt" 2> /dev/null || true
+            grep -E "selftest-window: (video|GPU|claimed|size|ok|FAILED|exit)" "$OUT/selftest.txt" 2> /dev/null || true
+            grep -E "exit|first picture|FAIL|refused|error" "$OUT/shot.txt" "$OUT/orbit.txt" "$OUT/truth.txt" 2> /dev/null | head -30 || true
+            grep -E "passed|skipped|FAIL" "$OUT/native_app_test.log" "$OUT/native_geo_test.log" 2> /dev/null | head -60 || true
+            grep -E "exit|crash|last-log" "$OUT/crash.txt" "$OUT/window.txt" 2> /dev/null | head -12 || true
+            grep -E "FAIL|SKIP|passed|archive.*bytes" "$OUT/release_test.log" "$OUT/build-release.log" 2> /dev/null | head -20 || true
+            head -8 "$OUT/symbolize.txt" 2> /dev/null || true
+            echo '```'
+            echo "gpu step: ${{ steps.gpu.outcome }}, suites: ${{ steps.suites.outcome }}, release: ${{ steps.release.outcome }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (v4 on 26 Nov 2026)
+        with:
+          name: winapp-app
+          path: |
+            ccore/out/winapp-app/
+            ccore/out/app/bimble.exe
+            ccore/out/app/bimble.pdb
+            ccore/out/release/*.zip
+            !ccore/out/winapp-app/**/*.bimble
+          retention-days: 14

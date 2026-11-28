@@ -21,9 +21,14 @@ git -C "$work/src" fetch -q --depth 1 origin "$COMMIT"
 git -C "$work/src" checkout -q FETCH_HEAD
 [[ $(git -C "$work/src" rev-parse HEAD) == "$COMMIT" ]] || { echo "FAIL ci/sdl3.sh: not $COMMIT" >&2; exit 1; }
 # MACAPP (ADR 0088): on macOS a static library (bimble.app carries no dylib), for CMAKE_OSX_ARCHITECTURES and
-# MACOSX_DEPLOYMENT_TARGET (CMake reads both from the environment; native/macos/deps.sh sets them)
+# MACOSX_DEPLOYMENT_TARGET (CMake reads both from the environment; native/macos/deps.sh sets them). Windows: Win32 video,
+# the GPU API's Direct3D 12 and Vulkan backends, the offscreen driver.
 kind=(-DSDL_SHARED=ON -DSDL_STATIC=OFF)
 [[ $(uname -s) == Darwin ]] && kind=(-DSDL_SHARED=OFF -DSDL_STATIC=ON)
+# WINAPP (ADR 0089): static on Windows too (bimble.exe carries no SDL3.dll): MSYS2's uname, or SDL3_STATIC=1 when
+# cross-compiling (CMAKE_TOOLCHAIN_FILE from the environment: native/windows/deps.sh)
+case $(uname -s) in MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*) kind=(-DSDL_SHARED=OFF -DSDL_STATIC=ON) ;; esac
+[[ ${SDL3_STATIC:-} == 1 ]] && kind=(-DSDL_SHARED=OFF -DSDL_STATIC=ON)
 cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
     "${kind[@]}" -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF \
     -DSDL_X11_XTEST=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF > "$work/cmake.log" 2>&1 ||

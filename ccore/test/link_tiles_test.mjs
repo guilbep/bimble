@@ -68,6 +68,13 @@ async function startHost(name, env = {}, args = []) {
   };
   return { h, call, row, get };
 }
+/** Kills a host and waits for its end: on Windows kill() returns before the process is gone, and a file it maps cannot
+ *  be written meanwhile (ERROR_USER_MAPPED_FILE). */
+const killed = (h) => new Promise((r) => {
+  if (h.exitCode !== null || h.signalCode !== null) return r();
+  h.once("exit", () => r());
+  h.kill("SIGKILL");
+});
 async function until(f, ms = 20000) {
   const t0 = Date.now();
   for (;;) {
@@ -232,7 +239,7 @@ check("the walker's frame: far, the coarsest tile alone; close, every leaf", g.s
 }
 
 // ---- a format 6 cache: re-indexed, not read again ----
-A.h.kill("SIGKILL");
+await killed(A.h); // WINAPP: its end awaited (on Windows the killed host still maps the cache a moment)
 const c6 = Buffer.from(readFileSync(cacheOf("a.ifc")));
 const at = c6.indexOf("bimble-link-cache 8");
 c6.write("bimble-link-cache 7", at, "latin1");
@@ -249,7 +256,7 @@ check("then re-indexed: format 8, complete, its TILE served", c7.includes("bimbl
 
 // ---- the bake settings (BIMBLE_TILES): recorded in SRCE; a cache baked otherwise is indexed again, not converted ----
 check("its source record names the bake settings", /"tiles":"leaf=40000 proxy=16384 root=512 res=64 occ=64 shell=64x1024 shell_d=100"/.test(c7), c7.match(/"tiles":"[^"]*"/)?.[0] ?? "none");
-B.h.kill("SIGKILL");
+await killed(B.h); // WINAPP: its end awaited (on Windows the killed host still maps the cache a moment)
 const D = await startHost("link_tiles_test_4", { BIMBLE_LINK_CACHE_MIN: "0", BIMBLE_TILES: "leaf=20000 occ=0 shell=0" });
 await D.call("action", "new");
 await D.call("action", "link_model", JSON.stringify({ path: join(tmp, "a.ifc") }));
@@ -263,7 +270,7 @@ const c8 = text(readFileSync(cacheOf("a.ifc")));
 check("other bake settings: the cache indexed again from itself (not converted), occluders off, recorded", reidx && dt && dt.nocc === 0 && dt.leafTarget === 20000 &&
   /"tiles":"leaf=20000 proxy=16384 root=512 res=64 occ=0 shell=0"/.test(c8), `${dt?.nocc} occluders, leaf target ${dt?.leafTarget}`);
 check("SHELL1: shell=0 (the setting's off value): no shell baked (bake flag 0, no table: 204)", dt && dt.bake === 0 && (await D.get("link=0&tiles=shell")).status === 204);
-D.h.kill("SIGKILL");
+await killed(D.h); // WINAPP: its end awaited (on Windows the killed host still maps the cache a moment)
 
 // ---- a small link read as it is (no cache): its pyramid built at once ----
 // the open model: bench/mesh_heavy_model.py's (golden/frame.json and 160 closed meshes of 600 triangles: several leaves)

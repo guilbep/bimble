@@ -501,11 +501,19 @@ static int query(Mcp *s, const JrVal *args, Buf *out) {
 }
 
 /* The file name of `path` (Path::file_name, lossy): after the last '/', trailing '/' dropped. */
+static int mcp_sep(char c) {
+#ifdef _WIN32
+    return c == '/' || c == '\\'; /* WINAPP: a Windows path's file name ("D:\\x\\model.json" -> model.json), as Rust's */
+#else
+    return c == '/';
+#endif
+}
+
 static void file_name(const char *path, Buf *out) {
     size_t n = strlen(path);
-    while (n > 1 && path[n - 1] == '/') n--;
+    while (n > 1 && mcp_sep(path[n - 1])) n--;
     size_t i = n;
-    while (i > 0 && path[i - 1] != '/') i--;
+    while (i > 0 && !mcp_sep(path[i - 1])) i--;
     if (n - i == 2 && !memcmp(path + i, "..", 2)) return; /* None */
     buf_append(out, path + i, n - i);
 }

@@ -13,17 +13,25 @@ typedef struct {
     size_t spv_bytes;
     const char *msl; /* NULL: none in this build */
     size_t msl_bytes;
+    const unsigned char *dxil; /* WINAPP (ADR 0089): the DXIL of that SPIR-V (shaders/gen/<name>.dxil.h); NULL: none */
+    size_t dxil_bytes;
 } nv_shader_code;
 #ifdef __APPLE__
-#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, MSL_##X, sizeof MSL_##X - 1})
+#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, MSL_##X, sizeof MSL_##X - 1, NULL, 0})
+#elif defined(_WIN32)
+#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, NULL, 0, DXIL_##X, sizeof DXIL_##X})
 #else
-#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, NULL, 0})
+#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, NULL, 0, NULL, 0})
 #endif
 /* the code, its size, its format and its entry point for this device (SPIRV-Cross names MSL's `main` main0) */
 static inline SDL_GPUShaderFormat nv_shader_pick(SDL_GPUDevice *d, nv_shader_code c, const Uint8 **code, size_t *bytes, const char **entry) {
     if (c.msl && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_MSL)) {
         *code = (const Uint8 *)c.msl, *bytes = c.msl_bytes, *entry = "main0";
         return SDL_GPU_SHADERFORMAT_MSL;
+    }
+    if (c.dxil && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_DXIL)) { /* WINAPP: Direct3D 12 */
+        *code = c.dxil, *bytes = c.dxil_bytes, *entry = "main";
+        return SDL_GPU_SHADERFORMAT_DXIL;
     }
     *code = (const Uint8 *)c.spv, *bytes = c.spv_bytes, *entry = "main";
     return SDL_GPU_SHADERFORMAT_SPIRV;

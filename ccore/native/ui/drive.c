@@ -667,7 +667,9 @@ void drive_finish(App *a) {
     uint64_t peak = 0, rss = app_rss(&peak);
     nv_render_stats rs = nv_render_get_stats(a->r);
     char load[128] = "?";
-#ifdef __APPLE__
+#ifdef _WIN32
+    snprintf(load, sizeof load, "n/a (Windows has no load average)"); /* WINAPP */
+#elif defined(__APPLE__)
     { /* MACAPP: no /proc: the same three averages */
         double la[3];
         if (getloadavg(la, 3) == 3) snprintf(load, sizeof load, "%.2f %.2f %.2f", la[0], la[1], la[2]);
@@ -690,6 +692,8 @@ void drive_finish(App *a) {
         fprintf(f, "| memory peak / now | %.0f / %.0f MB |\n| GPU | %.0f MB |\n", peak / 1e6, rss / 1e6, rs.gpu_bytes / 1e6);
 #ifdef __APPLE__
         const char *load_label = "load average (getloadavg)"; /* MACAPP: no /proc */
+#elif defined(_WIN32)
+        const char *load_label = "load average"; /* WINAPP: none on Windows */
 #else
         const char *load_label = "/proc/loadavg";
 #endif

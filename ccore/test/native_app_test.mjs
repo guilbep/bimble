@@ -24,9 +24,10 @@ import { fileURLToPath } from "node:url";
 import { readPng, inkShare, diffShare } from "./lib/png.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BIN = process.env.NATIVE_BIN ?? join(CCORE, "out/app/bimble");
+const BIN = process.env.NATIVE_BIN ?? join(CCORE, process.platform === "win32" ? "out/app/bimble.exe" : "out/app/bimble"); // WINAPP: .exe
 const REQUIRED = process.env.CCORE_NATIVE_REQUIRED === "1";
-const GPU_API = process.platform === "darwin" ? "Metal" : "Vulkan"; // MACAPP: SDL's backend on each system
+// MACAPP: SDL's backend on each system; WINAPP: Direct3D 12 on Windows (Vulkan when SDL_GPU_DRIVER=vulkan)
+const GPU_API = process.platform === "darwin" ? "Metal" : process.platform === "win32" && process.env.SDL_GPU_DRIVER !== "vulkan" ? "Direct3D 12" : "Vulkan";
 const REF = join(CCORE, "results/native/fixture.png");
 let passed = 0, failed = 0;
 const check = (name, ok, detail = "") => {
@@ -129,7 +130,7 @@ quit
   expectations("fixture", r1);
   const report = existsSync(join(r1.out, "report.txt")) ? readFileSync(join(r1.out, "report.txt"), "utf8") : "";
   const adapter = (/^adapter: (.*)$/m.exec(report) ?? [])[1] ?? "?";
-  const software = /llvmpipe|lavapipe|swiftshader|software/i.test(adapter);
+  const software = /llvmpipe|lavapipe|swiftshader|software|Basic Render|WARP/i.test(adapter); // WINAPP: Windows' WARP
   console.log(`adapter: ${adapter}${software ? " (software rasteriser)" : ""}`);
   check("fixture: the report has the renderer line", report.includes(`renderer: native (SDL GPU / ${GPU_API})`));
   let img = null;

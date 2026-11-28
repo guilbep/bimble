@@ -5,19 +5,28 @@
  * dir/run-1, dir/run-2, ...; the table on stdout and in dir/compare.md. The runs follow one another: the first warms
  * the system's file cache for the next (said in the table). */
 #define _GNU_SOURCE
+#ifndef _WIN32
 #include <spawn.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 #include "ui.h"
 #ifdef __APPLE__
 #include "mac.h"
 #endif
+#ifdef _WIN32
+#include "win.h" /* WINAPP: win_run_wait instead of posix_spawn */
+#endif
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 static int rows_of(const char *path, char rows[64][2][200]) {
     FILE *f = fopen(path, "r");
@@ -79,6 +88,11 @@ int compare_main(int argc, char **argv) {
                 break;
             }
         fprintf(stderr, "compare: run %d of %d: %s\n", s + 1, nsets, sets[s]);
+#ifdef _WIN32
+        char self[1024];
+        if (win_exe_path(self, sizeof self)) snprintf(self, sizeof self, "%s", argv[0]);
+        if (win_run_wait(self, av) < 0) fprintf(stderr, "compare: cannot run %s\n", argv[0]);
+#else
         pid_t pid;
         int st = 0;
 #ifdef __APPLE__
@@ -89,6 +103,7 @@ int compare_main(int argc, char **argv) {
 #endif
         if (posix_spawn(&pid, self, NULL, NULL, av, environ) == 0) waitpid(pid, &st, 0);
         else fprintf(stderr, "compare: cannot run %s\n", argv[0]);
+#endif
         free(copy), free(av);
     }
     static char rows[8][64][2][200];

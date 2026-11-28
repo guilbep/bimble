@@ -69,6 +69,35 @@ static const char MSL_SCREEN_EDGES[] =
 #include "screen_edges.frag.msl.h"
     ;
 #endif
+#ifdef _WIN32 /* WINAPP (ADR 0089): the DXIL of the same SPIR-V, for Direct3D 12 (render_int.h NV_SHADER) */
+static const unsigned char DXIL_FACE_WORLD[] =
+#include "face_world.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST[] =
+#include "face_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_EDGE_WORLD[] =
+#include "edge_world.vert.dxil.h"
+    ;
+static const unsigned char DXIL_EDGE_INST[] =
+#include "edge_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_ID_FRAG[] =
+#include "face_id.frag.dxil.h"
+    ;
+static const unsigned char DXIL_CULL[] =
+#include "cull.comp.dxil.h"
+    ;
+static const unsigned char DXIL_RESET[] =
+#include "reset.comp.dxil.h"
+    ;
+static const unsigned char DXIL_SCREEN[] =
+#include "screen.vert.dxil.h"
+    ;
+static const unsigned char DXIL_SCREEN_EDGES[] =
+#include "screen_edges.frag.dxil.h"
+    ;
+#endif
 
 const char *const NV_EDGES_NAME[3] = {"none", "lines", "screen"};
 static const float EDGE_SRGB[3] = {26 / 255.f, 26 / 255.f, 28 / 255.f};
@@ -796,6 +825,11 @@ SDL_GPUDevice *nv_gpu_device(const char **name, const char **driver) {
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
 #ifdef __APPLE__
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true); /* MACAPP: Metal takes the committed MSL */
+#endif
+#ifdef _WIN32
+    /* WINAPP (ADR 0089): Direct3D 12 takes the committed DXIL; SDL tries Direct3D 12 before Vulkan (SDL_GPU_DRIVER=vulkan:
+     * the SPIR-V on a Vulkan driver instead) */
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
 #endif
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, true);
     SDL_GPUDevice *dev = SDL_CreateGPUDeviceWithProperties(p);

@@ -24,6 +24,18 @@ if [[ $(uname -s) == Darwin ]]; then
     done
     exit 0
 fi
+case $(uname -s) in MINGW* | MSYS* | CLANG* | UCRT* | CYGWIN*)
+    # WINAPP (ADR 0089): the log's build id is the .pdb's GUID and age; native/build.sh app kept that build's bimble.exe and
+    # bimble.pdb in out/app/debug/<id>/ (PDB_DIR=<folder> for a release's, unpacked from bimble-<v>-x86_64-windows.pdb.zip);
+    # the lines are "bimble(+0x<offset from the image base>)", as on Linux
+    pid=$(grep -o 'build id [0-9A-F]*' "$log" | head -1 | awk '{print $3}')
+    pd=${PDB_DIR:-${DEBUG_DIR:-$here/out/app/debug}/$pid}
+    [[ -n $pid && -f $pd/bimble.pdb && -f $pd/bimble.exe ]] || { echo "symbolize: no bimble.exe and bimble.pdb for build id '${pid:-?}' in $pd" >&2; exit 3; }
+    grep -E 'bimble\(\+0x[0-9a-f]+\)' "$log" | sed -E 's/.*bimble\(\+(0x[0-9a-f]+)\).*/\1/' | while read -r off; do
+        printf '%s  ' "$off"; (cd "$pd" && llvm-symbolizer --obj=bimble.exe --relative-address "$off" | head -2 | paste -sd' ')
+    done
+    exit 0 ;;
+esac
 bid=$(grep -o 'build id [0-9a-f]*' "$log" | head -1 | awk '{print $3}')
 dbg=${DEBUG_DIR:-$here/out/app/debug}/$bid.debug
 [[ -n $bid && -f $dbg ]] || { echo "symbolize: no debug file for build id '${bid:-?}' in ${DEBUG_DIR:-$here/out/app/debug}" >&2; exit 3; }

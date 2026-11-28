@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { port } from "./ports.mjs";
+/** WINAPP: a path as the host names it on Windows ('/' separators; platform.h real_path); elsewhere as is */
+const SL = (p) => (process.platform === "win32" ? p.replace(/\\/g, "/") : p);
 import { hostEnv } from "./lib/host_env.mjs"; // FIXSES: never the caller's BIMBLE_CONFIG_DIR
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -318,7 +320,7 @@ try {
     const txt = JSON.parse(readFileSync(join(out, "coord.json"), "utf8"));
     const L = txt.model?.links ?? txt.links;
     check("LNK1: the file's links: name, path, relative (../models/a.ifc), hidden only when hidden",
-      Array.isArray(L) && L.length === 3 && L[0].relative === "../models/a.ifc" && L[0].path === join(sub, "a.ifc") &&
+      Array.isArray(L) && L.length === 3 && L[0].relative === "../models/a.ifc" && L[0].path === SL(join(sub, "a.ifc")) &&
       L[1].hidden === true && !("hidden" in L[0]), JSON.stringify(L));
     // The folder moves with the file: found by its relative path.
     const moved = join(tmp, "lnk1-moved");
@@ -326,7 +328,7 @@ try {
     r = await call("action", "open", JSON.stringify({ path: join(moved, "out/coord.bimble"), discard: true }));
     lp = await q("links_panel");
     check("LNK1: the whole folder moved: found by the relative path", r.status === 200 && lp.models.length === 3 &&
-      lp.models.every((m) => !m.missing && m.path.startsWith(join(moved, "models"))), JSON.stringify(lp));
+      lp.models.every((m) => !m.missing && SL(m.path).startsWith(SL(join(moved, "models")))), JSON.stringify(lp));
     // One file moved away: kept as missing, located again.
     renameSync(join(moved, "models/a.ifc"), join(moved, "a-elsewhere.ifc"));
     r = await call("action", "open", JSON.stringify({ path: join(moved, "out/coord.bimble"), discard: true }));

@@ -30,6 +30,9 @@
 #ifdef __APPLE__
 #include "mac.h"
 #endif
+#ifdef _WIN32
+#include "win.h" /* WINAPP (ADR 0089) */
+#endif
 
 #ifdef __APPLE__
 #define NV_KMOD_ADD (SDL_KMOD_CTRL | SDL_KMOD_GUI) /* MACAPP: Cmd-click adds to the selection, as Ctrl-click */
@@ -45,6 +48,9 @@ static double sdl_base; /* app_now() - SDL ticks: an event's own time on our clo
 uint64_t app_rss(uint64_t *peak) {
 #ifdef __APPLE__
     return mac_rss(peak); /* MACAPP: no /proc on macOS */
+#endif
+#ifdef _WIN32
+    return win_rss(peak); /* WINAPP: the working set */
 #endif
     FILE *f = fopen("/proc/self/status", "r");
     char line[256];
@@ -748,6 +754,8 @@ static void no_gpu(const char *what, const char *file) {
             "bimble: %s: %s\n"
 #ifdef __APPLE__
             "bimble: the native app needs SDL %d.%d or newer with a Metal device (macOS 11 or newer).\n"
+#elif defined(_WIN32)
+            "bimble: the native app needs SDL %d.%d or newer with a Direct3D 12 device (Windows 10 or newer) or a Vulkan driver.\n"
 #else
             "bimble: the native app needs SDL %d.%d or newer with a Vulkan device (Mesa, or the GPU's own driver).\n"
 #endif
@@ -756,6 +764,9 @@ static void no_gpu(const char *what, const char *file) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    win_console(); /* WINAPP: a GUI program: the parent's console for what it prints */
+#endif
     for (int i = 1; i < argc; i++) /* --selftest-window: the window path's checks on a window never shown */
         if (!strcmp(argv[i], "--selftest-window")) return selftest_window();
     for (int i = 1; i < argc; i++) /* --compare: this binary again per settings set, the summaries side by side (compare.c) */
@@ -883,6 +894,10 @@ int main(int argc, char **argv) {
      * never claimed (the frames go to the app's own textures, as everywhere offscreen), no Dock icon, density 1. */
     if (a->offscreen) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
     SDL_WindowFlags wflags = a->offscreen ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#elif defined(_WIN32)
+    /* WINAPP (ADR 0089): Direct3D 12 presents to a window's HWND, which SDL's offscreen driver has not: offscreen on Windows
+     * is the Win32 driver with a hidden window never claimed (the frames go to the app's own textures), as on macOS */
+    SDL_WindowFlags wflags = a->offscreen ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #else
     if (a->offscreen) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     SDL_WindowFlags wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -899,6 +914,8 @@ int main(int argc, char **argv) {
 #ifdef __APPLE__
     /* MACAPP: offscreen's hidden window is not claimed: no swapchain, the frames go to the app's own textures */
     int claim = !a->offscreen;
+#elif defined(_WIN32)
+    int claim = !a->offscreen; /* WINAPP: the same on Windows */
 #else
     int claim = 1;
 #endif
