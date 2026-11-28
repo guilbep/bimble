@@ -750,10 +750,10 @@ static void handle_one(Conn *c, int *again) {
         respond(c, st == CC_OK ? 200 : st == CC_ERR ? 400 : 500, TEXT, out.p ? out.p : "", out.len, keep);
         buf_free(&name), buf_free(&out);
         /* ---- end FS1 ---- */
-    } else if (!strcmp(m, "POST") && str_eq(path, "/quit")) {
-        /* WINAPP: a clean stop asked over HTTP (the token and Origin rules of every route): the same end as SIGTERM
-         * (main.c writes the session's last change, then exits 0). Windows has no SIGTERM to send a process (Node's
-         * kill() is TerminateProcess there, no handler runs), so the tests and tools stop the host this way there. */
+    } else if (cfg->quit && !strcmp(m, "POST") && str_eq(path, "/quit")) {
+        /* WINAPP: a clean stop asked over HTTP, only on a host started for tests (host.h `quit`), after the token, Host
+         * and Origin checks above: the same end as SIGTERM (main.c writes the session's last change, then exits 0).
+         * Windows has no SIGTERM to send a process (Node's kill() is TerminateProcess there, no handler runs). */
         respond_s(c, 204, "", 0);
         stop = 1;
     } else if ((!strcmp(m, "POST") || !strcmp(m, "GET")) && str_eq(path, "/session_log")) { /* VIS2 */

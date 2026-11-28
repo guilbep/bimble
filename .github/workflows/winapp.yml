@@ -127,11 +127,12 @@ jobs:
             t0=$(date +%s)
             rc=0
             timeout -k 15 300 node test/$t.mjs > out/winapp-ci/node/$t.log 2>&1 < /dev/null || rc=$?
-            sums=$(grep -oE '[0-9]+ passed, [0-9]+ failed' out/winapp-ci/node/$t.log | tail -n 1)
-            sk=$(grep -m1 -E '^skipped: ' out/winapp-ci/node/$t.log | cut -c1-120)
+            # (the shell is bash -e -o pipefail: a grep that finds nothing must not end the step)
+            sums=$(grep -oE '[0-9]+ passed, [0-9]+ failed' out/winapp-ci/node/$t.log | tail -n 1 || true)
+            sk=$(grep -m1 -E '^skipped: ' out/winapp-ci/node/$t.log | cut -c1-120 || true)
             if ((rc)) || grep -qE '^FAIL' out/winapp-ci/node/$t.log; then
               bad=$((bad + 1)); echo "FAIL  $t $(( $(date +%s) - t0 )) s ${sums:-$sk} (exit $rc)"
-              grep -E '^FAIL' out/winapp-ci/node/$t.log | head -n 12 | cut -c1-300
+              grep -E '^FAIL' out/winapp-ci/node/$t.log | head -n 12 | cut -c1-300 || true
             else echo "ok    $t $(( $(date +%s) - t0 )) s ${sums:-$sk}"; fi
           done
           echo "node suites: $bad failed"

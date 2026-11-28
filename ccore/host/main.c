@@ -409,6 +409,10 @@ static int serve(unsigned port, Serve *sv) {
     cfg.token = t;
     cfg.epoch = epoch;
     cfg.web = sv->web;
+    { /* WINAPP: POST /quit for the test harness only (host.h `quit`) */
+        const char *q = cc_host_getenv("BIMBLE_TEST_QUIT");
+        cfg.quit = q && !strcmp(q, "1");
+    }
     if (sv->open) {
         sv->open->token = t;
         cfg.on_listen = on_listen;
@@ -423,6 +427,13 @@ static int serve(unsigned port, Serve *sv) {
         for (char *tok = strtok(extra, ","); tok && cfg.n_origins < CC_HOST_MAX_ORIGINS; tok = strtok(NULL, ","))
             if (*tok && strlen(tok) < 256) cfg.origins[cfg.n_origins++] = tok;
     }
+#ifdef _WIN32
+    /* WINAPP: `open` (a user's launch: Explorer, a shortcut, the native app) leaves its working folder for the program's
+     * own, which cannot be deleted while it runs: a process's working folder cannot be removed on Windows, and a GUI
+     * launch's can be anywhere (Downloads, a project folder the user then deletes). The paths kept relative were made
+     * absolute when parsed (open_main); the model and the roots are resolved by now. */
+    if (sv->open) cc_win_chdir_exe();
+#endif
     int rc = cc_host_run(&cfg);
     cc_host_stage_cleanup(); /* FS1: the dropped files' copies */
     cc_session_persist_now(ses); /* SIGTERM or SIGINT: the last change, if not written yet */
@@ -474,6 +485,17 @@ static int open_main(const char *argv0, int argc, char **argv) {
         return 2;
     }
     sv.model = i < argc ? argv[i] : NULL;
+#ifdef _WIN32
+    { /* WINAPP: the paths kept for later (the model's saves, the session file, the settings, the cache folder) made
+       * absolute now: serve() leaves this working folder (cc_win_chdir_exe) */
+        static char am[4200], as[4200], ac[4200], ak[4200];
+        if (sv.model && *sv.model && !cc_win_abs(sv.model, am, sizeof am)) sv.model = am;
+        if (sv.session && *sv.session && !cc_win_abs(sv.session, as, sizeof as)) sv.session = as;
+        if (sv.config_dir && *sv.config_dir && !cc_win_abs(sv.config_dir, ac, sizeof ac)) sv.config_dir = ac;
+        const char *cd = cc_host_getenv("BIMBLE_CACHE_DIR");
+        if (cd && *cd && !cc_win_abs(cd, ak, sizeof ak) && strcmp(cd, ak)) _putenv_s("BIMBLE_CACHE_DIR", ak);
+    }
+#endif
     /* GPU2: an app window (--app, or the setting open_app in settings.json): a Chromium-family browser and a
      * profile folder beside the settings; none found: the system's opener */
     {

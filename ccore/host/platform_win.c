@@ -47,6 +47,29 @@ char *cc_win_utf8(const wchar_t *w) {
     return s;
 }
 
+static wchar_t *wp_full(const wchar_t *w);
+
+/* WINAPP: a UTF-8 path as the wide string the file API takes, with the long-path prefix when it is near MAX_PATH (260):
+ * "\\?\D:\..." or "\\?\UNC\server\share\...", made from the full path (GetFullPathNameW: '/' to '\\', '.' and '..'
+ * folded, as "\\?\" turns off that parsing). So a 255-byte name in a deep folder opens without the system's
+ * LongPathsEnabled policy. The path rule (fs_rule.h) refuses a "\\?\" typed by a user before this; this prefix is the
+ * carrier's own. NULL on an invalid string or out of memory. */
+wchar_t *cc_win_wpath(const char *path) {
+    wchar_t *w = cc_win_wide(path);
+    if (!w || wcslen(w) < 240 || !wcsncmp(w, L"\\\\?\\", 4)) return w;
+    wchar_t *f = wp_full(w);
+    if (!f) return w;
+    size_t n = wcslen(f) + 8;
+    wchar_t *r = malloc(n * sizeof *r);
+    if (r && f[0] == L'\\' && f[1] == L'\\') swprintf(r, n, L"\\\\?\\UNC\\%ls", f + 2);
+    else if (r && f[0] && f[1] == L':') swprintf(r, n, L"\\\\?\\%ls", f);
+    else free(r), r = NULL;
+    free(f);
+    if (!r) return w;
+    free(w);
+    return r;
+}
+
 #define WIN_ENV_MAX 32
 static struct {
     char *name, *value;
@@ -71,7 +94,7 @@ const char *cc_win_getenv(const char *name) {
 }
 
 FILE *cc_win_fopen(const char *path, const char *mode) {
-    wchar_t *w = cc_win_wide(path), wm[8];
+    wchar_t *w = cc_win_wpath(path), wm[8];
     size_t i = 0;
     for (; mode[i] && i < 7; i++) wm[i] = (wchar_t)(unsigned char)mode[i];
     wm[i] = 0;
@@ -84,7 +107,7 @@ FILE *cc_win_fopen(const char *path, const char *mode) {
  * CreateFileW with FILE_SHARE_DELETE, so the session file stays replaceable (cc_win_rename) while
  * its append handle is open, as on POSIX. */
 int cc_win_open(const char *path, int flags) {
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     if (!w) {
         errno = ENOENT;
         return -1;
@@ -166,7 +189,7 @@ static int wp_set_aside(const wchar_t *to) {
  * moment: a sharing or access error is tried again, 10 times 20 ms at most. WINAPP: a target this
  * process has mapped is set aside first (wp_set_aside). */
 int cc_win_rename(const char *from, const char *to) {
-    wchar_t *a = cc_win_wide(from), *b = cc_win_wide(to);
+    wchar_t *a = cc_win_wpath(from), *b = cc_win_wpath(to);
     int ok = 0;
     if (a && b && !wp_set_aside(b)) {
         free(a), free(b);
@@ -183,14 +206,14 @@ int cc_win_rename(const char *from, const char *to) {
 }
 
 int cc_win_unlink(const char *path) {
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     int ok = w && DeleteFileW(w);
     free(w);
     return ok ? 0 : -1;
 }
 
 int cc_win_exists(const char *path) {
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     int ok = w && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
     free(w);
     return ok;
@@ -198,7 +221,7 @@ int cc_win_exists(const char *path) {
 
 /* Size and last write time (ns since 1970-01-01 UTC, 100 ns steps) of a file. */
 int cc_win_stamp(const char *path, uint64_t *size, uint64_t *mtime_ns) {
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     WIN32_FILE_ATTRIBUTE_DATA a;
     int ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &a);
     free(w);
@@ -224,7 +247,7 @@ int cc_win_random(void *p, size_t n) {
  * or this one replacing or deleting it (FILE_SHARE_DELETE), is not refused while it is read.
  * FILE_FLAG_SEQUENTIAL_SCAN when the whole file is read. INVALID_HANDLE_VALUE, with *notfound set. */
 static HANDLE wp_open_read(const char *path, DWORD flags, int *notfound) {
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     *notfound = 1;
     if (!w) return INVALID_HANDLE_VALUE;
     HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
@@ -255,6 +278,28 @@ static int64_t wp_pread(HANDLE h, char *p, size_t n, uint64_t off) {
         got += k;
     }
     return (int64_t)got;
+}
+
+int cc_win_abs(const char *path, char *out, size_t n) {
+    wchar_t *w = cc_win_wide(path);
+    wchar_t *f = w ? wp_full(w) : NULL;
+    char *u = f ? cc_win_utf8(f) : NULL;
+    free(w), free(f);
+    int rc = u && strlen(u) < n ? 0 : -1;
+    if (!rc)
+        for (size_t i = 0; i <= strlen(u); i++) out[i] = u[i] == '\\' ? '/' : u[i];
+    free(u);
+    return rc;
+}
+
+void cc_win_chdir_exe(void) {
+    wchar_t exe[32768];
+    DWORD k = GetModuleFileNameW(NULL, exe, sizeof exe / sizeof exe[0]);
+    if (k == 0 || k >= sizeof exe / sizeof exe[0]) return;
+    wchar_t *sl = wcsrchr(exe, L'\\');
+    if (!sl) return;
+    *sl = 0;
+    SetCurrentDirectoryW(exe);
 }
 
 static int wp_read_file(void *ctx, const char *path, size_t max, char **out, size_t *n) {
@@ -346,7 +391,7 @@ static int wp_list_dir(void *ctx, const char *path, size_t max, char **names, si
     char *pat = malloc(pn + 3);
     if (!pat) return CC_PF_NO_MEMORY;
     snprintf(pat, pn + 3, "%s%s", path, pn && (path[pn - 1] == '/' || path[pn - 1] == '\\') ? "*" : "/*");
-    wchar_t *w = cc_win_wide(pat);
+    wchar_t *w = cc_win_wpath(pat);
     free(pat);
     if (!w) return CC_PF_NOT_FOUND;
     WIN32_FIND_DATAW fd;
@@ -396,7 +441,7 @@ static int64_t wp_unix_of(FILETIME ft) {
 /* A reparse point (symbolic link, junction) is CC_PF_LINK when not following, as lstat. */
 static int wp_stat_path(void *ctx, const char *path, int follow, cc_pf_stat *st) {
     (void)ctx;
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     if (!w) return CC_PF_NOT_FOUND;
     WIN32_FILE_ATTRIBUTE_DATA a;
     int ok = GetFileAttributesExW(w, GetFileExInfoStandard, &a) != 0;
@@ -425,7 +470,7 @@ static int wp_stat_path(void *ctx, const char *path, int follow, cc_pf_stat *st)
 /* GetFinalPathNameByHandleW: links resolved, "\\?\" dropped, '/' separators. */
 static int wp_real_path(void *ctx, const char *path, char *out, size_t n) {
     (void)ctx;
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     if (!w) return -1;
     HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_FLAG_BACKUP_SEMANTICS, NULL);
@@ -451,7 +496,7 @@ static int wp_real_path(void *ctx, const char *path, char *out, size_t n) {
 
 static int wp_make_dir(void *ctx, const char *path) {
     (void)ctx;
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     if (!w) return -1;
     int ok = CreateDirectoryW(w, NULL) != 0;
     if (!ok && GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -558,7 +603,7 @@ static int wp_spawn(void *ctx, void (*fn)(void *), void *arg) {
 static int wp_map_file(void *ctx, const char *path, size_t max, const char **p, size_t *n, void **handle) {
     (void)ctx;
     *p = NULL, *n = 0, *handle = NULL;
-    wchar_t *w = cc_win_wide(path);
+    wchar_t *w = cc_win_wpath(path);
     if (!w) return CC_PF_NOT_FOUND;
     HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);

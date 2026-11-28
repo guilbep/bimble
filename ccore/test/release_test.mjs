@@ -31,7 +31,7 @@
 // C:\Windows; no stand-in for ShellExecuteW: that check prints a skip line. WINAPP: no SIGTERM there (node's kill() is
 // TerminateProcess): the host is stopped by POST /quit, checked to exit 0 (on every system for the --port host).
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -99,7 +99,7 @@ const freePort = () => new Promise((res, rej) => {
 /** Starts the unpacked host: {proc, out (stdout), log (stderr), exited}. */
 function start(bin, args, cwd, env = {}) {
   // SIZE1: the font folder and the config dir are the test's (never the user's ~/.config/bimble); FS1: BIMBLE_CONFIG_DIR too.
-  const proc = spawn(bin, args, { cwd, env: { ...process.env, BIMBLE_TOKEN: "", BIMBLE_FONTS: join(tmp, "nofonts"), XDG_CONFIG_HOME: join(tmp, "config"), BIMBLE_CONFIG_DIR: join(tmp, "config", "bimble"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(bin, args, { cwd, env: { ...process.env, BIMBLE_TOKEN: "", BIMBLE_FONTS: join(tmp, "nofonts"), XDG_CONFIG_HOME: join(tmp, "config"), BIMBLE_CONFIG_DIR: join(tmp, "config", "bimble"), BIMBLE_TEST_QUIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   const st = { proc, out: "", log: "" };
   proc.stdout.on("data", (d) => (st.out += d));
   proc.stderr.on("data", (d) => (st.log += d));
@@ -356,6 +356,28 @@ try {
   check("POST /quit without the token -> 403, still serving", (await post(p2, "/quit")).status === 403 && (await get(p2, "/")).status === 200);
   const exq = await stop(host, "quit"); // WINAPP: the clean stop over HTTP, on every system
   check("POST /quit -> 204, exits 0", exq && exq.code === 0 && host.quit === 204, `${JSON.stringify(exq)} ${host.quit}`);
+  host = null;
+
+  // WINAPP: a host started without BIMBLE_TEST_QUIT (a user's) has no /quit: 404 with the token, and it goes on. On
+  // Windows `open` leaves the folder it was started in for its own (a process's working folder cannot be removed or
+  // renamed there): the folder renames while the host runs.
+  const cwdA = join(tmp, "cwd-a"), cwdB = join(tmp, "cwd-b");
+  mkdirSync(cwdA);
+  cpSync(join(CCORE, "golden/frame.json"), join(cwdA, "frame.json"));
+  host = start(bin, ["open", "--no-browser", "frame.json"], cwdA, { BIMBLE_TEST_QUIT: "" });
+  const mq3 = /port=(\d+)&token=([0-9a-f]{32})$/.exec(await waitUrl(host));
+  if (mq3) {
+    const p3 = Number(mq3[1]);
+    check("no BIMBLE_TEST_QUIT: POST /quit with the token -> 404, still serving", (await post(p3, `/quit?t=${mq3[2]}`)).status === 404 &&
+      (await post(p3, `/query/state?t=${mq3[2]}`)).status === 200);
+    if (WIN) {
+      let moved = "";
+      try { renameSync(cwdA, cwdB); } catch (e) { moved = String(e); }
+      check("Windows: open holds no handle on the folder it was started in (it renames while the host runs)", moved === "", moved);
+      if (!moved) check("the model given relative to it stays open (its path was made absolute)", (await post(p3, `/query/state?t=${mq3[2]}`)).status === 200);
+    }
+  } else check("the host without BIMBLE_TEST_QUIT prints its URL", false, host.log.trim());
+  await stop(host, "SIGTERM");
   host = null;
 
   // The browser: xdg-open gets the URL, detached, with none of the host's sockets (a browser it
