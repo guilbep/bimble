@@ -346,6 +346,7 @@ jobs:
         env:
           NATIVE_KEEP: "1"
         run: |
+          set +e # every suite runs, even after a failure (the step fails at the end)
           rc=0
           NATIVE_TMP=$PWD/../$OUT node test/native_app_test.mjs 2>&1 | tee "../$OUT/native_app_test.log"; rc=$((rc | PIPESTATUS[0]))
           NATIVE_TMP=$PWD/../$OUT node test/native_geo_test.mjs 2>&1 | tee "../$OUT/native_geo_test.log"; rc=$((rc | PIPESTATUS[0]))

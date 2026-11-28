@@ -23,6 +23,8 @@ int win_local_appdata(char *out, size_t n, const char *sub);
 /* a folder, its parents too (UTF-8; '/' or '\\') */
 void win_mkdirs(const char *path);
 int win_mkdir(const char *path);
+/* rename(2): replaces `to` (MoveFileExW REPLACE_EXISTING, retried a moment on a sharing error): 0, -1 */
+int win_rename(const char *from, const char *to);
 /* the absolute form of a path (GetFullPathNameW, '/' separators): realpath's stand-in (no link resolved); NULL on failure */
 char *win_realpath(const char *path, char *out);
 /* the crash handler: an unhandled exception (access violation, illegal instruction, divide by zero, stack overflow) or
