@@ -809,6 +809,8 @@ interface GlStats {
   linkDraw?: { name: string; visible: boolean; colour: number; xf: ModelXf }[];
   /** LNK3D (E): the notes on linked elements as last drawn (client px of the anchor) and the selected one. */
   notes?: { link: string; element: string; text: string; drawn: boolean; x: number; y: number }[];
+  /** VIS2 (a test hook): the last click's element and the drawing buffer's size then (a resize may be pending). */
+  lastClick?: { id: string | null; w: number; h: number; from: string | null };
   /** VIS2 (a test hook): a click's element at a client pixel, from the element attachment's copy or the exact pick. */
   pickClickAt?: (cx: number, cy: number, copy: boolean) => { id: string | null; link: string | null; from: string | null };
   /** VIS2: the selection the last frame shows (selection ids | link | linked id) and when the viewport applied it. */
@@ -4351,6 +4353,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     }
     const k = pickClick(e.clientX - r.left, e.clientY - r.top); // (VIS2: from the attachment's copy when it is on screen)
     stats.picks++;
+    stats.lastClick = { id: k >= 0 ? mesh?.ids[k] ?? null : null, w: canvas.width, h: canvas.height, from: stats.pickFrom ?? null }; // VIS2 (a test hook)
     const id = k >= 0 ? mesh?.ids[k] : undefined;
     const link = k >= 0 ? linkOf(k) : null;
     // ---- WAVE1B (B2): a click on an opening (its reveal, or through it) selects it: its host is the
@@ -4365,7 +4368,8 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
    *  then a task); the host's own answer replaces it. False with no model drawn (the caller selects at once). */
   const selectAfterFrame = (link: string | null, ids: string[]): boolean => {
     if (!mesh || plan) return false;
-    const mine = { selection: link === null ? ids : [], linked: link !== null && ids.length ? { link, id: ids[0]! } : null };
+    // (as the host's state has it: a linked element selected is the selection's one id and `linked`)
+    const mine = { selection: link === null ? ids : ids.slice(0, 1), linked: link !== null && ids.length ? { link, id: ids[0]! } : null };
     localSel = mine, hostWait = null, selectionPending.value = ids.length ? "select" : "clear";
     stats.selectsAfterFrame = (stats.selectsAfterFrame ?? 0) + 1;
     requestAnimationFrame(() => setTimeout(() => {

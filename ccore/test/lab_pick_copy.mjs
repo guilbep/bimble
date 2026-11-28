@@ -22,17 +22,19 @@ const check = (name, ok, detail = "") => { if (ok) passed++; else failed++; cons
 console.log(`  ${powerState().line}`);
 
 // one page call: the grid compared (copy on against the exact pick), the elements' count, how many came from the copy
-const COMPARE = (step, only = null) => `(() => {
+// (scan: against the ray scan of every element instead, the geometric pick, not the attachment: __bbGl.idPick = false)
+const COMPARE = (step, only = null, scan = false) => `(() => {
   const g = window.__bbGl, c = document.getElementById('bimble').getBoundingClientRect(), out = { n: 0, copy: 0, bad: [], joint: 0, hidden: 0 };
+  const exact = (x, y) => { if (${scan}) g.idPick = false; try { return g.pickClickAt(x, y, false); } finally { g.idPick = true; } };
   const pts = ${only ? JSON.stringify(only) : "[]"};
   if (!pts.length) for (let y = c.top + 8; y < c.bottom - 8; y += ${step}) for (let x = c.left + 8; x < c.right - 8; x += ${step}) pts.push([x, y]);
   for (const [x, y] of pts) {
-    const a = g.pickClickAt(x, y, true), b = g.pickClickAt(x, y, false);
+    const a = g.pickClickAt(x, y, true), b = exact(x, y);
     out.n++;
     if (a.from === 'copy' || a.from === 'copy-background') out.copy++;
     if (window.__hiddenId && a.id === window.__hiddenId) out.hidden++;
     if (a.id === b.id) continue;
-    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => g.pickClickAt(x + dx, y + dy, false).id);
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => exact(x + dx, y + dy).id);
     if (near.includes(a.id)) { out.joint++; continue; }
     if (out.bad.length < 3) out.bad.push({ x: Math.round(x), y: Math.round(y), copy: a.id, exact: b.id, from: a.from });
   }
@@ -63,6 +65,8 @@ async function scene(dpr) {
     check(`${at}, settled: the copy made for the picture on screen`, await copyReady());
     let r = await d.ev(COMPARE(41));
     check(`${at}, settled: the copy's element is the exact pick's at every pixel`, r.bad.length === 0 && r.copy > 0, line(r));
+    r = await d.ev(COMPARE(53, null, true));
+    check(`${at}, settled: the copy's element is the ray scan's (the geometric pick; on a joint either side)`, r.bad.length === 0 && r.copy > 0, line(r));
     // right after a camera change: the picture on screen is not the copy's
     await d.gesture(["camera close"]);
     r = await d.ev(COMPARE(61));
