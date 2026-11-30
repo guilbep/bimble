@@ -34,11 +34,12 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => bye(130
 // the product) and failing only above 1,000 ms
 const DOM = { click: "pointerdown", press: "pointerdown", drag: "pointerdown", key: "keydown", wheel: "wheel" };
 /** Arms lib/input_time's watcher for the input `kind`: its own feedback, a viewport frame drawn after it; for a selection
- *  change (`sel`: the selection key it must show, __bbGl.selDrawn), a frame showing that selection, applied after the input
+ *  change (`sel`: the selection key it must show, __bbGl.selDrawn; "ANY": any selection), a frame showing it, applied after the input
  *  (another frame, a refill of the change before, does not end it). */
 const arm = async (kind, sel = null) => {
   const n0 = await d.ev("window.__bbGl.frames");
-  const page = sel === null ? `window.__bbGl.frames > ${n0}` : `window.__bbGl.frames > ${n0} && !!window.__bbGl.selDrawn && window.__bbGl.selDrawn.key === ${JSON.stringify(sel)} && window.__bbGl.selDrawn.at >= window.__bbInput.t`;
+  const drawn = sel === "ANY" ? `window.__bbGl.selDrawn.key !== ${JSON.stringify(kNone)}` : `window.__bbGl.selDrawn.key === ${JSON.stringify(sel)}`;
+  const page = sel === null ? `window.__bbGl.frames > ${n0}` : `window.__bbGl.frames > ${n0} && !!window.__bbGl.selDrawn && ${drawn} && window.__bbGl.selDrawn.at >= window.__bbInput.t`;
   await d.ev(watchSource({ kind: DOM[kind], page }));
 };
 let kSel = null, kNone = null; // (the selection keys a click on building 0's facade and Escape show: read while warming up)
@@ -73,8 +74,9 @@ async function main() {
   };
   const whole = await d.ev("({ tris: window.__bbGl.frameTris, ms: window.__bbGl.frameMs ?? null })");
   console.log(`  a still picture: ${whole.tris.toLocaleString("en-US")} triangles, the last frame ${Math.round(whole.ms ?? 0)} ms (draw start to the GPU's end)`);
-  // a point on building 0's south facade (world mm; buildings_synth: 36 x 24 m, 3.2 m storeys), in CSS px of the page
-  const at = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 18000}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+  // a point on building 0's south facade, the middle of one 3 m panel of the ground storey (world mm; buildings_synth: 36 x 24 m, 3.2 m storeys, panels
+  // from x = 0 every 3 m: a point on a joint picks either panel), in CSS px of the page
+  const at = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 19500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 1500}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
   if (!at) throw new Error("building 0 not on screen");
   const steps = [
     ["press (a click that selects)", "click", [`click ${at[0]} ${at[1]}`]],
@@ -108,6 +110,7 @@ async function main() {
     await arm(kind, selArm(kind));
     await d.gesture(g);
     await d.gesture(still);
+    if (kind === "click") console.log(`  (the press's pick: from ${await d.ev("window.__bbGl.lastClick?.from ?? null")})`);
     if (kind === "click") { const sel = await d.ev("[...document.querySelectorAll('[data-bb=status-chip]')].map((e) => e.textContent).find((t) => /selected|sélectionn/.test(t)) ?? null"); check("the click selected an element (the press's feedback is its highlight)", !!sel, `${sel} at ${at}`); }
     if (kind === "key") { // after a selection and its clearing: what does not depend on the selection was not asked again
       const q1 = await d.ev("({ ...window.__vis2q })"), again = ["links_tree", "link_levels", "link_notes"].filter((k) => (q1[k] ?? 0) > (q0[k] ?? 0));
@@ -145,7 +148,7 @@ async function main() {
   for (const { target, rate } of rates) {
     console.log(`  ${target}x the reference machine: the CPU throttled ${rate}x`);
     await d.gesture(["fit", ...still]);
-    const at3 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 18000}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+    const at3 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 19500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 1500}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
     await d.S("Emulation.setCPUThrottlingRate", { rate });
     try {
       for (const [name, kind, g] of [["press (a click that selects)", "click", [`click ${at3[0]} ${at3[1]}`]], ["Escape", "key", ["key Escape"]], ["wheel (a zoom step)", "wheel", ["zoom 1 50"]], ["drag (an orbit starts)", "drag", ["orbit 200 0 400"]]]) {
@@ -159,17 +162,22 @@ async function main() {
   }
   // a click right after a feedback frame (Escape), before the complete picture: answered within 200 ms, the same element
   await d.gesture(["fit", ...still]); // (the home camera again: the pan moved the building)
-  const at2 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 18000}, ${GEOREF[1] + 150}, ${GEOREF[2] + 3000}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
+  const at2 = await d.ev(`(() => { const p = window.__bbGl.toScreen(${GEOREF[0] + 19500}, ${GEOREF[1] + 150}, ${GEOREF[2] + 1500}); return p ? [Math.round(p[0]), Math.round(p[1])] : null; })()`);
   const selOf = () => d.ev("(async () => { const s = (await import('/src/bimble.ts')).state.value; return s.linked ? `${s.linked.link}/${s.linked.id}` : s.selection.join(','); })()");
   await d.gesture([`click ${at2[0]} ${at2[1]}`, ...still]);
-  const want = await selOf();
+  const want = await selOf(), size0 = await d.ev("JSON.stringify([window.__bbGl.lastClick?.w, window.__bbGl.lastClick?.h])");
   await settle();
   await d.gesture(["key Escape", "sleep 60"]);
-  await arm("click", kSel);
+  // (the frame showing a selection, applied after the click: Escape's panel closing resizes the canvas once the GPU is
+  // idle (ADR 0078 decision 75), so 60 ms after it the picture on screen may still be the narrower one, and the same
+  // pixel shows another element there: the click selects what is shown)
+  await arm("click", "ANY");
   await d.gesture([`click ${at2[0]} ${at2[1]}`, ...still]);
-  const got = await selOf();
+  const got = await selOf(), lc = await d.ev("window.__bbGl.lastClick"), size1 = JSON.stringify([lc?.w, lc?.h]);
   await timed("a click 60 ms after Escape (its feedback frame, before the complete picture)");
-  check("that click selected the same element", !!want && got === want, got === want ? "" : `selected ${got}, expected ${want}`);
+  const gotId = got.split("/").pop();
+  if (size1 === size0) check("that click selected the same element (the canvas the same size as at the first click)", !!want && got === want, got === want ? "" : `selected ${got}, expected ${want}`);
+  else check(`that click selected the element under the pixel in the picture shown (a resize pending: ${size1} against ${size0})`, !!lc?.id && gotId === lc.id, `selected ${got}, picked ${lc?.id}`);
   // a selection drawn first never stays wrong (ADR 0078 decision 76): every animation frame sampled (the selection drawn, the
   // host's, whether the panels wait for it, the properties panel's element); the host's answer is drawn within one frame
   // of reaching the page, a select the host refuses (an id it does not have) is drawn as the host's, and the properties

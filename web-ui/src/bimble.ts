@@ -1029,6 +1029,8 @@ export interface SettingsValues {
   session_log?: boolean;
   /** VIS1: the 3D view's edges, back faces culled, the still frame's pixel cut, the refill offscreen (not Rust's). */
   edge_mode?: "screen" | "lines" | "none"; cull_back?: boolean; still_px?: number; refill_offscreen?: boolean;
+  /** VIS2: a click's pick from the element attachment's copy (true; false: the pick as before). */
+  pick_copy?: boolean;
 }
 /** `query settings`. */
 export interface UserSettings {

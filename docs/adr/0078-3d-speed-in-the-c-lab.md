@@ -994,6 +994,22 @@ on his data; every optimisation a setting with a good default and an off value).
    applied after the input (`__bbGl.selDrawn`): a refill of the change before no longer ends it (the "click 60 ms after
    Escape" read 1.3 to 6.8 ms in half the runs that way). **Alternative:** one host request instead of three (the change
    and the batch in the select's answer): a protocol change in `server.c`, outside this ticket's files.
+   The copy never stays wrong: the host's answer (the one asked, another the core chose, or a refusal) is drawn from the
+   next loop; a change not given at once is waited for, at most 1 s; while the copy stands the properties panel reads
+   ("Reading the element…") or shows nothing, never the previous element (`selectionPending`).
+77. **A click picks from a copy of the element attachment, read while idle** (setting `pick_copy`, default on; off: the
+   pick as before): once per complete picture (nothing left out by the budget, no outlines, no proxies drawn, the fill
+   done), the attachment is read into the page without waiting (a pixel-pack buffer and a fence, polled while idle;
+   `gl/target.ts` `readIds`). A click takes the element under the pixel from it only when it is the picture on screen for
+   this camera, size and what is shown (the exact pick's own key, `idPickKey`, against the camera now); else, or on a
+   proxy's pixel, the exact pick (a pixel read and the ray against that element, or the scan of every element, and for a
+   link's element its triangles read back from the GPU: 20 to 85 ms of a press on 2 cores, more behind a busy GPU). The
+   copy is let go with the setting off, the page hidden or no model. Memory: 4 MB at 1280 x 800, 33 MB at 4K.
+   `lab_pick_copy.mjs`: on grids of 144 to 1,032 pixels, at device pixel ratio 1 and 2, the copy's element is the exact
+   pick's (on a joint either side), settled, after a camera change, during a moving frame (the copy not used), right
+   after the front element is hidden (never answered) and after, far from the scene (the copy's picture has no proxies),
+   and nothing from the copy with `pick_copy` off. **Alternative:** the 1-pixel read at the click (a synchronous wait on
+   the GPU process) or the scan.
 
 ### Evidence (ticket VIS2)
 

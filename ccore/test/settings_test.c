@@ -554,6 +554,34 @@ int main(void) {
         reset_dir();
     }
 
+    /* ---- VIS2: pick_copy (a click's pick from the element attachment's copy), on by default, written once set off ---- */
+    {
+        reset_dir();
+        cc_session *s = session_on_file();
+        free(ask(s, "action", "set_settings", "{\"moving_fps\":60}", &st));
+        size_t n = 0;
+        char *f = read_all(FILE_, &n);
+        check_true("pick_copy: a file written before it is set has no pick_copy member", st == CC_OK && f && !strstr(f, "pick_copy"));
+        free(f);
+        char *q = ask(s, "query", "settings", "", &st), g[64];
+        value_of(q, "pick_copy", g, sizeof g); /* applies */
+        check_true("pick_copy: true by default, and it applies", q && strstr(q, "\"pick_copy\":true,\"recent\"") && !strcmp(g, "true"));
+        free(q);
+        free(ask(s, "action", "set_settings", "{\"pick_copy\":false}", &st));
+        f = read_all(FILE_, &n);
+        check_true("pick_copy: set off, written in its sorted place", st == CC_OK && f && strstr(f, "\"moving_proxies\":true,\"pick_copy\":false,\"recent\""));
+        cc_settings r;
+        check_true("pick_copy: off read back by the host's parse", f && !cc_settings_parse(f, n, &r) && r.pick_copy == 0);
+        free(f);
+        char *e = ask(s, "action", "set_settings", "{\"pick_copy\":0}", &st);
+        check_true("pick_copy: not a boolean refused", st != CC_OK && e && strstr(e, "`pick_copy`: true or false"));
+        free(e);
+        free(ask(s, "action", "set_settings", "{\"pick_copy\":true}", &st));
+        f = read_all(FILE_, &n);
+        check_true("pick_copy: back on, written (the file had it)", st == CC_OK && f && strstr(f, "\"pick_copy\":true"));
+        free(f);
+        cc_session_free(s);
+    }
     /* ---- GPU2: open_app (`bimble-ccore open` in an app window), a lab field as renderer: written only once set ---- */
     {
         reset_dir();
@@ -564,7 +592,7 @@ int main(void) {
         check_true("open_app: a file written before it is set has no open_app member", st == CC_OK && f && !strstr(f, "open_app"));
         free(f);
         char *q = ask(s, "query", "settings", "", &st);
-        check_true("open_app: false by default, applies with files", q && strstr(q, "\"open_app\":false,\"recent\"") && strstr(q, "\"open_app\":true"));
+        check_true("open_app: false by default, applies with files", q && strstr(q, "\"open_app\":false,\"pick_copy\":true,\"recent\"") && strstr(q, "\"open_app\":true"));
         free(q);
         free(ask(s, "action", "set_settings", "{\"open_app\":true}", &st));
         f = read_all(FILE_, &n);
@@ -626,6 +654,7 @@ int main(void) {
         buf_append(&b, "", 1);
         check_true("draw_visible: not in Rust's to_json", b.p && !strstr(b.p, "draw_visible"));
         check_true("VIS2: session_log not in Rust's to_json", b.p && !strstr(b.p, "session_log"));
+        check_true("VIS2: pick_copy not in Rust's to_json", b.p && !strstr(b.p, "pick_copy"));
         {
             char *q3 = ask(s, "query", "settings", "", &st);
             check_true("VIS2: session_log true by default, applies with files", q3 && strstr(q3, "\"session_log\":true") && strstr(q3, "\"renderer\":\"auto\",\"session_log\":true,\"shell_mode\""));

@@ -62,6 +62,17 @@ export interface SceneTarget {
   elementAt(x: number, y: number): { el: number; model: number } | null;
   /** Whether the last elementAt's pixel was the background (nothing drawn there). */
   isBackground(x: number, y: number): boolean;
+  /** VIS2: the element attachment read back without waiting (a pixel-pack buffer and a fence, polled): asked for the
+   *  picture `tag`; `pollIds` copies it to the page once the GPU has it (true then); `idsTag` is the copy's tag. */
+  readIds(tag: string): void;
+  pollIds(): boolean;
+  /** VIS2: the copy and its buffer let go (the setting off, the page hidden, the model closed). */
+  dropIds(): void;
+  readonly idsTag: string | null;
+  readonly idsPending: boolean;
+  /** VIS2: from that copy: the element (index, model) under device pixel (x, y) from the bottom left, "background", or
+   *  null (a proxy, no copy, out of it). */
+  elementAtCopy(x: number, y: number): { el: number; model: number } | "background" | null;
   readonly depth: WebGLTexture | null;
   readonly ids: WebGLTexture | null;
   readonly fb: WebGLFramebuffer | null;
@@ -107,7 +118,57 @@ export function sceneTarget(gl: WebGL2RenderingContext): SceneTarget {
     gl.drawBuffers(ALL);
   };
   const px = new Uint8Array(4);
+  // VIS2: the element attachment's copy (see readIds)
+  let idsPbo: WebGLBuffer | null = null, idsAsk: { sync: WebGLSync; tag: string; w: number; h: number } | null = null;
+  let idsCopy: { tag: string; w: number; h: number; px: Uint8Array } | null = null;
   return {
+    get idsTag() { return idsCopy?.tag ?? null; },
+    get idsPending() { return idsAsk !== null; },
+    readIds(tag) {
+      if (!fb || idsAsk) return;
+      const n = 4 * w * h;
+      if (!idsPbo) idsPbo = gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, idsPbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); // (its storage given each time, as gl/hiz.ts: no fence between it and the write)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+      gl.readBuffer(gl.COLOR_ATTACHMENT1);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      if (sync) idsAsk = { sync, tag, w, h };
+    },
+    dropIds() {
+      if (!idsAsk && !idsPbo && !idsCopy) return;
+      if (idsAsk) gl.deleteSync(idsAsk.sync), idsAsk = null;
+      if (idsPbo) gl.deleteBuffer(idsPbo), idsPbo = null;
+      idsCopy = null;
+    },
+    pollIds() {
+      const a = idsAsk;
+      if (!a || gl.getSyncParameter(a.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      gl.deleteSync(a.sync), idsAsk = null;
+      // (read even when resized meanwhile: a pixel-pack buffer written again before it is read discards Chromium's shadow
+      // copy, with a console warning; the copy's tag names its size and the caller checks it)
+      const out = idsCopy && idsCopy.px.length === 4 * a.w * a.h ? idsCopy.px : new Uint8Array(4 * a.w * a.h);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, idsPbo);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      idsCopy = { tag: a.tag, w: a.w, h: a.h, px: out };
+      return true;
+    },
+    elementAtCopy(x, y) {
+      const c = idsCopy;
+      if (!c) return null;
+      const X = Math.floor(x), Y = Math.floor(y);
+      if (X < 0 || Y < 0 || X >= c.w || Y >= c.h) return null;
+      const o = 4 * (Y * c.w + X), a = c.px[o + 3]!, k = c.px[o]! | (c.px[o + 1]! << 8) | (c.px[o + 2]! << 16);
+      if (!a) return "background";
+      if (!k || k === 0xffffff) return null;
+      return { el: k - 1, model: a - 1 };
+    },
     get depth() { return dep; }, get ids() { return id; }, get fb() { return fb; }, get w() { return w; }, get h() { return h; },
     bind(cw, ch) {
       if (cw !== w || ch !== h || !fb) w = Math.max(1, cw), h = Math.max(1, ch), make();

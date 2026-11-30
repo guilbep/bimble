@@ -99,6 +99,11 @@ registerOptimisation(setting("still_px", {
   label: { fr: "Seuil en pixels à l'arrêt", en: "Still pixel cut" }, kind: "number", default: 0, off: 0, min: 0, max: 8, step: 0.5, unit: "px",
   hint: { fr: "WebGL2 : à l'arrêt, laisser de côté ce qui fait moins de ce nombre de pixels (0 : rien).", en: "WebGL2: when still, leave out what is smaller than this many pixels (0: nothing)." },
 }));
+registerOptimisation(setting("pick_copy", { // VIS2: a click's pick from the element attachment's copy (gl/target.ts readIds)
+  label: { fr: "Clic depuis l'image", en: "Click from the picture" }, kind: "toggle", default: true, off: false,
+  hint: { fr: "WebGL2 : un clic prend l'élément dans une copie de l'image complète à l'écran, lue au repos (4 Mo en 1280 × 800, 33 Mo en 4K) ; sinon le calcul exact d'avant.",
+    en: "WebGL2: a click takes the element from a copy of the complete picture on screen, read while idle (4 MB at 1280 × 800, 33 MB at 4K); else the exact pick as before." },
+}));
 registerOptimisation(setting("refill_offscreen", {
   label: { fr: "Compléter hors écran", en: "Complete offscreen" }, kind: "toggle", default: true, off: false,
   hint: { fr: "WebGL2 : après un mouvement, l'image est complétée hors écran et montrée entière.", en: "WebGL2: after a move the picture is completed offscreen and shown whole." },
