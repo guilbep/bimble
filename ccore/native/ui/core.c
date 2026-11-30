@@ -314,6 +314,11 @@ static const char *const NATIVE_STRINGS[][3] = {
     {"native.cube.right", "Droite", "Right"},
     {"native.nav.home", "Accueil", "Home"}, /* NAVCUBE: under the view cube (lib.rs `navigation`, viewcube.ts) */
     {"native.nav.homeTip", "Vue 3D par défaut de tout ce qui est visible", "Default 3D view of everything visible"},
+    {"native.nav.settings", "Navigation", "Navigation"},
+    {"native.nav.zoomSpeed", "Vitesse du zoom", "Zoom speed"},
+    {"native.nav.wheelZoom", "Le défilement zoome (Maj : déplace)", "Scrolling zooms (Shift: pans)"},
+    {"native.nav.wheelPan", "Le pavé tactile déplace", "The touchpad pans"},
+    {"native.nav.wheelAuto", "Auto (pavé : déplace, molette : zoome)", "Auto (touchpad pans, wheel zooms)"},
     {"native.nav.fitSel", "Cadrer sél.", "Fit sel."},
     {"native.nav.fitSelTip", "Zoomer sur la sélection", "Zoom to the selection"},
     {"native.nav.fitTip", "Zoomer sur tout ce qui est visible (F ou double-clic)", "Zoom to everything visible (F or double-click)"},

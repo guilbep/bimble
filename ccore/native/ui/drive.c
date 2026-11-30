@@ -36,6 +36,8 @@
  *   wait_anim | expect_cube_view dx dy dz | expect_cam_delta dyaw dpitch tol | expect_home | expect_fitted
  *   expect_no_pick | expect_some_selected | expect_cube_hover dx dy dz|none | expect_cube | expect_no_cube
  *   cube_cell dx dy dz | cube_rect                  "drive: cube_cell d x y" / "drive: cube_rect x y w h" (device px of a shot)
+ *   expect_through | zoom_sky fx fy                 the last zoom_flick went through its surface / a notch over nothing stays finite
+ *   zoom_flick fx fy n dy ms lo hi                  n scrolls of dy over ms: distance to the pointer's point after / before in [lo, hi]
  *   wheel_keep fx fy n | pinch_keep fx fy scale     n wheel steps / a pinch there: the world point under the pointer stays (+-1 px)
  *   expect_fit_selection | expect_orbit_from geometry|selection|target   the camera fitted to the selection / the last orbit's pivot
  *   orbit_keep fx0 fy0 fx1 fy1 ms | pan_keep ...    a left drag (its pivot keeps its pixel) / a right drag (the grabbed point
@@ -349,6 +351,90 @@ static int nav_step(App *a, const char *op, const char *arg, double now) {
         expect(a, ok, what);
         return 1;
     }
+    if (!strcmp(op, "expect_through")) { /* the last zoom_flick's point is behind the eye now: the camera went through that surface */
+        double e[3], f[3];
+        nv_cam_eye(&a->cam, e);
+        for (int i = 0; i < 3; i++) f[i] = a->cam.target[i] - e[i];
+        double along = (nav_world[0] - e[0]) * f[0] + (nav_world[1] - e[1]) * f[1] + (nav_world[2] - e[2]) * f[2];
+        snprintf(what, sizeof what, "the zoom went through the surface under the pointer (dolly steps %d; the point now %s the eye)", a->zoom_dollies, along < 0 ? "behind" : "in front of");
+        expect(a, along < 0 && a->zoom_dollies > 0, what);
+        return 1;
+    }
+    if (!strcmp(op, "zoom_sky")) { /* zoom_sky fx fy: one notch in over nothing (the sky): the camera moves at most 12 % of the last
+                                     * pivot's depth, never towards infinity */
+        static double e0[3], dep;
+        double e[3];
+        sscanf(arg, "%f %f", &fx, &fy);
+        nav_done = 0;
+        if (step_t0 == now) {
+            vxy(a, fx, fy, &nav_x0, &nav_y0);
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, nav_x0, nav_y0, 0, 0);
+            nav_phase = 0, nav_t = now;
+            return 1;
+        }
+        if (nav_phase == 0) {
+            if (!(a->probe_ok == 2 && a->probe_x == nav_x0 && a->probe_y == nav_y0)) {
+                if (now - nav_t > 2000) expect(a, 0, "zoom_sky: something under the pointer (not the sky)"), nav_done = 1;
+                return 1;
+            }
+            nv_cam_eye(&a->cam, e0), dep = a->zoom_depth;
+            push_mouse(a, SDL_EVENT_MOUSE_WHEEL, nav_x0, nav_y0, 1, 0);
+            nav_phase = 1, nav_t = now;
+            return 1;
+        }
+        if (now - nav_t < 100) return 1;
+        nv_cam_eye(&a->cam, e);
+        double m = sqrt((e[0] - e0[0]) * (e[0] - e0[0]) + (e[1] - e0[1]) * (e[1] - e0[1]) + (e[2] - e0[2]) * (e[2] - e0[2]));
+        snprintf(what, sizeof what, "a notch over the sky moved the camera %.0f mm (the last pivot's depth %.0f mm: at most 12 %% of its ray's length)", m, dep);
+        expect(a, dep > 0 && m > 0 && m <= 0.125 * dep * 1.6, what);
+        nav_done = 1;
+        return 1;
+    }
+    if (!strcmp(op, "zoom_flick")) { /* zoom_flick fx fy n dy ms lo hi: n scroll events of dy (fractional: a touchpad's) over ms
+                                       * there; the distance to the point under the pointer after / before within [lo, hi] */
+        static int sent, nn;
+        static double d0, every;
+        float dy = 0;
+        double lo = 0, hi = 1e9;
+        sscanf(arg, "%f %f %d %f %lf %lf %lf", &fx, &fy, &nn, &dy, &ms, &lo, &hi);
+        nav_done = 0;
+        double e[3];
+        if (step_t0 == now) {
+            vxy(a, fx, fy, &nav_x0, &nav_y0);
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, nav_x0, nav_y0, 0, 0);
+            nav_phase = 0, nav_t = now, sent = 0, every = nn > 1 ? ms / (nn - 1) : 0;
+            return 1;
+        }
+        if (nav_phase == 0) {
+            if (!nav_point_at(a, nav_x0, nav_y0, nav_world) || memcmp(&a->probe_cam, &a->cam, sizeof a->cam)) {
+                if (now - nav_t > 2000) expect(a, 0, "zoom_flick: no geometry read under the pointer within 2 s"), nav_done = 1;
+                return 1;
+            }
+            nv_cam_eye(&a->cam, e);
+            d0 = sqrt((e[0] - nav_world[0]) * (e[0] - nav_world[0]) + (e[1] - nav_world[1]) * (e[1] - nav_world[1]) + (e[2] - nav_world[2]) * (e[2] - nav_world[2]));
+            nav_phase = 1, nav_t = now, last_ev = -1e9, a->zoom_events = a->zoom_clamped = 0;
+        }
+        if (nav_phase == 1) {
+            while (sent < nn && now - nav_t >= sent * every) {
+                SDL_Event ev;
+                memset(&ev, 0, sizeof ev);
+                ev.type = SDL_EVENT_MOUSE_WHEEL, ev.wheel.windowID = SDL_GetWindowID(a->win), ev.wheel.y = dy, ev.wheel.mouse_x = nav_x0, ev.wheel.mouse_y = nav_y0;
+                ev.wheel.integer_y = (int)dy;
+                SDL_PushEvent(&ev);
+                sent++;
+            }
+            if (sent >= nn) nav_phase = 2, nav_t = now;
+            return 1;
+        }
+        if (now - nav_t < 100) return 1;
+        nv_cam_eye(&a->cam, e);
+        double d1 = sqrt((e[0] - nav_world[0]) * (e[0] - nav_world[0]) + (e[1] - nav_world[1]) * (e[1] - nav_world[1]) + (e[2] - nav_world[2]) * (e[2] - nav_world[2]));
+        snprintf(what, sizeof what, "zoom_flick %d x %.2f in %.0f ms: the distance to the point under the pointer %.0f -> %.0f mm, x%.3f (bounds %.3f .. %.3f; %d events, %d clamped or rate-limited)",
+                 nn, dy, ms, d0, d1, d1 / d0, lo, hi, a->zoom_events, a->zoom_clamped);
+        expect(a, d1 / d0 >= lo && d1 / d0 <= hi, what);
+        nav_done = 1;
+        return 1;
+    }
     if (!strcmp(op, "wheel_keep") || !strcmp(op, "orbit_keep") || !strcmp(op, "pan_keep") || !strcmp(op, "pinch_keep")) {
         int pinch = op[1] == 'i', wheel = op[0] == 'w' || pinch, orbit = op[0] == 'o', n = 1;
         float psc = 1;
@@ -562,7 +648,7 @@ static int run_step(App *a, Step *s, double now) {
     if (!strcmp(op, "swheel")) { /* swheel fx fy dx dy [ctrl]: a touchpad's smooth scroll (fractional steps) */
         float dx = 0, dy = 0;
         sscanf(arg, "%f %f %f %f", &fx, &fy, &dx, &dy), vxy(a, fx, fy, &x, &y);
-        SDL_SetModState(strstr(arg, "ctrl") ? SDL_KMOD_LCTRL : SDL_KMOD_NONE);
+        SDL_SetModState((strstr(arg, "ctrl") ? SDL_KMOD_LCTRL : 0) | (strstr(arg, "shift") ? SDL_KMOD_LSHIFT : 0)); /* NAVCUBE: shift (pans) */
         SDL_Event e;
         memset(&e, 0, sizeof e);
         e.type = SDL_EVENT_MOUSE_WHEEL, e.wheel.windowID = SDL_GetWindowID(a->win), e.wheel.x = dx, e.wheel.y = dy, e.wheel.mouse_x = x, e.wheel.mouse_y = y;

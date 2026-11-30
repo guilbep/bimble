@@ -11,7 +11,9 @@
 //      turns about the vertical (pitch kept); the hovered target is filled with the control accent (ink), never pink; a
 //      plan view has no cube (Fit all alone); Home; the wheel about the point under the cursor keeps that world point under
 //      the cursor (+-1 px); an orbit keeps its pivot (picked under the press) on the same pixel (+-1 px); a pan keeps the
-//      grabbed point under the cursor (+-1 px); a pinch about the pointer; a touchpad's two-finger scroll pans (NUI3);
+//      grabbed point under the cursor (+-1 px); a pinch about the pointer; a touchpad's two-finger scroll zooms and Shift +
+//      scroll pans (the owner's rule, 30 Nov); the zoom's clamps: 10 notches in 300 ms x0.37, a touchpad flick of 30 x 3.7 at
+//      most x3 a second (x0.33), 10 notches out at most x3, one event of 3 notches at most 12 % of the distance;
 //      the orbit's pivot is the selection's centre off geometry, else the target; Fit selection; a double-click fits; at scale 1 and 2, after a resize, with the
 //      properties panel open; the cube click's frame started within 33 ms (inputs.csv start_ms);
 //   3. the pictures: each case of results/native/viewcube/cases.json drawn by the native app (the navigation's column
@@ -333,12 +335,44 @@ frames 2
 expect_orbit_from target
 cube_button home
 wait_anim
-swheel 0.5 0.5 0.37 0.21
+swheel 0.5 0.5 0.37 0.21 shift
 frames 3
 expect_cam panned
+cube_button home
+wait_anim
+swheel 0.5 0.5 0 0.37
+frames 3
+expect_cam zoomed
+wait 1100
 pinch_keep 0.5 0.5 1.3
 pinch_keep 0.52 0.48 0.8
 wheel_keep 0.5 0.5 1
+cube_button home
+wait_anim
+wait 1100
+zoom_flick 0.5 0.5 10 1 300 0.33 0.40
+cube_button home
+wait_anim
+wait 1100
+zoom_flick 0.5 0.5 30 3.7 500 0.33 0.95
+cube_button home
+wait_anim
+wait 1100
+zoom_flick 0.5 0.5 10 -1 300 2.5 3.01
+cube_button home
+wait_anim
+wait 1100
+zoom_flick 0.5 0.5 1 3 0 0.879 0.881
+cube_button home
+wait_anim
+wait 1100
+zoom_flick 0.5 0.5 3 1 300 0.7 0.76
+zoom_sky 0.04 0.06
+cube_button home
+wait_anim
+wait 1100
+zoom_flick 0.5 0.5 80 1 8000 0 100
+expect_through
 view Plan Niveau 1
 frames 5
 expect_no_cube

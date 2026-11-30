@@ -418,7 +418,7 @@ static const struct { const char *key, *dflt; } NDEF[] = {
     {"anim_ms", "300"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"input_quiet_ms", "200"}, {"loaders", "4"}, {"lod", "true"},
     {"moving_fps", "60"}, {"moving_proxies", "true"}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
     {"pick_quick", "true"}, {"renderer_path", "\"tiles\""}, {"section_cull", "true"}, {"session_log", "true"}, {"shell_mode", "\"off\""}, {"still_ramp", "true"},
-    {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"auto\""},
+    {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"zoom\""}, {"zoom_speed", "1"}, {"zoom_step_max", "0.12"}, {"zoom_rate_max", "3"},
 };
 static void settings_differ_ui(App *a) {
     float s = a->scale;
@@ -453,6 +453,23 @@ void optimisations_ui(App *a) {
     float s = a->scale;
     if (!a->settings.root) core_query(a, "settings", NULL, &a->settings);
     const JrVal *v = a->settings.root ? jr_get(a->settings.root, "values") : NULL;
+    { /* NAVCUBE: the navigation's two settings the owner asked for (zoom speed; what a scroll does) */
+        igPushFont(a->f_semi, 14), igTextUnformatted(T(a, "native.nav.settings"), NULL), igPopFont();
+        float zs = (float)nset_num("zoom_speed", 1);
+        igSetNextItemWidth(200 * s);
+        igSliderFloat(T(a, "native.nav.zoomSpeed"), &zs, 0.25f, 4.f, "x%.2f", ImGuiSliderFlags_Logarithmic);
+        if (igIsItemDeactivatedAfterEdit()) {
+            char q[32];
+            snprintf(q, sizeof q, "%.3g", zs);
+            nset_set("zoom_speed", q, 0);
+        }
+        const char *wm = nset_get("wheel_mode");
+        static const char *const WM[] = {"\"zoom\"", "\"pan\"", "\"auto\""}, *const WK[] = {"native.nav.wheelZoom", "native.nav.wheelPan", "native.nav.wheelAuto"};
+        for (int k = 0; k < 3; k++) {
+            if (k) igSameLine(0, 10 * s);
+            if (igRadioButton_Bool(T(a, WK[k]), wm ? !strcmp(wm, WM[k]) : k == 0)) nset_set("wheel_mode", WM[k], 0);
+        }
+    }
     igPushFont(a->f_semi, 14), igTextUnformatted(T(a, "native.optimisations"), NULL), igPopFont();
     igTextColored(col4(C_STONE), "%s", T(a, "settings.moving"));
     int fps = a->moving_fps;

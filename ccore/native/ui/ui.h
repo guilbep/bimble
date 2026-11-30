@@ -208,6 +208,8 @@ struct App {
     float zoom_px, zoom_py;
     nv_camera zoom_cam;
     int zoom_kept;
+    double zoom_depth;         /* the last geometry pivot's depth along the view (mm): a zoom over nothing uses it */
+    int zoom_events, zoom_clamped, zoom_dollies; /* the driver's counts */
     /* the depth under the pointer, read back from the last 3D frame (app.c probe_*): the point there (scene mm) */
     int probe_ok;              /* 1: probe_p is the point under (probe_x, probe_y); 2: nothing there (the ground) */
     float probe_x, probe_y;
@@ -405,7 +407,8 @@ int nav_cube_cell(App *a, const int d[3], float *x, float *y); /* where a target
 void nav_look(App *a, double yaw, double pitch);             /* a turn to these angles (anim_ms, smoothstep) */
 void nav_home(App *a);
 int nav_point_at(App *a, float x, float y, double p[3]);    /* the geometry's point under (x, y) in the last picture (the probe) */
-void nav_zoom(App *a, double factor, float x, float y);      /* the wheel, a pinch: about the point under the pointer */
+void nav_zoom(App *a, double factor, float x, float y);      /* a zoom about the point under the pointer (no clamp) */
+void nav_zoom_step(App *a, double steps, int kind, float x, float y); /* the wheel, a touchpad, a pinch, keys: clamped, rate-limited */
 void nav_drag(App *a, float dx, float dy, int pan);          /* an orbit about the pivot under the press, or a pan that keeps it */
 void nav_pivot_draw(App *a, ImDrawList *dl);
 int nav_selection_box(App *a, double lo[3], double *hi);    /* the selection's box (scene mm), or its centre (hi NULL) */

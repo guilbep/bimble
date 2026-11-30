@@ -14,6 +14,8 @@
 #include "calls.h"
 #include "viewcube.h"
 
+#define WHEEL_NOTCH_PX 100.0 /* a mouse wheel's notch in the lab's pixels (nav.ts wheelFactor; Chromium: 100 px a notch at 100 %) */
+
 static void ray_json(App *a, float mx, float my, float tol_px, char *body, size_t n) {
     double o[3], d[3], o2[3], d2[3];
     float lx = mx - a->vx, ly = my - a->vy;
@@ -551,15 +553,74 @@ void nav_fit_selection(App *a) {
  * screen), kept while only the wheel moves the camera (the same pointer, the camera of the last zoom); factor < 1 zooms in. An
  * orthographic camera's half height follows the distance (the framed size kept by the switch, as the lab's h = d tan(fov/2)). */
 void nav_zoom(App *a, double factor, float x, float y) {
-    double p[3];
-    int kept = a->zoom_kept && a->zoom_px == x && a->zoom_py == y && !memcmp(&a->zoom_cam, &a->cam, sizeof a->cam);
+    double p[3], o[3], d[3], e[3], fw[3];
+    nv_cam_ray(&a->cam, x - a->vx, y - a->vy, a->vw, a->vh, o, d);
+    nv_cam_eye(&a->cam, e);
+    for (int i = 0; i < 3; i++) fw[i] = a->cam.target[i] - e[i];
+    double fl = sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+    for (int i = 0; i < 3 && fl > 0; i++) fw[i] /= fl;
+    double df = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2];
+    int kept = a->zoom_kept && a->zoom_px == x && a->zoom_py == y && !memcmp(&a->zoom_cam, &a->cam, sizeof a->cam), geo = 0;
     if (kept) memcpy(p, a->zoom_pivot, sizeof p);
-    else if (a->view_name[0] || !nav_point_at(a, x, y, p) || memcmp(&a->probe_cam, &a->cam, sizeof a->cam)) target_plane_at(a, x, y, p);
+    else if (!a->view_name[0] && nav_point_at(a, x, y, p) && !memcmp(&a->probe_cam, &a->cam, sizeof a->cam)) geo = 1;
+    else if (!a->view_name[0] && !a->cam.ortho && a->zoom_depth > 0 && df > 1e-6) /* nothing under the cursor (the sky): the last
+                                                                                     * pivot's depth along the view, never infinity */
+        for (int i = 0; i < 3; i++) p[i] = o[i] + d[i] * a->zoom_depth / df;
+    else target_plane_at(a, x, y, p);
+    if (geo) a->zoom_depth = (p[0] - e[0]) * fw[0] + (p[1] - e[1]) * fw[1] + (p[2] - e[2]) * fw[2];
     a->anim_on = 0;
-    double f = vc_zoom_at(a->cam.target, &a->cam.dist, factor, p);
-    if (a->cam.ortho) a->cam.ortho_h *= f;
-    memcpy(a->zoom_pivot, p, sizeof p), a->zoom_px = x, a->zoom_py = y, a->zoom_cam = a->cam, a->zoom_kept = 1;
+    double dp = sqrt((p[0] - e[0]) * (p[0] - e[0]) + (p[1] - e[1]) * (p[1] - e[1]) + (p[2] - e[2]) * (p[2] - e[2]));
+    double dolly = nset_num("zoom_dolly_mm", 400), step_min = nset_num("zoom_dolly_step_mm", 100) * nset_num("zoom_speed", 1);
+    if (!a->cam.ortho && !a->view_name[0] && factor < 1 && dp < dolly && dolly > 0) {
+        /* very close to the pivot: dolly through by a minimum step along the cursor's ray (into the building), the pivot read
+         * again at each step (not kept: the next surface comes from the next frame) */
+        double st = dp * (1 - factor) > step_min ? dp * (1 - factor) : step_min;
+        for (int i = 0; i < 3; i++) a->cam.target[i] += d[i] * st;
+        a->zoom_kept = 0, a->zoom_dollies++;
+    } else {
+        double f = vc_zoom_at(a->cam.target, &a->cam.dist, factor, p); /* about the pivot: never through it (f > 0) */
+        if (a->cam.ortho) a->cam.ortho_h *= f;
+        memcpy(a->zoom_pivot, p, sizeof p), a->zoom_px = x, a->zoom_py = y, a->zoom_cam = a->cam, a->zoom_kept = 1;
+    }
     a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+}
+/* NAVCUBE (the owner: "zoom speed is like light speed, it should feel a bit relative to the distance"): `steps` notches (a
+ * touchpad's fractions of one) as one zoom about the point under the cursor. A notch is the lab's 100 px (e^(0.001 px), x0.905),
+ * times zoom_speed (0.25 .. 4); each event moves the camera at most zoom_step_max (12 %) of its distance to the pivot; the
+ * zoom over the last second is at most zoom_rate_max (x3 a second) either way, so a touchpad's kinetic stream (SDL does not flag
+ * momentum) cannot fly; kind: 1 2 a mouse wheel, 3 a touchpad, 4 a pinch, 5 a key. The session log says each second's zoom. */
+void nav_zoom_step(App *a, double steps, int kind, float x, float y) {
+    double sp = nset_num("zoom_speed", 1), mx = nset_num("zoom_step_max", 0.12), rate = nset_num("zoom_rate_max", 3);
+    if (!(sp >= 0.25)) sp = 0.25;
+    if (sp > 4) sp = 4;
+    if (!(mx > 0.01 && mx < 0.9)) mx = 0.12;
+    if (!(rate > 1.01)) rate = 3;
+    double lf = -steps * WHEEL_NOTCH_PX * 0.001 * sp; /* log of the factor: < 0 zooms in */
+    double cap = -log(1 - mx);                       /* 12 % of the distance a step, either way */
+    int clamped = 0;
+    if (lf > cap) lf = cap, clamped = 1;
+    if (lf < -cap) lf = -cap, clamped = 1;
+    /* the rate: the same direction's zoom in the last second */
+    static struct { double t, lf; } ring[256];
+    static unsigned nr;
+    double now = app_now(), used = 0;
+    for (unsigned i = 0; i < 256 && i < nr; i++)
+        if (now - ring[i].t < 1000 && (ring[i].lf < 0) == (lf < 0)) used += fabs(ring[i].lf);
+    double room = log(rate) - used;
+    if (room <= 0) lf = 0, clamped = 2;
+    else if (fabs(lf) > room) lf = lf < 0 ? -room : room, clamped = 2;
+    ring[nr % 256].t = now, ring[nr % 256].lf = lf, nr++;
+    /* the session log: each second's zoom, by device */
+    static double t0, sum;
+    static int n, nclamp, last_kind;
+    if (now - t0 > 1000 || kind != last_kind) {
+        static const char *const K[6] = {"", "a mouse wheel", "a mouse wheel (high-resolution)", "a touchpad", "a pinch", "keys"};
+        if (n) slog("zoom: %s, %d events in %.0f ms: x%.3f (%d clamped or rate-limited), zoom_speed %.2f", K[last_kind < 0 || last_kind > 5 ? 0 : last_kind], n, now - t0 < 1000 ? now - t0 : 1000.0, exp(sum), nclamp, sp);
+        t0 = now, sum = 0, n = 0, nclamp = 0, last_kind = kind;
+    }
+    n++, sum += lf, nclamp += clamped != 0;
+    a->zoom_events++, a->zoom_clamped += clamped != 0;
+    if (lf != 0) nav_zoom(a, exp(lf), x, y);
 }
 /* a drag's move (dx, dy window px since the last): an orbit about the pivot picked under the press (else the target: the
  * selection's centre is not known here), or a pan that keeps the grabbed point under the pointer */
