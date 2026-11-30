@@ -231,6 +231,18 @@ try {
   const cq = run("cube-pointer", pull, ["--display-hz", "120", "--display-mailbox", "--set", "cube_drag_mode=pointer"], null, true);
   check(`cube drag (pointer, the control): the part beyond the outline turned the yaw instead`, /drive: FAIL the drag turned/.test(cq.err),
     (cq.err.split("\n").find((l) => l.includes("the drag turned")) ?? "").slice(0, 200));
+
+  // ---- NAVFEEL2 nav_jit: at the owner's window size (1488 x 926, scale 2: a 3D view of 2.4 x 1.4 k px) the GPU is the bound;
+  // reading the input when the frame on the GPU is about to end, not right after it was submitted, lowers input -> present
+  const big = ["--display-hz", "120", "--display-mailbox", "--size", "1488x926"];
+  const j0 = run("jit-off", gestures, [...big, "--set", "nav_jit=0"]), j1 = run("jit-on", gestures, big);
+  const sj = (r) => stats([...byGesture(r.rows, FG.cube), ...byGesture(r.rows, FG.orbit)].flat(), 1000 / 120);
+  const gpuMed = (r) => pct([...byGesture(r.rows, FG.cube), ...byGesture(r.rows, FG.orbit)].flat().filter((x) => x.kind === "moving").map((x) => x.gpu_ms), 0.5);
+  const a0 = sj(j0), a1 = sj(j1), g0 = gpuMed(j0);
+  console.log(`info nav_jit at 1488 x 926: off ${fmt(a0)}; on ${fmt(a1)}; GPU median ${g0.toFixed(1)} ms`);
+  if (j0.software || !(g0 > 0.9 * 1000 / 120)) console.log(`SKIP nav_jit: not GPU-bound here (GPU median ${g0.toFixed(1)} ms, ${j0.adapter})`);
+  else check(`nav_jit (GPU-bound, GPU median ${g0.toFixed(1)} ms): input -> present median lower by at least 1 ms (${a0.latMed.toFixed(1)} -> ${a1.latMed.toFixed(1)} ms), p95 not higher (${a0.latP95.toFixed(1)} -> ${a1.latP95.toFixed(1)} ms), no lower rate`,
+    a1.latMed <= a0.latMed - 1 && a1.latP95 <= a0.latP95 + 0.5 && a1.n >= 0.95 * a0.n);
 } finally {
   done();
 }

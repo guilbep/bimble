@@ -138,7 +138,13 @@ The cube is viewcube.ts and viewcube.rs:
 - 120 px at the view's top right, 26 targets (faces, edges and corners);
 - a click turns the camera there in 300 ms (`anim_ms`), with smoothstep (the ViewCube paper animates in 0.5 s, Blender in
   200 ms: 300 ms is kept);
-- a drag on the cube orbits (0.008 rad/px), a drag on the ring turns about the vertical (0.01 rad/px);
+- a drag on the cube orbits (0.008 rad/px), a drag on the ring turns about the vertical (0.01 rad/px). **What the press was
+  on decides for the whole drag** (`cube_drag_mode` press, the default since NAVFEEL2; `pointer` is the old rule of
+  viewcube.ts and viewcube.rs `show`: where the pointer is now decides at each move). The old rule switched a drag that
+  started on the cube to a yaw-only turn, 25 % faster, whenever the pointer crossed the cube's outline (the cube turns under
+  the pointer), and back: pulled 100 px down from the front face, out of the cube, the camera's pitch turned 0.16 rad
+  instead of 0.8. The rule is one pure function in the native app (`viewcube.c` `vc_cube_drag_ring`, `vc_cube_drag_turn`)
+  on `native_viewcube_test`'s parity table;
 - the hovered target is filled in ink, never pink;
 - project north turns the cube and its ring (N in red).
 

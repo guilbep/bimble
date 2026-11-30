@@ -90,6 +90,9 @@ int main(void) {
       for (int i = 0; i < n; i++) { double steps, sp, mx, rate, t; int kind; scanf("%lf %d %lf %lf %lf %lf", &steps, &kind, &sp, &mx, &rate, &t);
         vc_zoom_out o = vc_zoom_step(&st, steps, kind, sp, mx, rate, t); printf("%s[", i ? "," : ""), num(o.lf), printf(",%d]", o.clamped); }
       printf("]\\n"); }
+    else if (!strcmp(op, "cd")) { /* NAVFEEL2: the cube drag's rule: mode, pressed on the cube, now on it, dx, dy */
+      int m, pr, now; double dx, dy, tx, ty; scanf("%d %d %d %lf %lf", &m, &pr, &now, &dx, &dy); int ring = vc_cube_drag_ring(m, pr, now);
+      vc_cube_drag_turn(ring, dx, dy, &tx, &ty); printf("[%d,", ring), num(tx), printf(","), num(ty), printf("]\\n"); }
     else if (!strcmp(op, "zd")) { double dp, f, dm, ds; scanf("%lf %lf %lf %lf", &dp, &f, &dm, &ds); num(vc_zoom_dolly(dp, f, dm, ds)), printf("\\n"); }
     fflush(stdout);
   }
@@ -195,6 +198,13 @@ async function parity() {
     const st = { t: [], lf: [], n: 0 };
     want.push(q.map(([steps, kind, sp, mx, rate, t]) => zoomStep(st, steps, kind, sp, mx, rate, t)));
   }
+  // NAVFEEL2: the cube drag's rule (docs/spec/navigation.md "The view cube"): press mode keeps what the press was on, pointer mode
+  // (viewcube.ts today) where the pointer is now; the ring turns about the vertical at 0.01 rad/px, the cube orbits at 0.008
+  for (const m of [0, 1]) for (const pr of [0, 1]) for (const now of [0, 1]) for (const [dx, dy] of [[12, -8], [-0.37, 3.1]]) {
+    ops.push(`cd ${m} ${pr} ${now} ${dx} ${dy}`);
+    const ring = m ? !now : !pr;
+    want.push([ring ? 1 : 0, dx * (ring ? 0.01 : 0.008), ring ? 0 : dy * 0.008]);
+  }
   for (const [dp, f, dm, ds] of [[300, 0.9, 400, 100], [50, 0.9, 400, 100], [500, 0.9, 400, 100], [300, 1.1, 400, 100], [300, 0.9, 0, 100], [399, 0.5, 400, 25]]) {
     ops.push(`zd ${dp} ${f} ${dm} ${ds}`);
     want.push(f < 1 && dm > 0 && dp < dm ? Math.max(dp * (1 - f), ds) : 0);
@@ -222,8 +232,8 @@ async function parity() {
   });
   const NAME = { o: "orientation (26 directions)", l: "label (26 directions)", a: "cameraAxes", c: "cells (polygons, directions, depths, order)", h: "hit (80 x 80 points each)",
     t: "startTurn (the shortest way)", k: "turnAt (smoothstep)", ob: "orbitAbout (nav.ts)", z: "zoomAt (nav.ts)", p: "onTargetPlane (nav.ts)", w: "wheelFactor (nav.ts)",
-    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: "the zoom's dolly step (the spec)" };
-  for (const [k, g] of groups) check(`parity: viewcube.c = ${k === "ob" || k === "z" || k === "p" || k === "w" ? "gl/nav.ts" : k === "zs" || k === "zd" ? "the zoom step" : "viewcube.ts"} ${NAME[k]}, ${g.n} inputs`, g.bad.length === 0, g.bad.slice(0, 3).join(" | "));
+    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: "the zoom's dolly step (the spec)", cd: "the cube drag's rule, press and pointer (the spec)" };
+  for (const [k, g] of groups) check(`parity: viewcube.c = ${k === "ob" || k === "z" || k === "p" || k === "w" ? "gl/nav.ts" : k === "zs" || k === "zd" ? "the zoom step" : k === "cd" ? "the spec" : "viewcube.ts"} ${NAME[k]}, ${g.n} inputs`, g.bad.length === 0, g.bad.slice(0, 3).join(" | "));
   // the Rust references' own tests (viewcube.rs), value for value
   const close = (a, b) => Math.abs(a - b) < 1e-3;
   const o = (d) => JSON.parse(execFileSync(join(tmp, "vc"), { input: `o ${d.join(" ")}\n`, encoding: "utf8" }));

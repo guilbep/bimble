@@ -321,9 +321,11 @@ int nav_motion(App *a, float x, float y) {
      * (viewcube.rs `show`, the lab's): a drag that started on the cube switched to a yaw-only turn, 25 % faster, whenever the
      * pointer crossed the cube's outline (the cube turns under it), and back */
     const char *cm = nset_get("cube_drag_mode");
-    int ring = cm && !strcmp(cm, "\"pointer\"") ? !nav_hit(a, &n, x, y, d) : a->cube_ring;
-    if (ring) vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_RING_RAD_PX, 0, NULL), feel_drag_sample(a, dx * n.s, 0, 4);
-    else vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_ORBIT_RAD_PX, dy * VC_ORBIT_RAD_PX, NULL), feel_drag_sample(a, dx * n.s, dy * n.s, 3);
+    int pointer = cm && !strcmp(cm, "\"pointer\"");
+    int ring = vc_cube_drag_ring(pointer, !a->cube_ring, pointer ? nav_hit(a, &n, x, y, d) : 0);
+    double tx, ty;
+    vc_cube_drag_turn(ring, dx, dy, &tx, &ty);
+    vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, tx, ty, NULL), feel_drag_sample(a, dx * n.s, ring ? 0 : dy * n.s, ring ? 4 : 3);
     a->moving = 1, a->last_move = app_now(), a->dirty = 1;
     return 1;
 }
