@@ -69,13 +69,29 @@ export function openLink(raw: string, name: string | null = null): boolean {
   return send({ do: "open", url });
 }
 
+/** WEBNAV: set (sessionStorage) while the 3D view loads a mesh, cleared once its picture has stayed 3 s (glviewport.ts). Found
+ *  at a start, the tab died during the load: on a phone, the tab's memory limit (iOS reloads the tab, and the address would open
+ *  the same model again: a loop). Then the address's link waits for the user ("Open anyway"). */
+export const LOAD_MARK = "bimble.loading";
+/** The load that did not finish at the last start (its size, MB, and the dpr), or null. */
+export const lastLoadDied = shallowRef<{ mb: number; dpr: number; url: string; name: string | null } | null>(null);
 let started = false;
-/** At start (files.ts installFiles): the address's link, opened once. */
+/** At start (files.ts installFiles): the address's link, opened once (not after a load that killed the tab: lastLoadDied). */
 export function openFromAddress(): void {
   if (started) return;
   started = true;
   const l = linkInAddress();
-  if (l) openLink(l.url, l.name);
+  if (!l) return;
+  let died: { at: number; mb: number; dpr: number } | null = null;
+  try { const v = sessionStorage.getItem(LOAD_MARK); died = v ? JSON.parse(v) as { at: number; mb: number; dpr: number } : null; sessionStorage.removeItem(LOAD_MARK); } catch { died = null; }
+  if (died && Date.now() - died.at < 15 * 60000) { lastLoadDied.value = { mb: died.mb, dpr: died.dpr, url: l.url, name: l.name }; return; }
+  openLink(l.url, l.name);
+}
+/** "Open anyway" after a load that killed the tab. */
+export function openAnyway(): void {
+  const d = lastLoadDied.value;
+  lastLoadDied.value = null;
+  if (d) openLink(d.url, d.name);
 }
 
 // ---- the question for another origin ----

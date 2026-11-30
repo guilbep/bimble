@@ -1,6 +1,8 @@
 // Copy for opening a model from a link (ticket URL1, web-ui/src/openurl.ts, ADR 0086). Keys are added here only.
 export const fr = {
   "openurl.opening": "Ouverture d'un modèle depuis {host}…",
+  "openurl.died": "Le dernier chargement ({mb} Mo) n'a pas abouti : l'onglet a été fermé, sans doute par manque de mémoire. Ce modèle est peut-être trop grand pour cet appareil.",
+  "openurl.openAnyway": "Ouvrir quand même",
   "openurl.ask.title": "Ouvrir un modèle depuis {host} ?",
   "openurl.ask.text": "Bimble va télécharger ce fichier dans cet onglet, sans vos identifiants. N'ouvrez que des liens auxquels vous faites confiance.",
   "openurl.ask.open": "Ouvrir",
@@ -40,6 +42,8 @@ export const fr = {
 } as const;
 export const en: Record<keyof typeof fr, string> = {
   "openurl.opening": "Opening a model from {host}…",
+  "openurl.died": "The last load ({mb} MB) did not finish: the tab was closed, most likely for lack of memory. This model may be too large for this device.",
+  "openurl.openAnyway": "Open anyway",
   "openurl.ask.title": "Open a model from {host}?",
   "openurl.ask.text": "Bimble will download this file into this tab, without your credentials. Open only links you trust.",
   "openurl.ask.open": "Open",

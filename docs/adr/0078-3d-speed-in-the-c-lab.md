@@ -1105,6 +1105,41 @@ So:
   "re-indexing (settings changed)": the session log and the native Links panel show it.
 - The shell returns as a default when the page's tile path can show a gain in the time to the first correct picture.
 
+## Amendment 11 (30 Nov 2026, ticket WEBNAV): the lab's navigation is the spec's, with the app (decisions 79-83)
+
+The owner (Pierre), on 30 Nov: "scroll on touch pad should not vertically pan but zoom in/out", "zoom speed is like
+'light speed'", "arrow key +/- key should work also?", and about the lab on his iPhone: "touchscreen on iphone feels
+buggy". The native app got the rules first (ADR 0084, decisions 34-39). `docs/spec/navigation.md` is the one rule for
+both products. The orchestrator accepted the choices below under the owner's delegation.
+
+79. **One zoom step, as pure functions with a shared table.** `web-ui/src/gl/nav.ts` has the app's arithmetic:
+    `zoomStep` (a notch of 100 lab px × `zoom_speed`, at most 12 % of the distance an event, at most ×3 a second each
+    way), `dollyStep` (through a surface within 400 mm), `skyPoint` (over nothing: the last pivot's depth along the
+    ray), `wheelInput` (what a wheel event is: a notch, a touchpad's fraction, Chromium's Ctrl + wheel pinch, Shift: a
+    pan) and walk mode's `walkTick` and `walkLook`. `native_viewcube_test` runs them on the spec's table and gets the
+    app's numbers (×0.368, ×0.333, ×2.72, ×0.880). When the app's zoom step is a pure function of `viewcube.c`
+    (ticket NAVFEEL), the same rows compare the two directly. A step makes a target that the camera can ease to
+    (`zoom_smooth_ms`, 0 by default: at once), so a smoothing time lands in one place.
+80. **`zoom_speed` and `wheel_mode` are shared core settings** (`ccore/session/settings.*`, written once set, sorted
+    after `user_name`). Settings › Navigation shows them. The app reads them in its own ticket. The drawing buffer's
+    cap `render_dpr_max` (2 by default, 0: the device's ratio) is the lab's alone (Performance › Optimisations).
+81. **A touch screen is Pointer Events, by pointer id** (no touch events, no double handling). One finger is the
+    mouse's left button with a 10 px tap distance, a long press (500 ms) is the context menu, a double tap fits the
+    tapped element. Two fingers pan and pinch about their midpoint in one gesture, about the geometry under the
+    midpoint; the pinch is direct manipulation, without the wheel's clamps. A finger lifted or added anchors the
+    gesture again. `pointercancel` ends the gesture as a lift. The canvas has `touch-action: none` and no callout; the
+    page has `overscroll-behavior: none`; Safari's gesture events are cancelled on the view (and on macOS zoom).
+82. **A lost WebGL context rebuilds the viewport.** The browser is asked to restore it; meanwhile a notice replaces
+    the blank canvas. On `webglcontextrestored` the viewport is torn down (its listeners by one AbortSignal, its
+    observers, its overlay and cube) and built again on the same canvas, each view's camera kept, the mesh asked again.
+83. **A load that kills the tab does not loop.** A mark (sessionStorage) is set while a mesh loads and cleared 3 s
+    after its picture. Found at the next start, the address's link waits for "Open anyway", with the size of the load
+    that died.
+
+### Evidence (ticket WEBNAV)
+
+The numbers are in `docs/journal/2026-11-30-webnav.md`. Steps C-E (decisions 81-83) were not yet run in a browser when this was written.
+
 ## What is left
 
 From ticket TILE1 (amendment 6): the page drawing by tiles (VIS1) and a native viewer (NAT2); then `HLOD` dropped (or

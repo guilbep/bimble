@@ -99,6 +99,10 @@ typedef struct {
      * (nav_smoothing_ms, 0..1000, 100; 0: at once), inertia after a drag (nav_inertia_ms, 0..2000, 0: off), the turns' time
      * (anim_ms, 0..2000, 300; 0: a jump), a gesture's hold after its last move (nav_hold_ms, 0..2000, 150). Written once set. */
     unsigned nav_smoothing_ms, nav_inertia_ms, anim_ms, nav_hold_ms;
+    /* WEBNAV (the spec's view cube, from the app's side): a drag on the cube or its ring keeps what the press was on ("press",
+     * the default) or is decided again at every event ("pointer": the old rule, which lost most of a pull that left the
+     * cube's outline). Written once set (sorted before cull_back). */
+    char cube_drag_mode[8];
 } cc_settings;
 #define CC_LINK_GPU_MB_DEFAULT 768u
 

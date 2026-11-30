@@ -347,6 +347,21 @@ async function main() {
   const d3 = await camera();
   check("a drag on the compass ring turns about the vertical (40 px x 0.01, pitch kept)", (await gl()).viewCube.turns > t0 && Math.abs(d2.yaw - d3.yaw - 0.4) < 0.005 && Math.abs(d3.pitch - d2.pitch) < 1e-9,
     `${fmt(d2)} -> ${fmt(d3)}, turns ${t0} -> ${(await gl()).viewCube.turns}`);
+  // WEBNAV (the spec's cube_drag_mode press, the default): a pull that starts on the cube and leaves its outline keeps orbiting
+  // (the old rule turned the ring as soon as the pointer left the cube: most of the pull lost). 60 px up in 5 px steps.
+  {
+    const p0 = await camera();
+    await drag(mid, 0, -60, 12);
+    const p1 = await camera();
+    check("a pull from the cube past its outline keeps orbiting (cube_drag_mode press: pitch by -60 px x 0.008, yaw kept)",
+      Math.abs(p1.pitch - (p0.pitch - 0.48)) < 0.01 && Math.abs(p1.yaw - p0.yaw) < 1e-9, `${fmt(p0)} -> ${fmt(p1)}`);
+    await B("b.setSettings({ cube_drag_mode: 'pointer' });");
+    await drag(mid, 0, -60, 12);
+    const p2 = await camera();
+    await B("b.setSettings({ cube_drag_mode: 'press' });");
+    check("cube_drag_mode pointer (the old rule): the same pull orbits only while on the cube (pitch by less than half)",
+      Math.abs(p2.pitch - p1.pitch) < 0.24, `${fmt(p1)} -> ${fmt(p2)}`);
+  }
   const z0 = (await camera()).distance;
   await mouse("mouseWheel", mid[0], mid[1], { deltaX: 0, deltaY: -300 });
   await settle();

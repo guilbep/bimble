@@ -648,6 +648,23 @@ int main(void) {
         check_true("motion: a file's value over the maximum clamped", !cc_settings_parse("{\"anim_ms\":99999}", 17, &r) && r.anim_ms == 2000);
         cc_session_free(s);
     }
+    /* ---- WEBNAV: cube_drag_mode (press: a drag on the cube keeps what the press was on; pointer: the old rule) ---- */
+    {
+        reset_dir();
+        cc_session *s = session_on_file();
+        char *q = ask(s, "query", "settings", "", &st);
+        check_true("cube_drag_mode: press by default, before cull_back, and it applies", q && strstr(q, "\"coordinates\":\"survey\",\"cube_drag_mode\":\"press\",\"cull_back\"") && strstr(q, "\"cube_drag_mode\":true,"));
+        free(q);
+        free(ask(s, "action", "set_settings", "{\"cube_drag_mode\":\"pointer\"}", &st));
+        size_t n = 0;
+        char *f = read_all(FILE_, &n);
+        check_true("cube_drag_mode: set, written in its sorted place", st == CC_OK && f && strstr(f, "\"coordinates\":\"survey\",\"cube_drag_mode\":\"pointer\","));
+        free(f);
+        char *e = ask(s, "action", "set_settings", "{\"cube_drag_mode\":\"hover\"}", &st);
+        check_true("cube_drag_mode: another name refused", st != CC_OK && e && strstr(e, "`cube_drag_mode`: press or pointer"));
+        free(e);
+        cc_session_free(s);
+    }
     /* ---- GPU2: open_app (`bimble-ccore open` in an app window), a lab field as renderer: written only once set ---- */
     {
         reset_dir();

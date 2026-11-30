@@ -189,6 +189,9 @@ export interface CubeHost {
   /** WEBNAV: fit the selection (Rust's and the app's "Fit sel."), walk mode on or off (G). */
   fitSel(): void;
   walk(): void;
+  /** WEBNAV (the shared setting cube_drag_mode): "press", a drag keeps what the press was on (the cube orbits, the ring turns);
+   *  "pointer", the old rule: decided again at every event by what is under the pointer. */
+  dragMode?(): "press" | "pointer";
   /** A wheel event over the cube: the viewport zooms as if it were over it. */
   wheel(e: WheelEvent): void;
 }
@@ -370,12 +373,12 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
     draw();
   };
 
-  let drag: { x: number; y: number; x0: number; y0: number; moved: boolean } | null = null;
+  let drag: { x: number; y: number; x0: number; y0: number; moved: boolean; onCube: boolean } | null = null;
   cv.addEventListener("pointerdown", (e) => {
     if (!shown || e.button !== 0) return;
     e.preventDefault();
     cv.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false };
+    drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, onCube: hitLocal(local(e)) !== null };
   });
   cv.addEventListener("pointermove", (e) => {
     const p = local(e);
@@ -385,9 +388,11 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
     if (!drag.moved || (dx === 0 && dy === 0)) return;
     drag.x = e.clientX;
     drag.y = e.clientY;
-    // On the ring (beside the cube): turn about the vertical; on the cube: orbit (viewcube.rs `show`:
-    // the pointer where it is now decides).
-    if (hitLocal(p) === null) { stats.turns++; host.orbit(dx * 0.01, 0); }
+    // On the ring (beside the cube): turn about the vertical; on the cube: orbit. WEBNAV: what the press was on decides for the
+    // whole drag (cube_drag_mode press: the old rule, viewcube.rs `show`'s pointer where it is now, lost most of a pull that left
+    // the cube's outline); "pointer" keeps the old rule.
+    const onCube = host.dragMode?.() === "pointer" ? hitLocal(p) !== null : drag.onCube;
+    if (!onCube) { stats.turns++; host.orbit(dx * 0.01, 0); }
     else { stats.orbits++; host.orbit(dx * 0.008, dy * 0.008); }
   });
   const release = (e: PointerEvent) => {
