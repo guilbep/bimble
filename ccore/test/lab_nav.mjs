@@ -159,7 +159,11 @@ async function main() {
   const camera = async () => (await gl()).camera;
   const nav = async () => (await gl()).nav;
   const frames = () => evalJs("window.__bbGl.frames");
-  const settle = async () => { const f0 = await frames(); await waitFor("a new frame", 3000, async () => (await frames()) > f0).catch(() => {}); await sleep(100); };
+  const settle = async () => {
+    const f0 = await frames(); await waitFor("a new frame", 3000, async () => (await frames()) > f0).catch(() => {});
+    await waitFor("an eased zoom's end (nav_smoothing_ms)", 3000, async () => !(await evalJs("window.__bbGl.nav.easing"))).catch(() => {}); // (WEBNAV)
+    await sleep(100);
+  };
   const sel = () => B("return b.state.value.selection;");
   const toScreen = (p) => J(`window.__bbGl.toScreen(${p[0]}, ${p[1]}, ${p[2]})`);
   const pickAt = (p) => evalJs(`window.__bbGl.pickAt(${p[0]}, ${p[1]})`);

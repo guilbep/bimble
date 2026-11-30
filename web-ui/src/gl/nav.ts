@@ -110,14 +110,17 @@ export const ZOOM_DOLLY_MM = 400;
 export const ZOOM_DOLLY_STEP_MM = 100;
 export const ZOOM_SPEED_MIN = 0.25, ZOOM_SPEED_MAX = 4;
 
-/** The last zoom steps (time ms, log of the factor), 256 at most, as the app's static ring. */
-export interface ZoomRing { t: Float64Array; lf: Float64Array; n: number }
-export const zoomRing = (): ZoomRing => ({ t: new Float64Array(256), lf: new Float64Array(256), n: 0 });
+/** The last zoom steps (time ms, log of the factor), 256 at most, as the app's ring (viewcube.c's state). */
+export interface ZoomRing { t: number[]; lf: number[]; n: number }
+export const zoomRing = (): ZoomRing => ({ t: [], lf: [], n: 0 });
 
-/** tools.c nav_zoom_step's arithmetic: `steps` notches (> 0 zooms in; a touchpad's fractions of one) at `now` ms, as the log
- *  of the factor applied (< 0 zooms in; 0: nothing), clamped to `stepMax` of the distance an event and `rateMax` a second each
- *  way. clamped: 0 none, 1 the step, 2 the rate. The ring is updated (one entry each call, as the app's). */
-export function zoomStep(ring: ZoomRing, steps: number, now: number, speed = 1, stepMax = ZOOM_STEP_MAX, rateMax = ZOOM_RATE_MAX): { lf: number; clamped: 0 | 1 | 2 } {
+/** viewcube.c vc_zoom_step (the spec's "Zoom step", the same arguments in the same order): `steps` notches (> 0 zooms in; a
+ *  touchpad's fractions of one) of device `kind` (1 a wheel, 2 a high-resolution wheel, 3 a touchpad, 4 a pinch, 5 keys: for
+ *  the log only) at `now` ms, as the log of the factor applied (< 0 zooms in; 0: nothing), clamped to `stepMax` of the
+ *  distance an event and `rateMax` a second each way. clamped: 0 none, 1 the step's cap, 2 the rate. The state is updated
+ *  (one entry each call, 256 kept). */
+export function zoomStep(ring: ZoomRing, steps: number, kind: number, speed: number, stepMax: number, rateMax: number, now: number): { lf: number; clamped: 0 | 1 | 2 } {
+  void kind;
   let sp = speed, mx = stepMax, rate = rateMax;
   if (!(sp >= ZOOM_SPEED_MIN)) sp = ZOOM_SPEED_MIN;
   if (sp > ZOOM_SPEED_MAX) sp = ZOOM_SPEED_MAX;
@@ -137,12 +140,19 @@ export function zoomStep(ring: ZoomRing, steps: number, now: number, speed = 1, 
   return { lf, clamped };
 }
 
+/** viewcube.c vc_zoom_dolly: within `dollyMm` of the pivot a zoom-in (factor < 1) moves the camera along the cursor's ray by
+ *  max(the step, `dollyStepMm`) mm (the caller scales it by zoom_speed); 0: no dolly. */
+export function zoomDolly(distPivot: number, factor: number, dollyMm = ZOOM_DOLLY_MM, dollyStepMm = ZOOM_DOLLY_STEP_MM): number {
+  if (!(factor < 1) || !(distPivot < dollyMm) || !(dollyMm > 0)) return 0;
+  const st = distPivot * (1 - factor);
+  return st > dollyStepMm ? st : dollyStepMm;
+}
+
 /** nav_zoom's dolly: within `dollyMm` of the pivot a zoom-in (factor < 1) in perspective moves the camera along the cursor's
  *  ray by max(the step, stepMm x speed) mm instead of scaling about the pivot; 0: no dolly (scale about the pivot). */
 export function dollyStep(distToPivot: number, factor: number, speed: number, perspective3d: boolean, dollyMm = ZOOM_DOLLY_MM, stepMm = ZOOM_DOLLY_STEP_MM): number {
-  if (!perspective3d || !(factor < 1) || !(distToPivot < dollyMm) || !(dollyMm > 0)) return 0;
-  const st = distToPivot * (1 - factor), min = stepMm * Math.min(ZOOM_SPEED_MAX, Math.max(ZOOM_SPEED_MIN, speed || 1));
-  return st > min ? st : min;
+  if (!perspective3d) return 0;
+  return zoomDolly(distToPivot, factor, dollyMm, stepMm * Math.min(ZOOM_SPEED_MAX, Math.max(ZOOM_SPEED_MIN, speed || 1)));
 }
 
 /** nav_zoom over the sky: the point on the ray (origin, unit dir) at the last pivot's depth along the view (unit fwd); null
@@ -225,6 +235,17 @@ export function walkLook(c: OrbitCam, dx: number, dy: number): OrbitCam {
 /** The navigation keys' steps (docs/spec/navigation.md): arrows orbit 15 degrees, Shift + arrows pan 10 % of the view's height. */
 export const KEY_ORBIT_RAD = (15 * Math.PI) / 180;
 export const KEY_PAN_SHARE = 0.1;
+
+// ---- the spec's "Motion" (NAVFEEL): a wheel notch or a zoom key eases to its exact end; inertia after a drag ----
+/** The share of what is left applied in a frame of `dt` ms with the time constant ms / 3 (the same motion at any rate). */
+export const easeShare = (dt: number, smoothingMs: number): number => (smoothingMs > 0 ? 1 - Math.exp(-Math.max(0, dt) / (smoothingMs / 3)) : 1);
+/** An eased zoom's end is snapped when 0.02 % of the distance is left (a scale), or 0.5 mm (a dolly). */
+export const EASE_SNAP_LF = 0.0002, EASE_SNAP_MM = 0.5;
+/** Inertia after a release: the distance (px) for a frame of `dt` ms at speed v (px/ms) with the time constant tau (ms):
+ *  v tau (1 - e^(-dt/tau)); the speed then decays by e^(-dt/tau). It stops under 10 px/s. */
+export const inertiaStep = (v: number, dt: number, tau: number): { d: number; v: number } =>
+  tau > 0 ? { d: v * tau * (1 - Math.exp(-dt / tau)), v: v * Math.exp(-dt / tau) } : { d: 0, v: 0 };
+export const INERTIA_STOP_PX_S = 10, INERTIA_WINDOW_MS = 60;
 
 /** Two fingers (touch screen): their midpoint, their spacing. */
 export function twoFingers(a: [number, number], b: [number, number]): { mid: [number, number]; span: number } {

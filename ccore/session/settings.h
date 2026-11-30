@@ -95,6 +95,10 @@ typedef struct {
      * after user_name: wheel_mode, zoom_speed). */
     char wheel_mode[6];
     double zoom_speed;
+    /* WEBNAV (docs/spec/navigation.md "Motion", ticket NAVFEEL), shared by the lab and the app, whole ms: a wheel notch's easing
+     * (nav_smoothing_ms, 0..1000, 100; 0: at once), inertia after a drag (nav_inertia_ms, 0..2000, 0: off), the turns' time
+     * (anim_ms, 0..2000, 300; 0: a jump), a gesture's hold after its last move (nav_hold_ms, 0..2000, 150). Written once set. */
+    unsigned nav_smoothing_ms, nav_inertia_ms, anim_ms, nav_hold_ms;
 } cc_settings;
 #define CC_LINK_GPU_MB_DEFAULT 768u
 

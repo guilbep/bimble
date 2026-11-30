@@ -197,7 +197,7 @@ async function parity() {
   }
   for (const [dp, f, dm, ds] of [[300, 0.9, 400, 100], [50, 0.9, 400, 100], [500, 0.9, 400, 100], [300, 1.1, 400, 100], [300, 0.9, 0, 100], [399, 0.5, 400, 25]]) {
     ops.push(`zd ${dp} ${f} ${dm} ${ds}`);
-    want.push(f < 1 && dm > 0 && dp < dm ? Math.max(dp * (1 - f), ds) : 0);
+    want.push(typeof nav.zoomDolly === "function" ? nav.zoomDolly(dp, f, dm, ds) : f < 1 && dm > 0 && dp < dm ? Math.max(dp * (1 - f), ds) : 0); // (WEBNAV: gl/nav.ts zoomDolly)
   }
   // cells of equal depth (two faces' cells along their common edge) are in the order the last bit of sin and cos gives them
   // (V8's fdlibm and the C library's differ by an ulp): within a depth (1e-9) they are compared as a set, by direction and place; the
@@ -222,7 +222,7 @@ async function parity() {
   });
   const NAME = { o: "orientation (26 directions)", l: "label (26 directions)", a: "cameraAxes", c: "cells (polygons, directions, depths, order)", h: "hit (80 x 80 points each)",
     t: "startTurn (the shortest way)", k: "turnAt (smoothstep)", ob: "orbitAbout (nav.ts)", z: "zoomAt (nav.ts)", p: "onTargetPlane (nav.ts)", w: "wheelFactor (nav.ts)",
-    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: "the zoom's dolly step (the spec)" };
+    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: `the zoom's dolly step, against ${typeof nav.zoomDolly === "function" ? "gl/nav.ts zoomDolly" : "the spec"}` };
   for (const [k, g] of groups) check(`parity: viewcube.c = ${k === "ob" || k === "z" || k === "p" || k === "w" ? "gl/nav.ts" : k === "zs" || k === "zd" ? "the zoom step" : "viewcube.ts"} ${NAME[k]}, ${g.n} inputs`, g.bad.length === 0, g.bad.slice(0, 3).join(" | "));
   // the Rust references' own tests (viewcube.rs), value for value
   const close = (a, b) => Math.abs(a - b) < 1e-3;
@@ -242,7 +242,7 @@ function zoomTable(nav) {
   const flick = (n, steps, ms, speed = 1, t0 = 0) => {
     const ring = nav.zoomRing();
     let lf = 0, clamped = 0;
-    for (let i = 0; i < n; i++) { const r = nav.zoomStep(ring, steps, t0 + (n > 1 ? (i * ms) / (n - 1) : 0), speed); lf += r.lf; clamped += r.clamped ? 1 : 0; }
+    for (let i = 0; i < n; i++) { const r = nav.zoomStep(ring, steps, 1, speed, 0.12, 3, t0 + (n > 1 ? (i * ms) / (n - 1) : 0)); lf += r.lf; clamped += r.clamped ? 1 : 0; }
     return { f: Math.exp(lf), clamped };
   };
   const rows = [
@@ -255,12 +255,21 @@ function zoomTable(nav) {
     ["zoom_speed out of range (9, NaN): 4 and 0.25", { a: flick(1, 0.1, 0, 9).f, b: flick(1, 1, 0, NaN).f }, (r) => Math.abs(r.a - Math.exp(-0.04)) < 1e-12 && Math.abs(r.b - Math.exp(-0.025)) < 1e-12],
   ];
   for (const [name, r, ok] of rows) check(`zoom step (gl/nav.ts, the spec's table): ${name}`, ok(r), JSON.stringify(r));
+  { // step_max outside 0.01..0.9 is 0.12; rate_max at most 1.01 is 3 (the spec's "Details")
+    const a = nav.zoomStep(nav.zoomRing(), 3, 1, 1, 0.95, 3, 0), b = nav.zoomStep(nav.zoomRing(), 3, 1, 1, 0.005, 3, 0), r = nav.zoomRing();
+    for (let i = 0; i < 30; i++) nav.zoomStep(r, 3.7, 3, 1, 0.12, 1, i * 10);
+    const c = r.lf.reduce((x, y) => x + y, 0);
+    check("zoom step: step_max 0.95 and 0.005 are 0.12; rate_max 1 is 3 (the state a plain { t: [], lf: [], n })",
+      Math.abs(a.lf - Math.log(0.88)) < 1e-12 && Math.abs(b.lf - Math.log(0.88)) < 1e-12 && Math.abs(Math.exp(c) - 1 / 3) < 1e-12 && r.n === 30, JSON.stringify({ a, b, c }));
+  }
   { // the rate: the last second only, each way apart
     const ring = nav.zoomRing();
-    for (let i = 0; i < 30; i++) nav.zoomStep(ring, 3.7, i * 10);
-    const out = nav.zoomStep(ring, -1, 300), later = nav.zoomStep(ring, 1, 1400);
+    for (let i = 0; i < 30; i++) nav.zoomStep(ring, 3.7, 3, 1, 0.12, 3, i * 10);
+    const out = nav.zoomStep(ring, -1, 1, 1, 0.12, 3, 300), later = nav.zoomStep(ring, 1, 1, 1, 0.12, 3, 1400);
     check("zoom step: the rate counts each way apart (out after a full x3 in) and frees after a second", Math.abs(out.lf - 0.1) < 1e-12 && Math.abs(later.lf + 0.1) < 1e-12, JSON.stringify({ out, later }));
   }
+  check("dolly (zoomDolly, vc_zoom_dolly's arguments): within 400 mm a zoom-in moves max(the step, 100 mm); none beyond or out",
+    nav.zoomDolly(300, 0.905, 400, 100) === 100 && Math.abs(nav.zoomDolly(399, 0.5, 400, 100) - 199.5) < 1e-9 && nav.zoomDolly(401, 0.905, 400, 100) === 0 && nav.zoomDolly(300, 1.1, 400, 100) === 0);
   check("dolly: within 400 mm a zoom-in steps max(the step, 100 mm x speed); not beyond, not out, not orthographic",
     nav.dollyStep(300, 0.905, 1, true) === 100 && Math.abs(nav.dollyStep(399, 0.5, 1, true) - 199.5) < 1e-9 && nav.dollyStep(300, 0.905, 2, true) === 200 &&
     nav.dollyStep(401, 0.905, 1, true) === 0 && nav.dollyStep(300, 1.1, 1, true) === 0 && nav.dollyStep(300, 0.905, 1, false) === 0);

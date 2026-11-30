@@ -163,8 +163,8 @@ function run(r: KeyRow, typing: boolean): boolean {
     return true;
   }
   if (r.effect === "delete") return deleteSelected();
-  // NAVCUBE: the navigation's keys go to the viewport (its hook: the lab's ticket implements it; until then not handled)
-  if (r.effect) return (viewportKeys as { nav?: (e: NavEffect) => boolean }).nav?.(r.effect) ?? false;
+  // NAVCUBE: the navigation's keys go to the viewport (WEBNAV: glviewport.ts implements the hook)
+  if (r.effect) return viewportKeys.nav?.(r.effect) ?? false;
   const a = r.action!;
   if (!enabled(a)) return false;
   if (a === "new" && !can({ do: "new" })) return false;
@@ -205,6 +205,13 @@ function onKey(e: KeyboardEvent): void {
     return;
   }
   // ---- end SLAB1 ----
+  // WEBNAV walk mode: W A S D Q E held, G and Escape leave, the other letters suspended (docs/spec/navigation.md); never while
+  // typing in a field or with a dialog open
+  if (backend !== "rust" && !typingIn(e.target) && !currentDialog.value && inView() && viewportKeys.walking?.() && viewportKeys.walkKey?.(e, true)) {
+    keyStats.handled[`walk ${e.key.toLowerCase()}`] = (keyStats.handled[`walk ${e.key.toLowerCase()}`] ?? 0) + 1;
+    e.preventDefault();
+    return;
+  }
   const r = rowOf(e);
   if (!r) return;
   const typing = typingIn(e.target);
@@ -228,5 +235,7 @@ export function installKeys(): void {
   if (installed) return;
   installed = true;
   window.addEventListener("keydown", onKey, true);
+  // WEBNAV walk mode: a held key let go (and Shift / Ctrl let go: the speed's modifiers)
+  window.addEventListener("keyup", (e) => { if (viewportKeys.walking?.()) viewportKeys.walkKey?.(e, false); }, true);
   (window as unknown as { __bbKeys: unknown }).__bbKeys = { KEYS, ESCAPE: ESCAPE.map((l) => l.id), stats: keyStats, shortcutFor };
 }

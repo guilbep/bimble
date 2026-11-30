@@ -618,6 +618,36 @@ int main(void) {
         free(f);
         cc_session_free(s);
     }
+    /* ---- WEBNAV: the spec's "Motion" (nav_smoothing_ms, nav_inertia_ms, anim_ms, nav_hold_ms), shared, written once set ---- */
+    {
+        reset_dir();
+        cc_session *s = session_on_file();
+        free(ask(s, "action", "set_settings", "{\"moving_fps\":60}", &st));
+        size_t n = 0;
+        char *f = read_all(FILE_, &n);
+        check_true("motion: a file written before they are set has none", st == CC_OK && f && !strstr(f, "anim_ms") && !strstr(f, "nav_"));
+        free(f);
+        char *q = ask(s, "query", "settings", "", &st);
+        check_true("motion: the defaults (100, 0, 300, 150) in their sorted places, and they apply",
+                   q && strstr(q, "\"anim_ms\":300,\"coordinates\"") && strstr(q, "\"moving_proxies\":true,\"nav_hold_ms\":150,\"nav_inertia_ms\":0,\"nav_smoothing_ms\":100,\"open_app\"") &&
+                       strstr(q, "\"anim_ms\":true,") && strstr(q, "\"nav_smoothing_ms\":true,"));
+        free(q);
+        free(ask(s, "action", "set_settings", "{\"nav_inertia_ms\":200,\"anim_ms\":0}", &st));
+        f = read_all(FILE_, &n);
+        check_true("motion: set, written in their sorted places (anim_ms first, nav_inertia_ms before recent)",
+                   st == CC_OK && f && !strncmp(f, "{\"anim_ms\":0,", 13) && strstr(f, "\"nav_inertia_ms\":200,") && !strstr(f, "nav_smoothing_ms"));
+        cc_settings r;
+        check_true("motion: read back by the host's parse", f && !cc_settings_parse(f, n, &r) && r.nav_inertia_ms == 200 && r.anim_ms == 0 && r.nav_smoothing_ms == 100 && r.nav_hold_ms == 150);
+        free(f);
+        char *e = ask(s, "action", "set_settings", "{\"nav_smoothing_ms\":1500}", &st);
+        check_true("motion: nav_smoothing_ms over 1000 refused", st != CC_OK && e && strstr(e, "`nav_smoothing_ms`: whole milliseconds from 0 to 1000"));
+        free(e);
+        e = ask(s, "action", "set_settings", "{\"nav_hold_ms\":-1}", &st);
+        check_true("motion: a negative hold refused", st != CC_OK && e && strstr(e, "`nav_hold_ms`"));
+        free(e);
+        check_true("motion: a file's value over the maximum clamped", !cc_settings_parse("{\"anim_ms\":99999}", 17, &r) && r.anim_ms == 2000);
+        cc_session_free(s);
+    }
     /* ---- GPU2: open_app (`bimble-ccore open` in an app window), a lab field as renderer: written only once set ---- */
     {
         reset_dir();

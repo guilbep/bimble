@@ -186,6 +186,18 @@ const close = () => { currentDialog.value = null; };
           <span style="display:flex;flex-direction:column;gap:4px">
             <label v-for="m in (['zoom', 'pan', 'auto'] as const)" :key="m" class="radio"><input type="radio" name="bb-wheel" :checked="(v.wheel_mode ?? 'zoom') === m" :data-bb="`settings-wheel-${m}`" @change="set({ wheel_mode: m })"><span>{{ tx(`settings.wheelMode.${m}`) }}</span></label>
           </span></div>
+        <label v-if="s?.applies.nav_smoothing_ms" class="row"><span>{{ tx('settings.smoothing') }}</span>
+          <select class="inp" :value="v.nav_smoothing_ms ?? 100" data-bb="settings-nav-smoothing" data-setting="nav_smoothing_ms" @change="set({ nav_smoothing_ms: Number(($event.target as HTMLSelectElement).value) })">
+            <option v-for="m in [0, 50, 100, 150, 250]" :key="m" :value="m">{{ m === 0 ? tx('settings.off') : `${m} ms` }}</option>
+          </select></label>
+        <label v-if="s?.applies.nav_inertia_ms" class="row"><span>{{ tx('settings.inertia') }}</span>
+          <select class="inp" :value="v.nav_inertia_ms ?? 0" data-bb="settings-nav-inertia" data-setting="nav_inertia_ms" @change="set({ nav_inertia_ms: Number(($event.target as HTMLSelectElement).value) })">
+            <option v-for="m in [0, 100, 200, 400]" :key="m" :value="m">{{ m === 0 ? tx('settings.off') : `${m} ms` }}</option>
+          </select></label>
+        <label v-if="s?.applies.anim_ms" class="row"><span>{{ tx('settings.animMs') }}</span>
+          <select class="inp" :value="v.anim_ms ?? 300" data-bb="settings-anim-ms" data-setting="anim_ms" @change="set({ anim_ms: Number(($event.target as HTMLSelectElement).value) })">
+            <option v-for="m in [0, 150, 300, 500]" :key="m" :value="m">{{ m === 0 ? tx('settings.off') : `${m} ms` }}</option>
+          </select></label>
         <p class="note" data-bb="settings-nav-note">{{ tx('settings.navNote') }}</p>
       </section>
 
