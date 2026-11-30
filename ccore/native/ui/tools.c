@@ -14,7 +14,6 @@
 #include "calls.h"
 #include "viewcube.h"
 
-#define WHEEL_NOTCH_PX 100.0 /* a mouse wheel's notch in the lab's pixels (nav.ts wheelFactor; Chromium: 100 px a notch at 100 %) */
 
 static void ray_json(App *a, float mx, float my, float tol_px, char *body, size_t n) {
     double o[3], d[3], o2[3], d2[3];
@@ -158,7 +157,7 @@ void tool_box_draw(App *a, ImDrawList *dl) {
  * owner's project before its picture moved at all); the still frame comes when the move ends. ---- */
 static nv_camera anim_from, anim_to;
 static double anim_t0, anim_dur;
-static void anim_begin(App *a) { if (!a->anim_on) anim_from = a->cam; }
+static void anim_begin(App *a) { feel_cam_taken(a); if (!a->anim_on) anim_from = a->cam; } /* NAVFEEL: an eased zoom ends first */
 /* WINAPP: the scene origin moved by c while a camera move starts: its start in the new frame (scene_origin_move) */
 void anim_shift(const double c[3]) {
     for (int k = 0; k < 3; k++) anim_from.target[k] -= c[k];
@@ -314,8 +313,8 @@ int nav_motion(App *a, float x, float y) {
     a->anim_on = 0; /* the hand takes over from a turn */
     int d[3];
     /* on the ring (beside the cube): turn about the vertical; on the cube: orbit (viewcube.rs `show`: where the pointer is now) */
-    if (!nav_hit(a, &n, x, y, d)) vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_RING_RAD_PX, 0, NULL);
-    else vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_ORBIT_RAD_PX, dy * VC_ORBIT_RAD_PX, NULL);
+    if (!nav_hit(a, &n, x, y, d)) vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_RING_RAD_PX, 0, NULL), feel_drag_sample(a, dx * n.s, 0, 4);
+    else vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_ORBIT_RAD_PX, dy * VC_ORBIT_RAD_PX, NULL), feel_drag_sample(a, dx * n.s, dy * n.s, 3);
     a->moving = 1, a->last_move = app_now(), a->dirty = 1;
     return 1;
 }
@@ -435,10 +434,12 @@ void nav_draw(App *a, ImDrawList *dl) {
  * perspective while the camera was orthographic) */
 void view_top(App *a) {
     if (a->view_name[0]) return; /* a plan or a section: already square on */
+    feel_cam_taken(a);
     a->cam.yaw = vc_turn_end_yaw(a->cam.yaw, -NV_PI / 2 + a->north), a->cam.pitch = 1.5;
     a->dirty = 1;
 }
 void view_home(App *a) {
+    feel_cam_taken(a);
     a->cam.yaw = VC_HOME_YAW + a->north, a->cam.pitch = VC_HOME_PITCH, a->cam.ortho = 0;
     app_fit(a);
 }
@@ -448,6 +449,7 @@ void view_home(App *a) {
  * orthographic camera looks along it and the box clips the 3D (the cut is not yet drawn as on paper).
  * NULL: the 3D view again. */
 void view_set(App *a, const char *name) {
+    feel_cam_taken(a);
     const JrVal *v = a->views.root;
     if (v && v->type == JR_OBJ) v = jr_get(v, "views");
     const JrVal *row = NULL;
@@ -574,10 +576,10 @@ void nav_zoom(App *a, double factor, float x, float y) {
     a->anim_on = 0;
     double dp = sqrt((p[0] - e[0]) * (p[0] - e[0]) + (p[1] - e[1]) * (p[1] - e[1]) + (p[2] - e[2]) * (p[2] - e[2]));
     double dolly = nset_num("zoom_dolly_mm", 400), step_min = nset_num("zoom_dolly_step_mm", 100) * nset_num("zoom_speed", 1);
-    if (!a->cam.ortho && !a->view_name[0] && factor < 1 && dp < dolly && dolly > 0) {
+    double st = !a->cam.ortho && !a->view_name[0] ? vc_zoom_dolly(dp, factor, dolly, step_min) : 0; /* NAVFEEL: viewcube.c, pure */
+    if (st > 0) {
         /* very close to the pivot: dolly through by a minimum step along the cursor's ray (into the building), the pivot read
          * again at each step (not kept: the next surface comes from the next frame) */
-        double st = dp * (1 - factor) > step_min ? dp * (1 - factor) : step_min;
         for (int i = 0; i < 3; i++) a->cam.target[i] += d[i] * st;
         a->zoom_kept = 0, a->zoom_dollies++;
     } else {
@@ -593,26 +595,13 @@ void nav_zoom(App *a, double factor, float x, float y) {
  * zoom over the last second is at most zoom_rate_max (x3 a second) either way, so a touchpad's kinetic stream (SDL does not flag
  * momentum) cannot fly; kind: 1 2 a mouse wheel, 3 a touchpad, 4 a pinch, 5 a key. The session log says each second's zoom. */
 void nav_zoom_step(App *a, double steps, int kind, float x, float y) {
-    double sp = nset_num("zoom_speed", 1), mx = nset_num("zoom_step_max", 0.12), rate = nset_num("zoom_rate_max", 3);
+    static vc_zoom_state zst; /* NAVFEEL: the arithmetic is viewcube.c's vc_zoom_step (pure: the parity table calls it) */
+    double sp = nset_num("zoom_speed", 1), now = app_now();
+    vc_zoom_out z = vc_zoom_step(&zst, steps, kind, sp, nset_num("zoom_step_max", 0.12), nset_num("zoom_rate_max", 3), now);
+    double lf = z.lf;
+    int clamped = z.clamped;
     if (!(sp >= 0.25)) sp = 0.25;
     if (sp > 4) sp = 4;
-    if (!(mx > 0.01 && mx < 0.9)) mx = 0.12;
-    if (!(rate > 1.01)) rate = 3;
-    double lf = -steps * WHEEL_NOTCH_PX * 0.001 * sp; /* log of the factor: < 0 zooms in */
-    double cap = -log(1 - mx);                       /* 12 % of the distance a step, either way */
-    int clamped = 0;
-    if (lf > cap) lf = cap, clamped = 1;
-    if (lf < -cap) lf = -cap, clamped = 1;
-    /* the rate: the same direction's zoom in the last second */
-    static struct { double t, lf; } ring[256];
-    static unsigned nr;
-    double now = app_now(), used = 0;
-    for (unsigned i = 0; i < 256 && i < nr; i++)
-        if (now - ring[i].t < 1000 && (ring[i].lf < 0) == (lf < 0)) used += fabs(ring[i].lf);
-    double room = log(rate) - used;
-    if (room <= 0) lf = 0, clamped = 2;
-    else if (fabs(lf) > room) lf = lf < 0 ? -room : room, clamped = 2;
-    ring[nr % 256].t = now, ring[nr % 256].lf = lf, nr++;
     /* the session log: each second's zoom, by device */
     static double t0, sum;
     static int n, nclamp, last_kind;
@@ -623,12 +612,14 @@ void nav_zoom_step(App *a, double steps, int kind, float x, float y) {
     }
     n++, sum += lf, nclamp += clamped != 0;
     a->zoom_events++, a->zoom_clamped += clamped != 0;
-    if (lf != 0) nav_zoom(a, exp(lf), x, y);
+    /* NAVFEEL nav_smoothing_ms: the step eased toward its exact end about the same pivot (feel.c); 0: applied at once */
+    if (lf != 0 && !feel_zoom(a, lf, kind, x, y)) nav_zoom(a, exp(lf), x, y);
 }
 /* a drag's move (dx, dy window px since the last): an orbit about the pivot picked under the press (else the target: the
  * selection's centre is not known here), or a pan that keeps the grabbed point under the pointer */
 void nav_drag(App *a, float dx, float dy, int pan) {
     float s = a->scale > 0 ? a->scale : 1;
+    feel_cam_taken(a);
     a->anim_on = 0; /* the hand takes over from a turn */
     if (pan) {
         double e[3], q[3], f[3], sv[3], u[3];
@@ -710,6 +701,7 @@ int nav_button_at(App *a, int b, float *x, float *y) { /* 0 Home, 1 Fit all, 2 F
  * Home view, G walk mode ---- */
 int nav_key(App *a, const char *e) {
     if (a->screen_kind != SCR_MAIN || a->show != SHOW_VIEW) return 0;
+    if (strcmp(e, "zoom_in") && strcmp(e, "zoom_out")) feel_cam_taken(a); /* NAVFEEL: (a zoom key adds to the easing) */
     int flat = nav_flat(a);
     double st = 15 * NV_PI / 180;
     a->anim_on = 0;
@@ -745,6 +737,7 @@ int nav_key(App *a, const char *e) {
  * collision: walls are walked through. While on, the letter shortcuts are suspended (app.c) and the status bar says so. ---- */
 void nav_walk(App *a, int on) {
     if (on == a->walk_on) return;
+    feel_cam_taken(a);
     a->walk_on = on, a->walk_held = 0, a->walk_v[0] = a->walk_v[1] = a->walk_v[2] = 0, a->walk_t = app_now();
     if (on) {
         a->anim_on = 0, a->cam.ortho = 0; /* first person is perspective */
@@ -781,6 +774,7 @@ void nav_walk_tick(App *a) {
     int fly = nset_num("walk_fly", 0) != 0;
     double fw[3] = {-cy * (fly ? cp : 1), -sy * (fly ? cp : 1), fly ? -spt : 0}, rt[3] = {-sy, cy, 0}, up[3] = {0, 0, 1};
     unsigned h = a->walk_held;
+    if (h || a->walk_v[0] || a->walk_v[1] || a->walk_v[2]) feel_cam_taken(a);
     double kf = (h & 1 ? 1 : 0) - (h & 2 ? 1 : 0), kr = (h & 8 ? 1 : 0) - (h & 4 ? 1 : 0), ku = (h & 32 ? 1 : 0) - (h & 16 ? 1 : 0);
     double want[3], dv[3], n = 0;
     for (int i = 0; i < 3; i++) want[i] = (fw[i] * kf + rt[i] * kr + up[i] * ku) * sp, dv[i] = want[i] - a->walk_v[i], n += dv[i] * dv[i];
@@ -799,6 +793,7 @@ void nav_walk_tick(App *a) {
 /* a drag in walk mode looks around from the eye (first person): the eye stays, the target turns about it */
 void nav_walk_look(App *a, float dx, float dy) {
     float s = a->scale > 0 ? a->scale : 1;
+    feel_cam_taken(a);
     double e[3];
     nv_cam_eye(&a->cam, e);
     a->cam.yaw -= dx / s * 0.004, a->cam.pitch += dy / s * 0.004; /* the look follows the pointer (right: looks right; up: looks up) */

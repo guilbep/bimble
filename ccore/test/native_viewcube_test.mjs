@@ -85,6 +85,12 @@ int main(void) {
     else if (!strcmp(op, "p")) { double t[3], y, p, d, o[3], r[3], out[3]; scanf("%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &t[0], &t[1], &t[2], &y, &p, &d, &o[0], &o[1], &o[2], &r[0], &r[1], &r[2]);
       vc_on_target_plane(t, y, p, d, o, r, out); printf("["), num(out[0]), printf(","), num(out[1]), printf(","), num(out[2]), printf("]\\n"); }
     else if (!strcmp(op, "w")) { double px; scanf("%lf", &px); num(vc_wheel_factor(px)), printf("\\n"); }
+    else if (!strcmp(op, "zs")) { /* NAVFEEL: a sequence of zoom steps on one state: n, then steps kind speed max rate t each */
+      int n; vc_zoom_state st; memset(&st, 0, sizeof st); scanf("%d", &n); printf("[");
+      for (int i = 0; i < n; i++) { double steps, sp, mx, rate, t; int kind; scanf("%lf %d %lf %lf %lf %lf", &steps, &kind, &sp, &mx, &rate, &t);
+        vc_zoom_out o = vc_zoom_step(&st, steps, kind, sp, mx, rate, t); printf("%s[", i ? "," : ""), num(o.lf), printf(",%d]", o.clamped); }
+      printf("]\\n"); }
+    else if (!strcmp(op, "zd")) { double dp, f, dm, ds; scanf("%lf %lf %lf %lf", &dp, &f, &dm, &ds); num(vc_zoom_dolly(dp, f, dm, ds)), printf("\\n"); }
     fflush(stdout);
   }
   return 0;
@@ -100,6 +106,28 @@ function same(a, b, path = "") {
     return null;
   }
   return a === b ? null : `${path}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`;
+}
+
+/* NAVFEEL: the zoom step as docs/spec/navigation.md says it (the reference while gl/nav.ts has no zoomStep): the log of the factor
+ * -steps x 0.1 x speed (speed 0.25..4), capped at -ln(1 - max) (max 0.01..0.9, else 0.12), the same direction's sum over the last
+ * second within ln(rate) (rate > 1.01, else 3) */
+let zoomFrom = "";
+function specZoomStep(st, steps, kind, sp, mx, rate, t) {
+  if (!(sp >= 0.25)) sp = 0.25;
+  if (sp > 4) sp = 4;
+  if (!(mx > 0.01 && mx < 0.9)) mx = 0.12;
+  if (!(rate > 1.01)) rate = 3;
+  let lf = -steps * 100 * 0.001 * sp, clamped = 0;
+  const cap = -Math.log(1 - mx);
+  if (lf > cap) lf = cap, clamped = 1;
+  if (lf < -cap) lf = -cap, clamped = 1;
+  let used = 0;
+  for (let i = 0; i < 256 && i < st.n; i++) if (t - st.t[i] < 1000 && (st.lf[i] < 0) === (lf < 0)) used += Math.abs(st.lf[i]);
+  const room = Math.log(rate) - used;
+  if (room <= 0) lf = 0, clamped = 2;
+  else if (Math.abs(lf) > room) lf = lf < 0 ? -room : room, clamped = 2;
+  st.t[st.n % 256] = t, st.lf[st.n % 256] = lf, st.n++;
+  return [lf, clamped];
 }
 
 async function parity() {
@@ -152,6 +180,25 @@ async function parity() {
     want.push(nav.onTargetPlane({ yaw: y, pitch: p, distance: 7000, target: t }, o, rd));
   }
   for (const px of [-300, -120, -53, -1, 0, 0.37, 40, 100, 120, 800]) { ops.push(`w ${px}`); want.push(nav.wheelFactor({ deltaY: px, deltaMode: 0 })); }
+  // NAVFEEL: the zoom step (docs/spec/navigation.md "Zoom step"): gl/nav.ts zoomStep when the lab exports it (ticket WEBNAV), else
+  // the spec's own arithmetic written here once; a sequence on one state (the per-second rate) each
+  const zoomStep = typeof nav.zoomStep === "function" ? (st, steps, kind, sp, mx, rate, t) => { const o = nav.zoomStep(st, steps, kind, sp, mx, rate, t); return [o.lf, o.clamped]; } : specZoomStep;
+  zoomFrom = typeof nav.zoomStep === "function" ? "gl/nav.ts zoomStep" : "the spec's formula (gl/nav.ts has no zoomStep yet)";
+  const seqs = [
+    Array.from({ length: 10 }, (_, i) => [1, 1, 1, 0.12, 3, i * 30]),         // 10 notches in 300 ms
+    Array.from({ length: 30 }, (_, i) => [3.7, 3, 1, 0.12, 3, i * 17]),       // a touchpad flick: the rate limit
+    Array.from({ length: 10 }, (_, i) => [-1, 1, 1, 0.12, 3, i * 100]),       // out
+    [[3, 1, 1, 0.12, 3, 0], [0.3, 2, 4, 0.12, 3, 5], [-0.5, 4, 0.1, 0.5, 2, 1200], [1, 5, 9, 0, 0, 2400]], // clamps of the settings
+  ];
+  for (const q of seqs) {
+    ops.push(`zs ${q.length} ${q.map((e) => e.join(" ")).join(" ")}`);
+    const st = { t: [], lf: [], n: 0 };
+    want.push(q.map(([steps, kind, sp, mx, rate, t]) => zoomStep(st, steps, kind, sp, mx, rate, t)));
+  }
+  for (const [dp, f, dm, ds] of [[300, 0.9, 400, 100], [50, 0.9, 400, 100], [500, 0.9, 400, 100], [300, 1.1, 400, 100], [300, 0.9, 0, 100], [399, 0.5, 400, 25]]) {
+    ops.push(`zd ${dp} ${f} ${dm} ${ds}`);
+    want.push(f < 1 && dm > 0 && dp < dm ? Math.max(dp * (1 - f), ds) : 0);
+  }
   // cells of equal depth (two faces' cells along their common edge) are in the order the last bit of sin and cos gives them
   // (V8's fdlibm and the C library's differ by an ulp): within a depth (1e-9) they are compared as a set, by direction and place; the
   // order by depth is checked on the C side alone (no cell nearer the viewer before a farther one)
@@ -174,8 +221,9 @@ async function parity() {
     groups.set(k, g);
   });
   const NAME = { o: "orientation (26 directions)", l: "label (26 directions)", a: "cameraAxes", c: "cells (polygons, directions, depths, order)", h: "hit (80 x 80 points each)",
-    t: "startTurn (the shortest way)", k: "turnAt (smoothstep)", ob: "orbitAbout (nav.ts)", z: "zoomAt (nav.ts)", p: "onTargetPlane (nav.ts)", w: "wheelFactor (nav.ts)" };
-  for (const [k, g] of groups) check(`parity: viewcube.c = ${k === "ob" || k === "z" || k === "p" || k === "w" ? "gl/nav.ts" : "viewcube.ts"} ${NAME[k]}, ${g.n} inputs`, g.bad.length === 0, g.bad.slice(0, 3).join(" | "));
+    t: "startTurn (the shortest way)", k: "turnAt (smoothstep)", ob: "orbitAbout (nav.ts)", z: "zoomAt (nav.ts)", p: "onTargetPlane (nav.ts)", w: "wheelFactor (nav.ts)",
+    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: "the zoom's dolly step (the spec)" };
+  for (const [k, g] of groups) check(`parity: viewcube.c = ${k === "ob" || k === "z" || k === "p" || k === "w" ? "gl/nav.ts" : k === "zs" || k === "zd" ? "the zoom step" : "viewcube.ts"} ${NAME[k]}, ${g.n} inputs`, g.bad.length === 0, g.bad.slice(0, 3).join(" | "));
   // the Rust references' own tests (viewcube.rs), value for value
   const close = (a, b) => Math.abs(a - b) < 1e-3;
   const o = (d) => JSON.parse(execFileSync(join(tmp, "vc"), { input: `o ${d.join(" ")}\n`, encoding: "utf8" }));

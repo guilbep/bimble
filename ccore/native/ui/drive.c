@@ -48,6 +48,12 @@
  *   fit_far | expect_fit_left n                     NUI4: the far link left out of the fit fitted alone / links left out
  *   expect_origin_near <link>                         WINAPP: that link within 1 km of the scene origin (its f32 steps fine)
  *   log_pick                                        NUI4: "drive: pick <id> <link> quick <n>" (the quick picks so far)
+ *   NAVFEEL (test/native_feel_test.mjs; with --display-hz, timeline.csv):
+ *   feel_drag cube dx dy dz | ring N | orbit fx fy | pan fx fy, then ddx ddy ms hz [run_ms rest_ms]   a drag whose events come
+ *                                                   at a device's rate and own times (pushed when due, also during the display's
+ *                                                   wait); with run_ms rest_ms the hand rests (button held) after each run
+ *   feel_wheel fx fy n every_ms [dy] | wait_gen     n wheel events there / until every scheduled event is pushed
+ *   print_cam [tag]                                 "drive: cam tag tx ty tz yaw pitch dist ortho_h" (17 digits)
  *   quit
  * Out: <dir>/frames.csv (t_ms, kind, frame_ms, ui_ms, triangles, draws), inputs.csv (t_ms, what,
  * app_ms: event -> the frame's UI and core work done, frame_ms: event -> that frame's GPU fence),
@@ -215,6 +221,72 @@ static int fitted_now(App *a) { /* the camera is where Fit all puts it (target a
     for (int i = 0; i < 3; i++) dt = fmax(dt, fabs(fit.target[i] - keep.target[i]));
     return dt <= 1e-3 * fmax(1, fit.dist) && fabs(fit.dist - keep.dist) <= 1e-6 * fit.dist;
 }
+/* NAVFEEL: a device's events scheduled at their own times (feel.c's generator: pushed when due, even during the simulated
+ * display's wait, stamped with their time) */
+static void gen_mouse(App *a, double t, Uint32 type, float x, float y, int button, float wheel) {
+    SDL_Event e;
+    memset(&e, 0, sizeof e);
+    e.type = type;
+    SDL_WindowID wid = SDL_GetWindowID(a->win);
+    if (type == SDL_EVENT_MOUSE_MOTION) e.motion.windowID = wid, e.motion.x = x, e.motion.y = y, e.motion.state = SDL_BUTTON_LMASK;
+    else if (type == SDL_EVENT_MOUSE_WHEEL) e.wheel.windowID = wid, e.wheel.y = wheel, e.wheel.mouse_x = x, e.wheel.mouse_y = y, e.wheel.integer_y = (int)wheel;
+    else e.button.windowID = wid, e.button.button = (Uint8)button, e.button.x = x, e.button.y = y, e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN, e.button.clicks = 1;
+    feel_gen_add(t, &e);
+}
+static int feel_step(App *a, const char *op, const char *arg, double now) {
+    char what[300];
+    if (!strcmp(op, "feel_drag")) { /* feel_drag cube dx dy dz | ring N | orbit fx fy | pan fx fy, then ddx ddy ms hz: a held drag by
+                                     * (ddx, ddy) logical px over ms, a motion event every 1000/hz ms (a device's rate) */
+        char kind[16] = "";
+        float x = 0, y = 0, ddx = 0, ddy = 0, fx = 0, fy = 0;
+        double ms = 1000, hz = 125, run_ms = 0, rest_ms = 0; /* run_ms rest_ms: the hand rests rest_ms after each run_ms of motion */
+        int d[3] = {0, 0, 0}, ok = 0;
+        sscanf(arg, "%15s", kind);
+        const char *r = arg + strlen(kind);
+        if (!strcmp(kind, "cube")) ok = sscanf(r, "%d %d %d %f %f %lf %lf %lf %lf", &d[0], &d[1], &d[2], &ddx, &ddy, &ms, &hz, &run_ms, &rest_ms) >= 6 && nav_cube_cell(a, d, &x, &y);
+        else if (!strcmp(kind, "ring")) {
+            char L = 0;
+            const char *c = NULL;
+            ok = sscanf(r, " %c %f %f %lf %lf %lf %lf", &L, &ddx, &ddy, &ms, &hz, &run_ms, &rest_ms) >= 4 && (c = strchr("NESW", L)) && nav_letter_at(a, (int)(c - "NESW"), &x, &y);
+        } else if (!strcmp(kind, "orbit") || !strcmp(kind, "pan")) ok = sscanf(r, "%f %f %f %f %lf %lf %lf %lf", &fx, &fy, &ddx, &ddy, &ms, &hz, &run_ms, &rest_ms) >= 5, vxy(a, fx, fy, &x, &y);
+        if (!ok || !(hz > 0) || !(ms > 0)) { snprintf(what, sizeof what, "feel_drag %s: not understood or not shown", arg); expect(a, 0, what); return 1; }
+        int btn = !strcmp(kind, "pan") ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+        double t = now + 5, every = 1000.0 / hz;
+        cam_before = a->cam, sel_before = a->selected, picks_before = a->npick_asked;
+        feel_gen_reset();
+        gen_mouse(a, t, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
+        gen_mouse(a, t + 0.5, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, btn, 0);
+        int n = (int)ceil(ms / every);
+        double shift = 0; /* the rests so far: the hand holds the button still */
+        for (int i = 1; i <= n; i++) {
+            double k = (double)i / n;
+            if (run_ms > 0 && rest_ms > 0 && i > 1 && fmod((i - 1) * every, run_ms) + every > run_ms && fmod((i - 1) * every, run_ms) <= run_ms) shift += rest_ms;
+            gen_mouse(a, t + 0.5 + i * every + shift, SDL_EVENT_MOUSE_MOTION, x + (float)(ddx * a->scale * k), y + (float)(ddy * a->scale * k), 0, 0);
+        }
+        gen_mouse(a, t + 1 + n * every + shift, SDL_EVENT_MOUSE_BUTTON_UP, x + ddx * a->scale, y + ddy * a->scale, btn, 0);
+        fprintf(stderr, "drive: feel_drag %s from (%.1f, %.1f): %d moves at %.0f Hz over %.0f ms\n", kind, x, y, n, hz, ms);
+        return 1;
+    }
+    if (!strcmp(op, "feel_wheel")) { /* feel_wheel fx fy n every_ms [dy]: n wheel events there */
+        float fx = 0.5f, fy = 0.5f, x, y, dy = 1;
+        int n = 1;
+        double every = 100;
+        sscanf(arg, "%f %f %d %lf %f", &fx, &fy, &n, &every, &dy);
+        vxy(a, fx, fy, &x, &y);
+        feel_gen_reset();
+        gen_mouse(a, now + 1, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
+        for (int i = 0; i < n && i < 4000; i++) gen_mouse(a, now + 5 + i * every, SDL_EVENT_MOUSE_WHEEL, x, y, 0, dy);
+        return 1;
+    }
+    if (!strcmp(op, "wait_gen")) return feel_gen_left() == 0 ? 1 : 0;
+    if (!strcmp(op, "print_cam")) { /* the camera's exact numbers (two runs compared by the test) */
+        fprintf(stderr, "drive: cam %s %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", arg[0] ? arg : "-", a->cam.target[0], a->cam.target[1], a->cam.target[2], a->cam.yaw, a->cam.pitch,
+                a->cam.dist, a->cam.ortho_h);
+        return 1;
+    }
+    return -1;
+}
+
 /* 1 when op is one of these steps; nav_done: the step is done */
 static int nav_step(App *a, const char *op, const char *arg, double now) {
     char what[400];
@@ -222,8 +294,10 @@ static int nav_step(App *a, const char *op, const char *arg, double now) {
     float x, y, fx, fy, fx1, fy1, ddx = 0, ddy = 0;
     double ms = 0;
     nav_done = 1;
+    { int r = feel_step(a, op, arg, now); if (r >= 0) { nav_done = r; return 1; } }
     if (!strcmp(op, "cam")) {
         double yaw, pitch;
+        feel_cam_taken(a);
         if (sscanf(arg, "%lf %lf", &yaw, &pitch) == 2) a->cam.yaw = yaw + a->north, a->cam.pitch = pitch, a->anim_on = 0, a->dirty = 1;
         return 1;
     }
@@ -467,7 +541,7 @@ static int nav_step(App *a, const char *op, const char *arg, double now) {
             nav_phase = 1, nav_t = now;
             return 1;
         }
-        if (now - nav_t < 100) return 1;
+        if (now - nav_t < 100 || feel_smoothing()) return 1; /* NAVFEEL: an eased zoom at its end */
         nv_cam_eye(&a->cam, e);
         double m = sqrt((e[0] - e0[0]) * (e[0] - e0[0]) + (e[1] - e0[1]) * (e[1] - e0[1]) + (e[2] - e0[2]) * (e[2] - e0[2]));
         snprintf(what, sizeof what, "a notch over the sky moved the camera %.0f mm (the last pivot's depth %.0f mm: at most 12 %% of its ray's length)", m, dep);
@@ -511,7 +585,7 @@ static int nav_step(App *a, const char *op, const char *arg, double now) {
             if (sent >= nn) nav_phase = 2, nav_t = now;
             return 1;
         }
-        if (now - nav_t < 100) return 1;
+        if (now - nav_t < 100 || feel_smoothing()) return 1; /* NAVFEEL: an eased zoom at its end */
         nv_cam_eye(&a->cam, e);
         double d1 = sqrt((e[0] - nav_world[0]) * (e[0] - nav_world[0]) + (e[1] - nav_world[1]) * (e[1] - nav_world[1]) + (e[2] - nav_world[2]) * (e[2] - nav_world[2]));
         snprintf(what, sizeof what, "zoom_flick %d x %.2f in %.0f ms: the distance to the point under the pointer %.0f -> %.0f mm, x%.3f (bounds %.3f .. %.3f; %d events, %d clamped or rate-limited)",
@@ -574,7 +648,7 @@ static int nav_step(App *a, const char *op, const char *arg, double now) {
             return 1;
         }
         if (wheel && nav_phase == 1) nav_phase = 2, nav_t = now;
-        if (nav_phase == 2 && now - nav_t > 60) {
+        if (nav_phase == 2 && now - nav_t > 60 && !feel_smoothing()) { /* NAVFEEL: every eased frame measured, to the end */
             double turned = fabs(remainder(a->cam.yaw - cam_before.yaw, 2 * NV_PI)) + fabs(a->cam.pitch - cam_before.pitch);
             if (pinch) snprintf(what, sizeof what, "pinch x%.2f at (%.0f, %.0f): the world point under the pointer stayed under it (at most %.2f px off; distance %.0f mm)", psc, nav_x0, nav_y0, nav_dev, a->cam.dist);
             else if (wheel) snprintf(what, sizeof what, "wheel %d at (%.0f, %.0f): the world point under the cursor stayed under it (at most %.2f px off; distance %.0f mm)", n, nav_x0, nav_y0, nav_dev, a->cam.dist);
@@ -1016,7 +1090,13 @@ static int run_step(App *a, Step *s, double now) {
     return 1;
 }
 
+/* NAVFEEL: the scheduled events due by now (a device's own times), from anywhere (the simulated display's wait too) */
+void drive_pump(App *a, double now) {
+    if (a->steps) feel_gen_pump(a, now, app_sdl_base());
+}
+
 void drive_step(App *a, double now) {
+    drive_pump(a, now);
     while (a->steps && a->step_i < a->nsteps && !a->quit) {
         Step *s = &a->steps[a->step_i];
         if (step_t0 < 0) step_t0 = now, last_ev = 0;

@@ -415,8 +415,9 @@ static void set_opt(App *a, const char *key, const char *json) {
 /* NUI4: the native app's settings that differ from the defaults (native.json: only what the user set), each with its default
  * and "Reset to default" */
 static const struct { const char *key, *dflt; } NDEF[] = {
-    {"anim_ms", "300"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"input_quiet_ms", "200"}, {"loaders", "4"}, {"lod", "true"},
-    {"moving_fps", "60"}, {"moving_proxies", "true"}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
+    {"anim_ms", "300"}, {"budget_window", "6"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"input_quiet_ms", "200"}, {"loaders", "4"}, {"lod", "true"},
+    {"moving_fps", "60"}, {"moving_proxies", "true"}, {"nav_cadence", "true"}, {"nav_hold_ms", "150"}, {"nav_inertia_ms", "0"}, {"nav_late_input", "true"}, {"nav_smoothing_ms", "100"},
+    {"present_mode", "\"mailbox\""}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
     {"pick_quick", "true"}, {"renderer_path", "\"tiles\""}, {"section_cull", "true"}, {"session_log", "true"}, {"shell_mode", "\"off\""}, {"still_ramp", "true"},
     {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"zoom\""}, {"zoom_speed", "1"}, {"zoom_step_max", "0.12"}, {"zoom_rate_max", "3"},
 };
@@ -462,6 +463,20 @@ void optimisations_ui(App *a) {
             char q[32];
             snprintf(q, sizeof q, "%.3g", zs);
             nset_set("zoom_speed", q, 0);
+        }
+        { /* NAVFEEL: the wheel's easing and a drag's inertia (docs/spec/navigation.md "Motion"), 0 off */
+            static const char *const NK[2] = {"nav_smoothing_ms", "nav_inertia_ms"}, *const NL[2] = {"native.nav.smoothing", "native.nav.inertia"};
+            static const float ND[2] = {100, 0};
+            for (int k = 0; k < 2; k++) {
+                int ms = (int)nset_num(NK[k], ND[k]);
+                igSetNextItemWidth(200 * s);
+                igSliderInt(T(a, NL[k]), &ms, 0, 500, "%d ms", 0);
+                if (igIsItemDeactivatedAfterEdit()) {
+                    char q[16];
+                    snprintf(q, sizeof q, "%d", ms);
+                    nset_set(NK[k], q, 0);
+                }
+            }
         }
         const char *wm = nset_get("wheel_mode");
         static const char *const WM[] = {"\"zoom\"", "\"pan\"", "\"auto\""}, *const WK[] = {"native.nav.wheelZoom", "native.nav.wheelPan", "native.nav.wheelAuto"};
@@ -606,9 +621,11 @@ void perf_report(App *a, Buf *b) {
      * display (vsync presents at its rate: the frames as vblanks missed) */
     snprintf(t, sizeof t, "power: %s\n", a->power[0] ? a->power : "unknown"), buf_puts(b, t);
     if (a->refresh_hz > 0)
-        snprintf(t, sizeof t, "display: %.2f Hz, vsync; vblanks missed while moving %llu of %llu presents\n", a->refresh_hz, (unsigned long long)a->missed_vbl,
+        snprintf(t, sizeof t, "display: %.2f Hz, %s; vblanks missed while moving %llu of %llu presents\n", a->refresh_hz,
+                 a->sim_hz > 0 ? "simulated (offscreen)" : a->mailbox ? "mailbox" : "vsync", (unsigned long long)a->missed_vbl,
                  (unsigned long long)(a->presents_moving + a->missed_vbl)), buf_puts(b, t);
     else buf_puts(b, "display: offscreen (no vsync)\n");
+    feel_report(a, b); /* NAVFEEL: the Navigation block (each gesture: its cadence, vblanks missed, input -> present) */
     buf_puts(b, "frame time (draw to pixels: record to the GPU's fence), last 2048 frames:\n");
     fline(b, "  moving:    ", stats(a->ring_move, a->nmove, 0));
     fline(b, "  3D still:  ", stats(a->ring_still, a->nstill, 0));

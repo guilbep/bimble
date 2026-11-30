@@ -45,6 +45,7 @@
 
 double app_now(void) { return nv_now_ms(); }
 static double sdl_base; /* app_now() - SDL ticks: an event's own time on our clock */
+double app_sdl_base(void) { return sdl_base; }
 
 /* NUI4: the main thread's blocked intervals (a fence, the swapchain, asleep waiting for events), the last 32: an input's wait
  * before its frame is split by them (InQueue) */
@@ -170,6 +171,7 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
         if (getenv("BIMBLE_DEBUG_TOOLS")) fprintf(stderr, "press at %.0f %.0f: ui %d, in view %d, box %d, measure %d\n", x, y, ui_wants_mouse, in_view(a, x, y), a->box_on, a->measure_on);
         if (ui_wants_mouse || !in_view(a, x, y)) break;
         a->ctx_menu = 0;
+        feel_stop(a), feel_zoom_flush(a); /* NAVFEEL: a press stops a throw and ends an eased zoom (at its exact end) */
         /* NAVCUBE: the view cube, Home and Fit all take their presses (the lab's own canvas over the view: no pick, no orbit) */
         if (nav_press(a, x, y, ev->button.button)) { input_start(a, ev, "view cube"); break; }
         if (a->box_on && ev->button.button == SDL_BUTTON_LEFT && !a->measure_on && tool_box_input(a, "box_press", x, y)) {
@@ -193,8 +195,13 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
         input_start(a, ev, "press");
         break;
     }
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (nav_release(a, ev->button.x, ev->button.y)) { input_start(a, ev, "view cube"); break; }
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        int cube_moved = a->cube_drag && a->cube_moved;
+        if (nav_release(a, ev->button.x, ev->button.y)) {
+            input_start(a, ev, "view cube");
+            if (cube_moved) feel_release(a), a->last_move = a->moving ? app_now() : a->last_move; /* NAVFEEL: the hold counts from the release */
+            break;
+        }
         if (a->box_drag) {
             tool_box_input(a, "box_release", ev->button.x, ev->button.y);
             a->box_drag = 0, a->vis_dirty = 1;
@@ -211,16 +218,25 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
             app_pick_at(a, ev->button.x, ev->button.y);
             a->ctx_menu = 1, a->ctx_x = ev->button.x, a->ctx_y = ev->button.y;
         }
-        if (a->drag && a->drag_moved) a->dirty = 1; /* the pivot's marker goes */
+        if (a->drag && a->drag_moved) {
+            a->dirty = 1; /* the pivot's marker goes */
+            if (!a->walk_on) feel_release(a); /* NAVFEEL: inertia (nav_inertia_ms, off by default) */
+            if (a->moving) a->last_move = app_now(); /* NAVFEEL: the gesture ends at the release + nav_hold_ms */
+        }
         a->drag = 0;
         break;
+    }
     case SDL_EVENT_MOUSE_MOTION:
         a->mouse_x = ev->motion.x, a->mouse_y = ev->motion.y;
-        if (nav_motion(a, ev->motion.x, ev->motion.y)) { input_start(a, ev, "view cube drag"); break; }
+        if (nav_motion(a, ev->motion.x, ev->motion.y)) {
+            input_start(a, ev, "view cube drag");
+            if (a->cube_drag && a->cube_moved) feel_move(a, FG_CUBE);
+            break;
+        }
         if (a->box_drag) {
             input_start(a, ev, "box drag");
             tool_box_input(a, "box_move", ev->motion.x, ev->motion.y);
-            a->moving = 1, a->last_move = app_now();
+            a->moving = 1, a->last_move = app_now(), feel_move(a, FG_BOX);
             break;
         }
         if (!a->drag) {
@@ -238,10 +254,13 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
         if (a->walk_on && a->drag == 1 && !a->drag_pan && !a->view_name[0]) { /* NAVCUBE: walk mode looks from the eye */
             nav_walk_look(a, ev->motion.x - a->lx, ev->motion.y - a->ly);
             a->lx = ev->motion.x, a->ly = ev->motion.y;
+            feel_move(a, FG_LOOK);
             break;
         }
         /* a plan or a section has no orbit: any drag pans (ADR 0021); an orthographic 3D view orbits, as the lab's */
         nav_drag(a, ev->motion.x - a->lx, ev->motion.y - a->ly, a->drag_pan || a->view_name[0]);
+        feel_drag_sample(a, ev->motion.x - a->lx, ev->motion.y - a->ly, a->drag_pan || a->view_name[0] ? 2 : 1);
+        feel_move(a, a->drag_pan || a->view_name[0] ? FG_PAN : FG_ORBIT);
         a->lx = ev->motion.x, a->ly = ev->motion.y;
         a->moving = 1, a->last_move = app_now(), a->dirty = 1;
         break;
@@ -249,15 +268,17 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
         float mx = ev->wheel.mouse_x, my = ev->wheel.mouse_y;
         if (ui_wants_mouse || !in_view(a, mx, my)) break;
         input_start(a, ev, "wheel");
+        feel_stop(a);
         desk_wheel(a, &ev->wheel, mx, my);
-        a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+        a->moving = 1, a->last_move = app_now(), a->dirty = 1, feel_move(a, FG_ZOOM);
         break;
     }
     case SDL_EVENT_PINCH_UPDATE: /* NUI3: a touchpad's pinch zooms */
         if (ui_wants_mouse) break;
         input_start(a, ev, "pinch");
+        feel_stop(a);
         desk_pinch(a, ev->pinch.scale);
-        a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+        a->moving = 1, a->last_move = app_now(), a->dirty = 1, feel_move(a, FG_ZOOM);
         break;
     case SDL_EVENT_DROP_FILE: /* NUI3: a file or folder dropped on the window */
         desk_drop(a, ev->drop.data);
@@ -613,6 +634,28 @@ static void probe_read(App *a) {
     a->probe_ok = 1;
 }
 
+/* the events waiting: the UI's backend, then the view; 1 when there were some. NAVFEEL nav_late_input: called again by the
+ * frame after the swapchain's wait, so the camera is the latest input's, not the one before the wait */
+static int app_pump(App *a) {
+    SDL_Event ev;
+    int had = 0;
+    while (SDL_PollEvent(&ev)) {
+        had = 1;
+        if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
+        double th = app_now();
+        nui_backend_event(&ev);
+        ImGuiIO *io = igGetIO_Nil();
+        view_input(a, &ev, io->WantCaptureMouse && !a->drag && ev.type != SDL_EVENT_MOUSE_BUTTON_UP);
+        if (a->input_t && a->in_q.t_poll >= th) a->in_q.handler += app_now() - th; /* NUI4: the event's own handler */
+        if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+            /* the sizes come from the next swapchain texture (app_target), not from the event */
+            slog("window event %u: %d x %d", (unsigned)ev.type, (int)ev.window.data1, (int)ev.window.data2);
+            a->dirty = 1;
+        }
+    }
+    return had;
+}
+
 static void frame(App *a) {
     double t0 = app_now();
     if (a->input_t && !a->in_q.t_frame) a->in_q.t_frame = t0; /* NUI4: the input's frame started */
@@ -623,8 +666,7 @@ static void frame(App *a) {
     core_refresh(a);
     if (a->screen_kind == SCR_MAIN) {
         a->measure_on = jb(action_row(a, "measure"), "pressed");
-        anim_tick(a); /* NUI4 */
-        nav_walk_tick(a); /* NAVCUBE: walk mode's held keys */
+        if (!feel_late()) anim_tick(a), nav_walk_tick(a), feel_tick(a); /* NUI4, NAVCUBE (walk mode's held keys); NAVFEEL: after the wait */
         scene_tick(a);
     }
     /* NUI2: the target of THIS frame first (the swapchain's texture: on Wayland with fractional scaling or a tiling
@@ -636,10 +678,13 @@ static void frame(App *a) {
     if (!cmd) { fprintf(stderr, "bimble: no command buffer: %s\n", SDL_GetError()); slog("no command buffer: %s", SDL_GetError()); a->quit = 1; return; }
     SDL_GPUTexture *sw = NULL;
     Uint32 sw_w = 0, sw_h = 0;
+    double acq_wait = 0;
     if (!a->offscreen) {
         double ta = app_now();
+        if (a->mailbox) feel_pace(a); /* NAVFEEL: mailbox never waits for the display: one frame a period */
         int got = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, a->win, &sw, &sw_w, &sw_h);
         blk_add(BLK_ACQUIRE, ta, app_now());
+        acq_wait = app_now() - ta, feel_acquired(a, ta, app_now());
         if (sw) slog_present(a, app_now()); /* NUI4: missed vblanks */
         if (!got) {
             static int said;
@@ -652,10 +697,21 @@ static void frame(App *a) {
             return;
         }
     } else {
+        if (a->sim_hz > 0) { /* NAVFEEL --display-hz: the simulated swapchain's acquire (vsync) */
+            double ta = app_now();
+            acq_wait = feel_sim_acquire(a);
+            blk_add(BLK_ACQUIRE, ta, app_now());
+            slog_present(a, app_now());
+        }
         if (a->resize_wait && !--a->resize_wait) a->swap_w = a->resize_w, a->swap_h = a->resize_h; /* the window first, the target a frame later */
         sw_w = a->swap_w ? a->swap_w : a->pw, sw_h = a->swap_h ? a->swap_h : a->ph;
     }
     if (app_target(a, sw_w, sw_h) != 0) { SDL_SubmitGPUCommandBuffer(cmd); a->quit = 1; return; }
+    if (feel_late()) { /* NAVFEEL: the input that came during the wait, then the camera's moves sampled now (late latching) */
+        app_pump(a);
+        if (a->screen_kind == SCR_MAIN) anim_tick(a), nav_walk_tick(a), feel_tick(a);
+    }
+    app_fence_peek(a);
     double t_acq = app_now();
     a->st_acquire = t_acq - t_logic;
     float s = a->scale, W = (float)a->lw, H = (float)a->lh;
@@ -717,7 +773,8 @@ static void frame(App *a) {
         shell_status(a);
     }
     dialogs(a);
-    if (a->moving && app_now() - a->last_move > 150) a->moving = 0, a->dirty = 1; /* still: the whole picture again */
+    if (feel_still_due(a, app_now())) a->moving = 0, a->dirty = 1; /* still: the whole picture again (NAVFEEL: not while the gesture holds) */
+    app_fence_peek(a);
     double t_ui = app_now();
     a->st_ui = t_ui - t_acq;
     a->ui_ms = t_ui - t0;
@@ -765,6 +822,7 @@ static void frame(App *a) {
     uint64_t tris3d = drew3d ? nv_render_get_stats(a->r).tris : 0;
     /* NAVCUBE: the depth under the pointer (not in a frame of the UI alone that is submitted without its fence below) */
     int probe = !(a->pend.f && !drew3d && a->pace_tiles && !SDL_QueryGPUFence(a->dev, a->pend.f)) ? probe_record(a, cmd, drew3d) : (drew3d ? (a->last3d_cam = a->cam, n3d++, 0) : 0);
+    app_fence_peek(a);
     double t_rec = app_now();
     a->st_rec3d = t_rec - t_ui;
     ImVec4 bgc = col4(C_CREAM);
@@ -773,6 +831,7 @@ static void frame(App *a) {
         SDL_GPUBlitInfo vb = {.source = {.texture = nv_render_color(a->r), .w = a->vpw, .h = a->vph}, .destination = {.texture = a->screen, .w = a->pw, .h = a->ph}, .load_op = SDL_GPU_LOADOP_DONT_CARE, .filter = SDL_GPU_FILTER_NEAREST};
         if (nv_render_color(a->r) && a->vpw && a->vph) SDL_BlitGPUTexture(cmd, &vb);
     } else nui_backend_render(cmd, a->screen, 1, clear);
+    app_fence_peek(a);
     double t_recui = app_now();
     a->st_recui = t_recui - t_rec;
     if (sw) { /* the picture and the swapchain have one size (app_target) */
@@ -785,6 +844,7 @@ static void frame(App *a) {
      * finished at the next frame. 1: each frame waits for its own fence (the truth test always: it compares this frame). */
     if (a->pend.f && !drew3d && a->pace_tiles && !SDL_QueryGPUFence(a->dev, a->pend.f)) { /* NUI3: a frame of the UI alone does not wait */
         SDL_SubmitGPUCommandBuffer(cmd);                                                    /* for the 3D frame on the GPU */
+        { Pend ui = {0}; ui.t0 = t0, ui.t_submit = app_now(), ui.input_t = a->input_t; feel_pend(a, &ui, 0, acq_wait); feel_frame_done(a, &ui, app_now()); }
         if (a->offscreen && a->resize_script && a->frames % 3 == 2) app_resize_step(a);
         a->frames++;
         return;
@@ -795,9 +855,10 @@ static void frame(App *a) {
     double fw = 0;
     if (a->pend.f) {
         double tw = app_now();
+        app_fence_peek(a);
         wait_fence(a, a->pend.f), SDL_ReleaseGPUFence(a->dev, a->pend.f), a->pend.f = NULL;
         fw = app_now() - tw;
-        frame_done(a, &a->pend, app_now());
+        frame_done(a, &a->pend, a->pend.t_seen ? a->pend.t_seen : app_now());
     }
     double t_sub = app_now();
     Pend cur = {SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), drew3d, pick && drew3d, a->moving, t_ui, t_recui, a->input_t, "", a->pick_add};
@@ -807,6 +868,7 @@ static void frame(App *a) {
     snprintf(cur.input_what, sizeof cur.input_what, "%s", a->input_what);
     memcpy(cur.st, st_now, sizeof cur.st);
     cur.t0 = a->in_q.t_frame ? a->in_q.t_frame : t0, cur.t_submit = t_sub, cur.fence_wait = fw, cur.iq = a->in_q, cur.tris = tris3d;
+    feel_pend(a, &cur, drew3d, acq_wait); /* NAVFEEL */
     a->input_t = 0;
     memset(&a->in_q, 0, sizeof a->in_q);
     if (a->in_flight > 1 && !a->truth && cur.f && !a->quit) a->pend = cur;
@@ -839,7 +901,9 @@ static void frame_done(App *a, Pend *p, double t1) {
      * frame fits, and shrinks back when there is room; still frames are always whole. The rate with frames in flight. */
     double cost = a->frame_ms; /* the frame's own time (with frames in flight it includes the next frame's recording: the safe side);
                                 * not the interval between frames, which waits for the input */
-    if (drew3d && p->moving && a->adaptive && a->moving_fps > 0) {
+    /* NAVFEEL budget_window (6): decided every N moving frames on the GPU's own time, with hysteresis (feel.c); 1: below */
+    int fb = feel_budget(a, p, t1, drew3d ? nv_render_get_stats(a->r).tris : 0);
+    if (!fb && drew3d && p->moving && a->adaptive && a->moving_fps > 0) {
         double target = 1000.0 / a->moving_fps;
         if (cost > target * 0.75 && a->cut_live < 16) a->cut_live = a->cut_live < 1 ? 1 : a->cut_live * 1.5f; /* NUI2: 0.6 -> 0.75 and 0.25 -> 0.45: nearer the target, more detail while moving */
         else if (cost < target * 0.45 && a->cut_live > a->moving_cut) a->cut_live = a->cut_live / 1.5f < a->moving_cut ? a->moving_cut : a->cut_live / 1.5f;
@@ -853,7 +917,7 @@ static void frame_done(App *a, Pend *p, double t1) {
         }
         a->truth_missing = a->truth && a->use_tiles ? truth_compare(a) : -1;
         if (a->correct_mode && !a->truth) correct_check(a, t1);
-        if (p->moving && a->adaptive && a->moving_fps > 0 && a->use_tiles) { /* the moving budget's triangles (the walker's) */
+        if (!fb && p->moving && a->adaptive && a->moving_fps > 0 && a->use_tiles) { /* the moving budget's triangles (the walker's) */
             double target = 1000.0 / a->moving_fps;
             uint64_t drawn = nv_render_get_stats(a->r).tris;
             if (cost > target * 0.75) a->tri_live = drawn * 7 / 10 > 500000 ? drawn * 7 / 10 : 500000;
@@ -895,6 +959,7 @@ static void frame_done(App *a, Pend *p, double t1) {
         app_input_done(a, t1);
         a->input_t = keep, a->t_ui_done = keep_ui, snprintf(a->input_what, sizeof a->input_what, "%s", kw);
     }
+    feel_frame_done(a, p, t1); /* NAVFEEL: the gesture's numbers, the timeline */
     drive_frame(a, t1, drew3d);
     slog_frame(a, t1, drew3d, drew3d ? a->frame_ms : a->gpu_ms);
     { /* the notices (warnings, errors) and the first picture and completion, in the session log */
@@ -907,11 +972,17 @@ static void frame_done(App *a, Pend *p, double t1) {
     }
 }
 
+/* NAVFEEL: the frame in flight's fence looked at, without waiting, at the frame's stages: the time it is first seen passed is its
+ * end (it was the time the main thread next waited for it: a frame later with frames in flight; the moving budget and the
+ * input -> present counted that wait as the GPU's) */
+void app_fence_peek(App *a) {
+    if (a->pend.f && !a->pend.t_seen && SDL_QueryGPUFence(a->dev, a->pend.f)) a->pend.t_seen = app_now();
+}
 /* the frame in flight finished (before a shot, a script's expectation, the exit) */
 void app_finish_frame(App *a) {
     if (!a->pend.f) return;
     wait_fence(a, a->pend.f), SDL_ReleaseGPUFence(a->dev, a->pend.f), a->pend.f = NULL;
-    frame_done(a, &a->pend, app_now());
+    frame_done(a, &a->pend, a->pend.t_seen ? a->pend.t_seen : app_now());
 }
 
 void app_shot(App *a, const char *path) {
@@ -1024,6 +1095,8 @@ int main(int argc, char **argv) {
     a->moving_cut = 2, a->still_cut = 0, a->adaptive = 1, a->moving_fps = 30, a->gpu_budget = (uint64_t)768 << 20;
     a->draw_key = -1, a->links_synced = -1, a->truth_missing = -1;
     const char *model = NULL, *shot = NULL, *link_folder = NULL, *conf = NULL;
+    double sim_hz = 0;
+    int sim_images = 3, sim_mailbox = 0;
     int loaders = 4, loaders_given = 0, dark = 0, lang = -1; /* NUI3: 4 (2 before): a large project complete in about half the time (the A/B: the ticket's report) */
     for (int i = 1; i < argc; i++) {
         const char *x = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -1032,6 +1105,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(x, "--resize-script") && v) a->resize_script = (char *)v, i++;
         else if (!strcmp(x, "--set") && v) i++; /* after the settings are read (below) */
         else if (!strcmp(x, "--truth")) a->truth = 1;
+        else if (!strcmp(x, "--display-hz") && v) sim_hz = atof(v), i++; /* NAVFEEL: offscreen, a simulated display */
+        else if (!strcmp(x, "--display-images") && v) sim_images = atoi(v), i++;
+        else if (!strcmp(x, "--display-mailbox")) sim_mailbox = 1;
         else if (!strcmp(x, "--compare") && v) i++; /* compare.c */
         else if (!strcmp(x, "--size") && v) { if (sscanf(v, "%ux%u", &a->lw, &a->lh) != 2) usage(); i++; }
         else if (!strcmp(x, "--scale") && v) a->scale = (float)atof(v), i++;
@@ -1174,20 +1250,33 @@ int main(int argc, char **argv) {
         SDL_GetWindowSize(a->win, &lw, &lh);
         a->pw = (uint32_t)pw, a->ph = (uint32_t)ph, a->lw = (uint32_t)lw, a->lh = (uint32_t)lh;
         a->scale = 1; /* ImGui works in the window's logical px; the pixel density scales the frame (app_target) */
-        if (!SDL_SetGPUSwapchainParameters(a->dev, a->win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC)) { /* VSYNC is always there; else what is */
+        /* NAVFEEL present_mode (mailbox, the default when the window has it; vsync): FIFO keeps up to the swapchain's depth of
+         * finished frames waiting for the display (two refreshes of latency while the view moves, measured on the simulated
+         * display); mailbox shows the newest finished frame at the next vblank, without tearing; the frames are paced to the
+         * display's rate here (feel_pace) */
+        {
+            const char *pm = nset_get("present_mode");
+            int want_mb = !(pm && !strcmp(pm, "\"vsync\""));
+            if (want_mb && SDL_WindowSupportsGPUPresentMode(a->dev, a->win, SDL_GPU_PRESENTMODE_MAILBOX) &&
+                SDL_SetGPUSwapchainParameters(a->dev, a->win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX))
+                a->mailbox = 1;
+            slog("present_mode: %s%s", a->mailbox ? "mailbox" : "vsync", want_mb && !a->mailbox ? " (mailbox not offered by this window: vsync)" : "");
+        }
+        if (!a->mailbox && !SDL_SetGPUSwapchainParameters(a->dev, a->win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC)) { /* VSYNC is always there; else what is */
             slog("vsync refused: %s", SDL_GetError());
             if (!SDL_SetGPUSwapchainParameters(a->dev, a->win, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX))
                 slog("mailbox refused too: %s (the default present mode)", SDL_GetError());
         }
-        SDL_SetGPUAllowedFramesInFlight(a->dev, 2);
+        SDL_SetGPUAllowedFramesInFlight(a->dev, (Uint32)a->in_flight); /* NAVFEEL: frames_in_flight 1 is SDL's too */
         { /* NUI4: the display's rate (vsync presents at it: frames are counted in vblanks missed, not only in ms) */
             const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(a->win));
             a->refresh_hz = dm ? dm->refresh_rate : 0;
             slog("display: %s, %dx%d at %.2f Hz", SDL_GetDisplayName(SDL_GetDisplayForWindow(a->win)) ? SDL_GetDisplayName(SDL_GetDisplayForWindow(a->win)) : "?", dm ? dm->w : 0, dm ? dm->h : 0, a->refresh_hz);
         }
-        slog("present: %s (vsync: the swapchain's acquire waits for the display; the acquire is its own stage in frames.csv)",
-             SDL_WindowSupportsGPUPresentMode(a->dev, a->win, SDL_GPU_PRESENTMODE_VSYNC) ? "vsync" : "the driver's default");
+        slog("present: %s", a->mailbox ? "mailbox (the newest finished frame at each vblank; paced to the display's rate)"
+                                        : SDL_WindowSupportsGPUPresentMode(a->dev, a->win, SDL_GPU_PRESENTMODE_VSYNC) ? "vsync (the swapchain's acquire waits for the display; the acquire is its own stage in frames.csv)" : "the driver's default");
     }
+    if (a->offscreen && sim_hz > 0) feel_sim_init(a, sim_hz < 10 ? 10 : sim_hz > 500 ? 500 : sim_hz, sim_images, sim_mailbox), slog("display: simulated, %.0f Hz, %s, %d images", sim_hz, sim_mailbox ? "mailbox" : "FIFO (vsync)", sim_images);
     a->screen = NULL; /* app_target makes it at the first frame's size */
     char err[256];
     a->r = nv_render_new(a->dev, &a->ro, err, sizeof err);
@@ -1231,33 +1320,32 @@ int main(int argc, char **argv) {
     uint64_t n = 0;
     double complete_frame = 0;
     while (!a->quit) {
-        SDL_Event ev;
-        int had = 0;
-        if (a->pend.f && SDL_QueryGPUFence(a->dev, a->pend.f)) app_finish_frame(a); /* NUI3: a frame done is seen done at once */
+        app_fence_peek(a);
+        if (a->pend.f && a->pend.t_seen) app_finish_frame(a); /* NUI3: a frame done is seen done at once */
         drive_step(a, app_now());
-        while (SDL_PollEvent(&ev)) {
-            had = 1;
-            if (ev.type == SDL_EVENT_QUIT) a->quit = 1;
-            double th = app_now();
-            nui_backend_event(&ev);
-            ImGuiIO *io = igGetIO_Nil();
-            view_input(a, &ev, io->WantCaptureMouse && !a->drag && ev.type != SDL_EVENT_MOUSE_BUTTON_UP);
-            if (a->input_t && a->in_q.t_poll >= th) a->in_q.handler += app_now() - th; /* NUI4: the event's own handler */
-            if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || ev.type == SDL_EVENT_WINDOW_RESIZED || ev.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
-                /* the sizes come from the next swapchain texture (app_target), not from the event */
-                slog("window event %u: %d x %d", (unsigned)ev.type, (int)ev.window.data1, (int)ev.window.data2);
-                a->dirty = 1;
-            }
+        int had = app_pump(a);
+        /* NAVFEEL nav_cadence: while the camera's gesture runs, a frame only when something changed (the camera, the UI's
+         * input, a turn, the eased zoom, a throw) or the gesture ends (its still frame): no frame of the UI alone with the
+         * same picture taking a vblank between two moving frames (the owner's irregular 3D rate, ADR 0084 decision 40) */
+        if (feel_cadence() && a->moving && !had && !feel_need_frame(a, app_now())) {
+            double ts = app_now(), w = feel_wake_ms(a, ts);
+            if (a->pend.f && w > 2) w = 2;
+            if (!a->offscreen) SDL_WaitEventTimeout(NULL, (Sint32)ceil(w));
+            else drive_pump(a, ts), SDL_Delay(1);
+            blk_add(BLK_SLEEP, ts, app_now());
+            continue;
         }
         /* idle: wait for an event; loading (the open, a conversion, the loader): poll every few ms */
-        int busy = a->dirty || a->moving || a->anim_on || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f) || a->probe_pending || (a->walk_on && (a->walk_held || a->walk_v[0] || a->walk_v[1] || a->walk_v[2])); /* NAVCUBE: a depth read; walking */
+        int cad = feel_cadence(); /* NAVFEEL: a held drag without motion is no reason to draw */
+        int busy = a->dirty || (a->moving && !cad) || a->anim_on || a->pick_pending || (a->drag && !cad) || (a->box_drag && !cad) || (a->dirty_tiles && !a->pend.f) || a->probe_pending ||
+                   (a->walk_on && (a->walk_held || a->walk_v[0] || a->walk_v[1] || a->walk_v[2])) || feel_smoothing() || feel_inertia(); /* NAVCUBE: a depth read; walking */
         int loading = a->screen_kind == SCR_OPENING || nv_loader_busy(a->loader) || a->links_busy;
         if (!had && !busy && n > 2) {
             /* NUI4: a frame still on the GPU is looked at every 2 ms (its fence seen when it passes: its time, its pick), not
              * after a 100 ms sleep (the still frames' "frame ms" was the idle tick's) */
             double ts = app_now();
             if (!a->offscreen) SDL_WaitEventTimeout(NULL, a->pend.f || a->dirty_tiles ? 2 : loading ? 8 : 100);
-            else SDL_Delay(a->steps ? 1 : 4);
+            else drive_pump(a, ts), SDL_Delay(a->steps ? 1 : 4);
             blk_add(BLK_SLEEP, ts, app_now());
         }
         /* NUI3: nothing new while a 3D frame is on the GPU: no frame of the UI alone queued behind it (they flooded the
@@ -1282,6 +1370,7 @@ int main(int argc, char **argv) {
     }
     if (shot) frame(a), frame(a), app_shot(a, shot);
     app_finish_frame(a);
+    feel_tick(a), feel_close();
     drive_finish(a);
     uint64_t peak = 0, rss = app_rss(&peak);
     fprintf(stderr, "bimble: first picture %.0f ms, complete %.0f ms, %llu frames, memory %.0f MB (peak %.0f MB)\n",

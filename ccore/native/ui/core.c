@@ -316,6 +316,8 @@ static const char *const NATIVE_STRINGS[][3] = {
     {"native.nav.homeTip", "Vue 3D par défaut de tout ce qui est visible", "Default 3D view of everything visible"},
     {"native.nav.settings", "Navigation", "Navigation"},
     {"native.nav.zoomSpeed", "Vitesse du zoom", "Zoom speed"},
+    {"native.nav.smoothing", "Lissage de la molette (ms, 0 : aucun)", "Wheel smoothing (ms, 0: off)"},
+    {"native.nav.inertia", "Inertie après un glisser (ms, 0 : aucune)", "Inertia after a drag (ms, 0: off)"},
     {"native.nav.wheelZoom", "Le défilement zoome (Maj : déplace)", "Scrolling zooms (Shift: pans)"},
     {"native.nav.wheelPan", "Le pavé tactile déplace", "The touchpad pans"},
     {"native.nav.wheelAuto", "Auto (pavé : déplace, molette : zoome)", "Auto (touchpad pans, wheel zooms)"},
