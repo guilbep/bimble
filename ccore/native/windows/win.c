@@ -99,6 +99,18 @@ int win_mkdir(const char *path) {
     return ok ? 0 : -1;
 }
 
+int win_rename(const char *from, const char *to) {
+    wchar_t *a = wide(from), *b = wide(to);
+    int ok = 0;
+    for (int i = 0; a && b && i < 10 && !ok; i++) {
+        ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (!ok && GetLastError() != ERROR_SHARING_VIOLATION && GetLastError() != ERROR_ACCESS_DENIED) break;
+        if (!ok) Sleep(20);
+    }
+    free(a), free(b);
+    return ok ? 0 : -1;
+}
+
 void win_mkdirs(const char *p) {
     char d[4200];
     snprintf(d, sizeof d, "%s", p);

@@ -29,6 +29,7 @@
  *                                                   frame until they all show again ("drive: correct: ... ms")
  *   cube face|home|fit                              NUI4: a click on the view cube (the face nearest the eye), Home, Fit all
  *   fit_far | expect_fit_left n                     NUI4: the far link left out of the fit fitted alone / links left out
+ *   expect_origin_near <link>                         WINAPP: that link within 1 km of the scene origin (its f32 steps fine)
  *   log_pick                                        NUI4: "drive: pick <id> <link> quick <n>" (the quick picks so far)
  *   quit
  * Out: <dir>/frames.csv (t_ms, kind, frame_ms, ui_ms, triangles, draws), inputs.csv (t_ms, what,
@@ -216,6 +217,15 @@ static int run_step(App *a, Step *s, double now) {
         return 0;
     }
     if (!strcmp(op, "fit_far")) { fit_far_alone(a); return 1; } /* NUI4: the status line's click */
+    if (!strcmp(op, "expect_origin_near")) { /* WINAPP: expect_origin_near <link>: drawn within 1 km of the scene origin (f32) */
+        char w2[400];
+        double d = -1;
+        for (int i = 0; i < a->nlinks; i++)
+            if (!strcmp(a->links_s[i].name, arg)) d = sqrt(a->links_s[i].off[0] * a->links_s[i].off[0] + a->links_s[i].off[1] * a->links_s[i].off[1] + a->links_s[i].off[2] * a->links_s[i].off[2]);
+        snprintf(w2, sizeof w2, "link %s drawn within 1 km of the scene origin (got %.0f km: f32 steps of %.0f mm)", arg, d / 1e6, d / 16777216.0);
+        expect(a, d >= 0 && d < 1e6, w2);
+        return 1;
+    }
     if (!strcmp(op, "expect_fit_left")) { /* NUI4: expect_fit_left n: links left out of the last fit */
         char w2[400];
         const char *nm = "-";

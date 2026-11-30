@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/edge_inst.vert (no defines); sha1 eccfb773b5fbd182 common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from edge_inst.vert.h sha1 7b22541a747a21eb */
+/* native/build.sh shaders: native/shaders/edge_inst.vert (no defines); sha1 340d13a41302849d common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from edge_inst.vert.h sha1 389f1500ce58ed29 */
 {
 0x44,0x58,0x42,0x43,0x77,0x41,0x63,0xdd,0x22,0xe1,0x5b,0x45,0xa0,0x6c,0x9f,0xa5,
 0xeb,0x00,0xcc,0x45,0x01,0x00,0x00,0x00,0xe0,0x14,0x00,0x00,0x07,0x00,0x00,0x00,

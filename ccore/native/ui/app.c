@@ -111,6 +111,14 @@ void app_rss_split(uint64_t *anon, uint64_t *file) {
 void app_fit(App *a) {
     double lo[3], hi[3];
     if (!scene_box(a, lo, hi)) return;
+    { /* WINAPP: a group far from the scene origin (links alone): the origin goes there first (f32 near it, view3d.c) */
+        double c[3] = {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2};
+        if (a->origin_links && a->have_origin && !a->model_part && !a->model_ts && (fabs(c[0]) > 1e6 || fabs(c[1]) > 1e6 || fabs(c[2]) > 1e6)) {
+            for (int k = 0; k < 3; k++) c[k] = floor(c[k] + 0.5), lo[k] -= c[k], hi[k] -= c[k];
+            scene_origin_move(a, c);
+            anim_shift(c);
+        }
+    }
     a->fit_t = app_now(); /* NUI4: a link left out is said in the status line */
     if (a->fit_left) slog("fit: %d link%s far away not in the fit (%.0f km)", a->fit_left, a->fit_left > 1 ? "s" : "", a->fit_far_mm / 1e6);
     int ortho = a->cam.ortho;

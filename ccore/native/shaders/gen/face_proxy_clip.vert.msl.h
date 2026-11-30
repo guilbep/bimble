@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/face_proxy.vert -DCLIP; sha1 f5e7a276ebc8318b common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from face_proxy_clip.vert.h sha1 877f0f7fec16d239 */
+/* native/build.sh shaders: native/shaders/face_proxy.vert -DCLIP; sha1 fdc95db5bdd19f2e common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; from face_proxy_clip.vert.h sha1 77787c4ecbd13d43 */
 "#include <metal_stdlib>\n"
 "#include <simd/simd.h>\n"
 "\n"

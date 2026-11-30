@@ -160,6 +160,39 @@ NATIVE_APP=1 ccore/build.sh release                  # the bimble-ccore archive 
   `/Applications/bimble.app/Contents/MacOS/bimble --offscreen --preset orbit-zoom --out ~/bimble-run model.ifc`
   (`--set renderer_path=tiles`, `--truth`, `--compare` as on Linux).
 
+## 2d. Windows (`bimble.exe` and `bimble-ccore.exe`, ADR 0089)
+
+The core, the host and the native app on Windows 10 (1903) or newer, x86_64, delivered in one zip,
+`bimble-ccore-<version>-x86_64-windows.zip` (unsigned). One toolchain, MSYS2 CLANG64 (clang, lld, UCRT, libc++); the
+CI loop is `.github/workflows/winapp.yml` on `windows-latest` (jobs `core`, `dxil`, `app`). In an MSYS2 CLANG64 shell:
+
+```sh
+pacman -S --needed git zip mingw-w64-clang-x86_64-{clang,cmake,ninja,pkgconf}
+ccore/native/windows/deps.sh ccore/out/windeps         # once: SDL 3, brotli, FreeType, static, pinned
+CC=clang CXX=clang++ CMAKE_GENERATOR=Ninja ccore/deps.sh   # once: the boolean kernel
+ccore/ci/run.sh clang                                  # the C suites, host_test and lab_boot (Chrome)
+export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig
+ccore/native/build.sh app                              # out/app/bimble.exe (+ out/app/debug/<pdb id>/)
+NATIVE_APP=1 ccore/build.sh release                    # the zip with both programs, and the .pdb zip
+```
+
+- **From the Linux dev machine** (compile and link checks only; nothing runs): unpack llvm-mingw
+  (github.com/mstorsjo/llvm-mingw, the `ucrt-ubuntu-<arch>` archive) into `$HOME/.local`, put its `bin` on `PATH`, then
+  `WIN_CROSS=x86_64-w64-mingw32 ccore/native/windows/deps.sh <prefix>` builds the same static libraries. Wine is not a
+  test of anything here.
+- **Shaders**: Direct3D 12 takes DXIL, committed beside the SPIR-V and the MSL (`shaders/gen/*.dxil.h`). After a shader
+  change: the `dxil` job of `winapp.yml` (or, on x86_64 Linux, `native/macos/shadercross.sh`, `native/windows/dxc.sh`,
+  then `native/build.sh shaders --dxil`), and commit its headers. `shaders --check` fails on a stale one.
+- **Backend**: Direct3D 12 (WARP where there is no GPU); `SDL_GPU_DRIVER=vulkan` takes SDL's Vulkan backend.
+- **Where things go**: settings `%APPDATA%\Bimble` (both programs), caches beside the IFC or `%LOCALAPPDATA%\bimble\Cache`,
+  session logs `%LOCALAPPDATA%\bimble\Logs\sessions` (`bimble.exe --last-log`), the web lab's
+  `...\Logs\web-sessions`.
+- **A crash**: the session log's `bimble(+0x...)` lines and its build id (the `.pdb`'s GUID and age);
+  `ccore/native/symbolize.sh <session folder>` runs `llvm-symbolizer` against `out/app/debug/<id>/` (or `PDB_DIR=` the
+  release's `.pdb.zip` unpacked beside its `bimble.exe`).
+- **Stopping the host**: Ctrl+C or closing its console (the session is written). Tests start it with
+  `BIMBLE_TEST_QUIT=1` and send `POST /quit?t=<token>`; a user's host has no such route.
+
 ## 3. Tests
 
 **One suite (seconds).** The C suites are `ccore/test/<name>_test.c`; name them without `_test`:

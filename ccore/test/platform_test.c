@@ -64,7 +64,12 @@ int main(int argc, char **argv) {
     unsetenv("BIMBLE_MEM_AVAILABLE");
     uint64_t avail = pf->mem_available(pf->ctx);
     printf("mem_available: %.0f MB\n", (double)avail / 1e6);
+#if defined(__linux__) || defined(_WIN32)
     check_true("mem_available > 64 MB here", avail > ((uint64_t)64 << 20));
+#else
+    /* macOS: unknown (0) by contract (platform.h: Linux's MemAvailable, Windows' GlobalMemoryStatusEx; elsewhere 0) */
+    check_true("mem_available: 0 (unknown here) or > 64 MB", avail == 0 || avail > ((uint64_t)64 << 20));
+#endif
     setenv("BIMBLE_MEM_AVAILABLE", "123456789", 1);
     check_true("BIMBLE_MEM_AVAILABLE overrides it", pf->mem_available(pf->ctx) == 123456789u);
     check_true("write the @file", put(DIR "/mem.txt", "4242", 4) == 0);
@@ -146,6 +151,8 @@ int main(int argc, char **argv) {
         char data2[7000];
         memset(data2, 'Z', sizeof data2);
         check_true("write_file over the mapped file succeeds", put(DIR "/cache.bin", data2, sizeof data2) == 0);
+        /* WINAPP: on Windows, how: the POSIX rename replaced the mapped file in one step (no set-aside name), or not */
+        printf("replace of a mapped file: %s\n", count_names(".old-") ? "the mapped file set aside, then replaced (two steps)" : "in one step");
         check_true("the old view still reads the old bytes", !memcmp(mp, data, sizeof data));
         char *rp = NULL;
         size_t rn = 0;

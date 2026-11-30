@@ -130,9 +130,10 @@ int cc_win_open(const char *path, int flags) {
  * Windows refuses to replace or delete a file while a view of it is mapped (ERROR_USER_MAPPED_FILE or
  * ERROR_ACCESS_DENIED), where POSIX lets the old inode live on until munmap. The link cache maps a
  * cache (links.c, SIZE3) and the indexing job then rewrites the same file (link_cache.c index_run).
- * So a replace whose target this process has mapped first renames the target aside (a mapped file
- * may be renamed: it was opened with FILE_SHARE_DELETE), "<path>.old-<pid>-<n>", and the last
- * unmap of it deletes that name. The views stay valid on the old bytes, as on POSIX. */
+ * A replace tries the POSIX rename first (one step: the name is never missing); when that fails and
+ * this process maps the target, the target is renamed aside (a mapped file may be renamed: it was
+ * opened with FILE_SHARE_DELETE), "<path>.old-<pid>-<n>", and the last unmap of it deletes that
+ * name. The views stay valid on the old bytes, as on POSIX. */
 typedef struct wp_map {
     void *base;
     size_t len;
@@ -223,16 +224,30 @@ static int wp_rename_posix(const wchar_t *from, const wchar_t *to) {
     return ok;
 }
 
+/* The maps of `w` (its full name) forget that name: a POSIX rename replaced the file under them (it lives on unnamed). */
+static void wp_forget_name(const wchar_t *w) {
+    wchar_t *full = wp_full(w);
+    if (!full) return;
+    AcquireSRWLockExclusive(&maps_lock);
+    for (wp_map *m = maps; m; m = m->next)
+        if (!m->aside && CompareStringOrdinal(m->path, -1, full, -1, TRUE) == CSTR_EQUAL) m->path[0] = 0;
+    ReleaseSRWLockExclusive(&maps_lock);
+    free(full);
+}
+
 int cc_win_rename(const char *from, const char *to) {
     wchar_t *a = cc_win_wpath(from), *b = cc_win_wpath(to);
     int ok = 0;
+    /* WINAPP: the POSIX rename first: one step, so the name is never missing (a reader saw a cache gone for a moment
+     * while it was set aside, link_folder_test on Windows); a target this process maps is set aside only when it fails */
+    if (a && b && wp_rename_posix(a, b)) {
+        wp_forget_name(b);
+        free(a), free(b);
+        return 0;
+    }
     if (a && b && !wp_set_aside(b)) {
         free(a), free(b);
         return -1;
-    }
-    if (a && b && wp_rename_posix(a, b)) {
-        free(a), free(b);
-        return 0;
     }
     for (int i = 0; a && b && i < 10; i++) {
         if ((ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0)) break;

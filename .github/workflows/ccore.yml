@@ -311,10 +311,9 @@ jobs:
   # and its bash, so build.sh, test/run.sh and ci/run.sh run as they are (portable.sh: CC_OS=Windows,
   # -pthread, -lws2_32 for the host). Diagnostics first, for the round trips of a port tried only
   # here: versions, the checkout's line ends, a compile check of each C file alone (every error of
-  # every file), then ci/run.sh clang without the kernel (test/run.sh with clang; test/host.sh with
-  # HOST_BUILD=native: host_test and lab_boot in the runner's Chrome), the logs of failed suites,
-  # then a probe of the boolean kernel (deps.sh, the suites with it). continue-on-error until it is
-  # green; not yet in ccore-prerelease's needs.
+  # every file), then (WINAPP) the boolean kernel (deps.sh, cached) and ci/run.sh clang with it (test/run.sh with
+  # clang; test/host.sh with HOST_BUILD=native: host_test and lab_boot in the runner's Chrome), the logs of failed
+  # suites. continue-on-error until it is green on main; not yet in ccore-prerelease's needs.
   ccore-windows:
     runs-on: windows-latest
     timeout-minutes: 50
@@ -384,11 +383,28 @@ jobs:
           done
           echo "compile check: $files files, $fails failed"
           ((fails == 0))
-      - name: ccore/ci/run.sh clang (no kernel)
+      # WINAPP: the boolean kernel is built on Windows (deps.sh: cmake, Ninja, clang++), cached as in winapp.yml, and every
+      # suite runs with it, as on Linux and macOS: without it ifc_read's opening_beside differs (on any system)
+      - name: Versions and keys (the kernel)
+        id: keys
+        run: echo "manifold=$(sed -n 's/^MANIFOLD_TAG=\([^ ]*\).*/\1/p' ccore/deps.sh)" >> "$GITHUB_OUTPUT"
+      - name: manifold (cache)
+        id: manifold
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (v4 on 26 Nov 2026)
+        with:
+          path: ccore/out/deps/manifold
+          key: manifold-winapp-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.manifold }}-${{ hashFiles('ccore/deps.sh', 'ccore/portable.sh') }}
+      - name: ccore/deps.sh (manifold, clang++ and Ninja)
+        if: steps.manifold.outputs.cache-hit != 'true'
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_GENERATOR: Ninja
+        run: JOBS=4 ccore/deps.sh && ls -l ccore/out/deps/manifold/lib
+      - name: ccore/ci/run.sh clang
         if: ${{ !cancelled() }}
         timeout-minutes: 25
         env:
-          CC_NO_KERNEL: "1"
           CCORE_CI_TIMEOUT: "480" # per suite: a lab_boot whose Chrome is never stopped ends here
         run: ccore/ci/run.sh clang
       - name: Logs of the failed suites
@@ -403,43 +419,6 @@ jobs:
             tail -n 80 "$f"
             echo "::endgroup::"
           done
-          ls -l ccore/out/run-clang/ ccore/out/native/ 2> /dev/null | head -n 60 || true
-      # The boolean kernel, a probe: manifold by deps.sh (cmake, Ninja, clang++), then every C suite
-      # with it. Its failure does not fail the job's steps above.
-      - name: manifold (probe)
-        id: kernel
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 15
-        env:
-          CC: clang
-          CXX: clang++
-          CMAKE_GENERATOR: Ninja
-        run: JOBS=4 ccore/deps.sh && ls -l ccore/out/deps/manifold/lib
-      - name: test/run.sh with the kernel (probe)
-        if: ${{ !cancelled() && steps.kernel.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        working-directory: ccore
-        # CFLAGS: its own out/run-clang-<n>/, beside the run without the kernel.
-        run: |
-          mkdir -p out/ci
-          rc=0
-          CC=clang CFLAGS=-DWIN1_KERNEL_PROBE test/run.sh > out/ci/win1-kernel-run.log 2>&1 || rc=$?
-          grep -E '^FAIL|passed, [0-9]+ failed|^run.sh' out/ci/win1-kernel-run.log
-          exit $rc
-      # WIN2: the host with the kernel too (host_test, lab_boot), a probe as the step above.
-      - name: test/host.sh with the kernel (probe)
-        if: ${{ !cancelled() && steps.kernel.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        working-directory: ccore
-        run: |
-          mkdir -p out/ci
-          rc=0
-          CCORE_PORT_BASE=auto HOST_BUILD=native test/host.sh > out/ci/win2-kernel-host.log 2>&1 || rc=$?
-          grep -E '^FAIL|^skip|passed, [0-9]+ failed|boolean kernel' out/ci/win2-kernel-host.log out/t9b-*.log || true
-          exit $rc
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (v4 on 26 Nov 2026)
         with:
@@ -637,7 +616,8 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           [[ "${{ steps.windeps.outputs.cache-hit }}" == true ]] || ccore/native/windows/deps.sh ccore/out/windeps
-          echo "PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig" >> "$GITHUB_ENV"
+          ls ccore/out/windeps/lib/pkgconfig # (PKG_CONFIG_PATH is set in the build step itself: through GITHUB_ENV neither
+          # an MSYS2 path nor a D:/ one reached MSYS2's pkg-config: dispatched runs 46174205339 and 46177251699)
           command -v windres > /dev/null || echo "WINDRES=llvm-windres" >> "$GITHUB_ENV"
           echo "NATIVE_APP=1" >> "$GITHUB_ENV"
       # Code signing on Windows, later (unsigned to start: Pierre, 28 Nov 2026). Skipped while the secrets do not exist.
@@ -722,7 +702,9 @@ jobs:
       - working-directory: web-ui
         shell: bash
         run: npm ci --no-audit --no-fund
-      - run: ccore/build.sh release
+      - run: |
+          [[ $RUNNER_OS != Windows ]] || export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig # WINAPP (as winapp.yml)
+          ccore/build.sh release
       # x86_64 on the arm64 runner: the test runs the binary under Rosetta 2 (installed if missing).
       - name: test/release_test.mjs
         run: |

@@ -166,6 +166,7 @@ struct App {
     double xshell_t;           /* NUI3: the cross-link shell polled (every 500 ms) */
     int xshell_state;
     int have_origin, origin_links, draw_key, fitted, ids_dirty, vis_dirty;
+    int origin_fit; /* WINAPP: a fit moved the scene origin to its group: the "most triangles" rule no longer moves it back */
     uint32_t *id_slot;
     size_t id_cap;
     double load_ms_total;
@@ -331,6 +332,8 @@ void scene_reset(App *a);
 void scene_tick(App *a);
 int scene_complete(App *a);
 int scene_box(App *a, double lo[3], double hi[3]);
+void scene_origin_move(App *a, const double c[3]); /* WINAPP: the origin to a far group a fit takes */
+void anim_shift(const double c[3]);                /* WINAPP: a camera move's start, the origin moved by c */
 void scene_ids(App *a);
 uint32_t scene_find(App *a, const char *id, size_t n);
 void tiles_check(App *a);

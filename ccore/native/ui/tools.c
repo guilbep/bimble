@@ -156,6 +156,10 @@ void tool_box_draw(App *a, ImDrawList *dl) {
 static nv_camera anim_from, anim_to;
 static double anim_t0, anim_dur;
 static void anim_begin(App *a) { if (!a->anim_on) anim_from = a->cam; }
+/* WINAPP: the scene origin moved by c while a camera move starts: its start in the new frame (scene_origin_move) */
+void anim_shift(const double c[3]) {
+    for (int k = 0; k < 3; k++) anim_from.target[k] -= c[k];
+}
 static void anim_commit(App *a) {
     double ms = nset_num("anim_ms", 250);
     if (ms <= 0 || ms > 2000) { a->anim_on = 0, a->dirty = 1; return; }

@@ -1,5 +1,5 @@
-/* native/build.sh shaders: native/shaders/face_proxy.vert -DCLIP; sha1 f5e7a276ebc8318b common d1779543cdf14ec2 */
-/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from face_proxy_clip.vert.h sha1 877f0f7fec16d239 */
+/* native/build.sh shaders: native/shaders/face_proxy.vert -DCLIP; sha1 fdc95db5bdd19f2e common d1779543cdf14ec2 */
+/* SDL_shadercross 1ff05bec57 SPIRV-Cross 1a6169566c; DXC 1.9.2609 (Microsoft's linux_dxc_2026_09_28.x86_x64.tar.gz); from face_proxy_clip.vert.h sha1 77787c4ecbd13d43 */
 {
 0x44,0x58,0x42,0x43,0x2f,0x06,0x87,0xba,0x5c,0xf6,0x76,0x14,0x0a,0xbd,0x41,0x67,
 0x4e,0xdf,0x70,0x8b,0x01,0x00,0x00,0x00,0xc8,0x17,0x00,0x00,0x07,0x00,0x00,0x00,

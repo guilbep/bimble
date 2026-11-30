@@ -44,7 +44,7 @@ void scene_reset(App *a) {
     if (a->model_ts) nv_render_remove_tileset(a->r, a->model_ts), nv_tileset_unref(a->dev, a->model_ts), a->model_ts = NULL;
     a->model_tiles = 0, a->model_ident = NULL;
     free(a->model_ids), a->model_ids = NULL, a->model_nE = 0;
-    a->have_origin = 0, a->origin_links = 0, a->next_elem = NV_ELEM0, a->draw_key = -1, a->fitted = 0;
+    a->have_origin = 0, a->origin_links = 0, a->next_elem = NV_ELEM0, a->draw_key = -1, a->fitted = 0, a->origin_fit = 0;
     a->selected = 0;
     a->ids_dirty = 1;
     a->t_complete = 0, a->t_first_picture = 0;
@@ -227,7 +227,7 @@ static void links_sync(App *a) {
         if (best >= 0 && !a->have_origin) {
             memcpy(a->origin0, O[best], sizeof a->origin0), a->have_origin = 1, a->origin_links = 1;
             slog("the scene origin: a link's placed origin (%.0f, %.0f, %.0f) mm", a->origin0[0], a->origin0[1], a->origin0[2]);
-        } else if (best >= 0 && bw > cur) { /* most of the model is elsewhere: move the scene's origin there */
+        } else if (best >= 0 && bw > cur && !a->origin_fit) { /* most of the model is elsewhere: move the scene's origin there */
             double d[3];
             for (int k = 0; k < 3; k++) d[k] = a->origin0[k] - O[best][k];
             slog("the scene origin moved by (%.0f, %.0f, %.0f) mm to where most triangles are", -d[0], -d[1], -d[2]);
@@ -517,6 +517,23 @@ int scene_complete(App *a) {
         if (L->visible && L->detail_state != 2 && L->detail_state != 3 && L->detail_state != 4) return 0;
     }
     return !a->links_busy;
+}
+
+/* WINAPP (found on WARP): the scene origin moved by c (scene mm) to the group a fit takes, when that group is far from it
+ * (a project of links alone): every link re-placed, the camera shifted (the picture does not move). Without it a link fitted
+ * alone 2,864 km from the origin was drawn, and picked, with f32 positions in steps of 171 mm. */
+void scene_origin_move(App *a, const double c[3]) {
+    slog("the scene origin moved by (%.0f, %.0f, %.0f) mm to the group fitted", c[0], c[1], c[2]);
+    for (int i = a->nlinks - 1; i >= 0; i--) slot_drop(a, i);
+    for (int k = 0; k < 3; k++) {
+        a->origin0[k] += c[k], a->cam.target[k] -= c[k];
+        a->box_min[k] -= c[k], a->box_max[k] -= c[k], a->view_lo[k] -= c[k], a->view_hi[k] -= c[k]; /* scene mm */
+    }
+    if (a->r) {
+        if (a->view_name[0] && a->view_clip) nv_render_set_clip(a->r, 1, a->view_lo, a->view_hi);
+        else nv_render_set_clip(a->r, a->box_on, a->box_min, a->box_max);
+    }
+    a->origin_fit = 1, a->dirty = 1, a->links_synced = -1; /* the links placed again at the next frame (views3d_tick) */
 }
 
 /* The box of what is drawn (scene mm), the model part and every link: 0 when nothing. A link far
