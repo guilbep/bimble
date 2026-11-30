@@ -135,6 +135,14 @@ make native-test                  # = ccore/ci/run.sh native (the CI job ccore-n
   The rule both products follow is `docs/spec/navigation.md`. The settings: `wheel_mode` (zoom, the default since the
   owner's rule; pan; auto), `zoom_speed` (Settings › Navigation), `zoom_step_max` (0.12), `zoom_rate_max` (3), `zoom_dolly_mm`
   (400), `zoom_dolly_step_mm` (100), `walk_fly` (off).
+- **NAVFEEL** (ADR 0084 decisions 40-46): a gesture holds from its first move to the release + `nav_hold_ms` (150): no frame
+  of the UI alone and no still frame inside it (`nav_cadence`); the events are read again after the swapchain's wait
+  (`nav_late_input`); `present_mode` mailbox (paced in the app; `vsync` the off value); the moving budget on the GPU's own
+  time with hysteresis (`budget_window` 6); a wheel notch eased to its exact end (`nav_smoothing_ms` 100, Settings ›
+  Navigation); inertia off (`nav_inertia_ms` 0). The session log writes one "gesture:" line per gesture (cadence, vblanks
+  missed, input -> present) and the report a "navigation:" block. Offscreen, `--display-hz 120|60 [--display-images n]
+  [--display-mailbox]` simulates the display and `timeline.csv` has one row a frame; driver steps `feel_drag`, `feel_wheel`,
+  `wait_gen`, `print_cam`. `ccore/test/native_feel_test.mjs`; numbers in `ccore/results/native/navfeel.md`.
 - A crash: `ccore/native/symbolize.sh [session folder]` turns the session log's raw stack into functions and
   lines with `ccore/out/app/debug/<build id>.debug` (kept by `native/build.sh app`, the last 20 builds).
 
