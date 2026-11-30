@@ -188,3 +188,32 @@ void vc_on_target_plane(const double target[3], double yaw, double pitch, double
 }
 
 double vc_wheel_factor(double px) { return exp(px * 0.001); }
+
+vc_zoom_out vc_zoom_step(vc_zoom_state *s, double steps, int kind, double zoom_speed, double step_max, double rate_max, double now_ms) {
+    (void)kind;
+    vc_zoom_out o = {0, 0};
+    double sp = zoom_speed, mx = step_max, rate = rate_max;
+    if (!(sp >= 0.25)) sp = 0.25;
+    if (sp > 4) sp = 4;
+    if (!(mx > 0.01 && mx < 0.9)) mx = 0.12;
+    if (!(rate > 1.01)) rate = 3;
+    double lf = -steps * VC_WHEEL_NOTCH_PX * 0.001 * sp; /* < 0 zooms in */
+    double cap = -log(1 - mx);                           /* 12 % of the distance a step, either way */
+    if (lf > cap) lf = cap, o.clamped = 1;
+    if (lf < -cap) lf = -cap, o.clamped = 1;
+    double used = 0; /* the same direction's zoom in the last second */
+    for (unsigned i = 0; i < 256 && i < s->n; i++)
+        if (now_ms - s->t[i] < 1000 && (s->lf[i] < 0) == (lf < 0)) used += fabs(s->lf[i]);
+    double room = log(rate) - used;
+    if (room <= 0) lf = 0, o.clamped = 2;
+    else if (fabs(lf) > room) lf = lf < 0 ? -room : room, o.clamped = 2;
+    s->t[s->n % 256] = now_ms, s->lf[s->n % 256] = lf, s->n++;
+    o.lf = lf;
+    return o;
+}
+
+double vc_zoom_dolly(double dist_pivot, double factor, double dolly_mm, double dolly_step_mm) {
+    if (!(factor < 1) || !(dolly_mm > 0) || !(dist_pivot < dolly_mm)) return 0;
+    double st = dist_pivot * (1 - factor);
+    return st > dolly_step_mm ? st : dolly_step_mm;
+}

@@ -103,7 +103,8 @@ typedef struct { double t; double ms; char what[48]; } InputTime;
  * it (fence_wait) and the GPU (submit -> fence, as seen by the main thread). */
 typedef struct { double t_poll, q_fence, q_acquire, q_sleep, handler, t_frame; } InQueue; /* t_frame: the first frame started after it */
 typedef struct { SDL_GPUFence *f; int drew3d, pick, moving; double t_ui, t_recui, input_t; char input_what[48]; int pick_add; double st[5];
-                 double t0, t_submit, fence_wait; InQueue iq; uint64_t tris; int qpick, full; nv_camera cam; int probe; } Pend; /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
+                 double t0, t_submit, fence_wait; InQueue iq; uint64_t tris; int qpick, full; nv_camera cam; int probe;
+                 uint64_t seq; int gest, camchg, stale; double acq_wait; float mx, my; double yaw, pitch, dist; float cut; uint64_t tri_live; double t_seen; } Pend; /* t_seen: its fence first seen passed (app_fence_peek) */ /* NAVFEEL: seq..tri_live (feel.c) */ /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
 
 struct App {
     /* the process */
@@ -331,6 +332,9 @@ struct App {
     double interval_ms;          /* the time between the last two 3D frames done */
     int truth;                   /* --truth: each 3D frame drawn with and without occlusion, the id buffers compared */
     char settings_line[600];     /* the optimisations in force (the report's line, for the summary) */
+    int g_kind;                  /* NAVFEEL: the gesture running (feel.c's id), 0 none */
+    double sim_hz;               /* NAVFEEL: offscreen --display-hz: a simulated display (0: none) */
+    int mailbox;                 /* NAVFEEL: the window presents by mailbox (present_mode; else vsync, FIFO) */
     int truth_missing, truth_ties, truth_small; /* truth_small: of the missing, those with 8 pixels or fewer (edge-on slivers) */           /* the truth test: element ids missing from this frame with occlusion (-1: not tested) */
 };
 
@@ -445,6 +449,7 @@ void slog_present(App *a, double now);           /* NUI4: a swapchain texture ac
 void app_power(char *o, size_t n);              /* NUI4: "mains" / "battery 62 %", the power profile */
 void power_take(App *a);                        /* NUI4: the power state read off the main thread, when there */
 void app_finish_frame(App *a);
+void app_fence_peek(App *a);                    /* NAVFEEL: the frame in flight's fence looked at (when it passed, to the ms) */
 /* slog.c: the local session log */
 int slog_open(App *a);
 void slog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -476,6 +481,41 @@ void nset_del(const char *key);                          /* NUI4: back to the de
 int nset_user(int i, const char **key, const char **val); /* NUI4: the keys the user set */
 void nset_migrate(void);
 void settings_differ_log(void); /* NUI4: the session log's line of what the user set */                                 /* NUI4: an older build's file, once (settings_version) */
+/* feel.c (NAVFEEL): gestures, the cadence, the eased zoom, inertia, the display's clock, the timeline */
+enum { FG_NONE, FG_CUBE, FG_RING, FG_ORBIT, FG_PAN, FG_ZOOM, FG_WALK, FG_ANIM, FG_LOOK, FG_KEYS, FG_BOX, FG_INERTIA, FG_N };
+int feel_cadence(void);
+int feel_late(void);
+double feel_hold_ms(void);
+void feel_move(App *a, int kind);                 /* an input moved the camera: its gesture starts or goes on */
+int feel_held(App *a);                            /* the gesture holds (a drag held after moving, an eased zoom, inertia, a turn) */
+void feel_tick(App *a);                           /* each frame after the input: the eased zoom, inertia, the gesture's end */
+int feel_still_due(App *a, double now);           /* the moving state ends now (its still frame) */
+int feel_need_frame(App *a, double now);          /* during a gesture: something to draw */
+double feel_wake_ms(App *a, double now);
+int feel_zoom(App *a, double lf, int kind, float x, float y); /* a zoom step eased (nav_smoothing_ms): 1 taken */
+void feel_zoom_flush(App *a);
+void feel_cam_taken(App *a);                      /* another move takes the camera: an eased zoom ends first */
+int feel_smoothing(void);
+void feel_drag_sample(App *a, float dx, float dy, int kind);  /* kind: 1 orbit, 2 pan, 3 the cube */
+void feel_release(App *a);
+void feel_stop(App *a);
+int feel_inertia(void);
+void feel_sim_init(App *a, double hz, int images, int mailbox);
+double feel_sim_acquire(App *a);
+double feel_pace(App *a);                         /* mailbox: one frame start a display period */
+int feel_mailbox(App *a);                          /* the window presents by mailbox (present_mode) */
+void feel_acquired(App *a, double t_before, double t_after);
+void feel_pend(App *a, Pend *p, int drew3d, double acq_wait);
+void feel_frame_done(App *a, const Pend *p, double t1);
+int feel_budget(App *a, const Pend *p, double t1, uint64_t drawn);
+void feel_report(App *a, Buf *b);
+void feel_close(void);
+void feel_gen_add(double t, const SDL_Event *e);
+int feel_gen_left(void);
+void feel_gen_reset(void);
+void feel_gen_pump(App *a, double now, double sdl_base);
+void drive_pump(App *a, double now);              /* drive.c: the scheduled events due (no step run) */
+double app_sdl_base(void);
 /* compare.c */
 int compare_main(int argc, char **argv);
 /* app.c */

@@ -408,6 +408,64 @@ no drag, two round buttons), and its navigation felt worse than the Rust viewer'
     - there is no collision: walls are walked through (the near plane is 10 mm);
     - leaving walk mode orbits about the point in front of the eye.
 
+## Amendment (30 Nov 2026, ticket NAVFEEL): a steady cadence and less latency while the view moves (decisions 40-46)
+
+The owner, after the new cube: "the view cube doesn't feel very responsive? maybe look how to properly code it by searching
+the web? acceleration? inertia?" His session on a 120 Hz panel showed an irregular 3D rate while he moved the view, many
+frames of the UI alone, and tens of milliseconds from an event to its frame (his numbers: the ticket's report). The sources
+are in `docs/research/2026-11-30-navigation-feel.md`, the synthetic numbers in `ccore/results/native/navfeel.md`. The
+choices are Claude's, under the owner's delegation. The 33 ms line and the open goal below are the orchestrator's decision.
+
+40. **What was wrong.** A timeline per frame (offscreen, a simulated 120 Hz display) showed four causes:
+    - While a drag was held, the loop drew a frame every refresh, even with no event (`busy` included the held button and
+      the moving state). With the hand resting or moving slowly, each refresh without an event was a frame of the UI alone
+      with the same 3D. The 3D count was only the refreshes that had an event.
+    - A rest of 150 ms ended the moving state with the button still held. A full-detail still frame followed, and the first
+      motion after it waited behind it.
+    - The events were read before the swapchain's wait, and FIFO kept up to two finished frames waiting for the display.
+    - The moving budget took the vsync wait for the frame's cost. It cut the detail while the limit was the display, not
+      the GPU.
+41. **A gesture holds** (`nav_cadence`, on; 0 is NUI4's loop). It runs from the first move to the release plus `nav_hold_ms`
+    (150). For a wheel, a turn or a throw, the release is its last move. While it runs, a frame is drawn only when something
+    changed, and no still frame starts in it.
+42. **The input is read after the wait** (`nav_late_input`, on). The events that came during the swapchain's wait are
+    handled just before the frame is built. The turn, the walk and the eased zoom are sampled there too.
+43. **Mailbox** (`present_mode`: mailbox when the window offers it, else vsync; vsync is the off value). The app paces the
+    frames: a frame with input starts at most every min(refresh / 2, 4 ms), a frame of time alone (a turn, an eased zoom)
+    once a refresh.
+44. **The moving budget on the GPU's own time** (`budget_window`, 6; 1 is NUI2's per-frame controller). The fence is checked
+    between the frame's stages (`app_fence_peek`), so the frame's end is no longer the next frame's wait. Every 6 moving
+    frames, the budget compares the 75th percentile of max(GPU, CPU) with its target. It cuts above 85 % and gives detail
+    back below 50 % twice in a row.
+45. **Motion** (docs/spec/navigation.md, "Motion"):
+    - Drags stay direct: the camera is the pointer's at every frame. In the ViewCube paper, the drag was the fastest mode and
+      the one users preferred.
+    - A wheel notch or a zoom key is eased toward its exact end about the same pivot (`nav_smoothing_ms`, 100; 0 is off),
+      independent of the frame rate. Any other move first ends it exactly (`feel_cam_taken`).
+    - Inertia is a setting, off (`nav_inertia_ms`, 0), as in the BIM viewers read.
+    - The cube's turn stays 300 ms. There is no acceleration.
+    - The zoom step's arithmetic is pure (`viewcube.c` `vc_zoom_step`, `vc_zoom_dolly`), so the parity table compares it
+      with the lab's.
+46. **The instruments.**
+    - Each gesture writes one line in the session log: its kind and duration; its frames (3D, UI alone, with a stale 3D);
+      the cadence (median, worst); the vblanks missed; input -> present (median, p95); the detail's changes. In a window,
+      input -> present is estimated on the vblank grid that the acquires show.
+    - The Performance report has a "navigation:" block.
+    - Offscreen, `--display-hz 120|60 [--display-images n] [--display-mailbox]` simulates the display, and `timeline.csv`
+      holds one row a frame.
+    - `test/native_feel_test.mjs` checks at every simulated rate: no frame with a stale 3D and no still frame inside a
+      gesture; every interval within one refresh of the cadence; input -> present p95 at most 33 ms (the owner's line:
+      60 fps, input -> frame under 33 ms); the cube at the pointer's orientation at every frame; the eased wheel's exact end
+      and pivot; no motion after the release with inertia off. Its control run with the off values shows the old pattern.
+
+On the synthetic 17 links (simulated 120 Hz, on mains), input -> present p95 went from 29.1 ms (3.49 refreshes, NUI4's loop
+with FIFO) to 25.4 ms with FIFO and 18.8 ms with mailbox (2.26 refreshes), with no frame of the UI alone inside a gesture.
+
+**The open goal at 120 Hz.** 120 Hz goal: input -> present p95 <= 2 refreshes (16.7 ms): measured 18.8-20.3 ms on the
+synthetic scene, needs a moving frame under ~7.7 ms (today ~8.4 ms: start -> submit 3.4 ms, GPU 5.0 ms). Without the 3D draw
+it is 15.4 ms. Cheaper moving frames are a later ticket, each a setting: lighter or no occlusion passes while moving, the 3D
+at half resolution while moving.
+
 ## Revisit when
 
 - The tile pyramid (TILE1) lands: the parts become tiles (Decision 4).

@@ -88,9 +88,31 @@ The owner, 30 Nov: "zoom speed is like light speed, it should feel a bit relativ
 - **The session log**: each second of zooming is logged with its device, its events, its factor and how many were
   clamped.
 
+The arithmetic is one pure function in each product, compared on one table by `native_viewcube_test` (NAVFEEL): the
+native app's `viewcube.c` `vc_zoom_step(state, steps, kind, zoom_speed, step_max, rate_max, now_ms)` returns the log of the
+factor and whether it was clamped (1 the step's cap, 2 the rate), and `vc_zoom_dolly(dist_pivot, factor, dolly_mm,
+dolly_step_mm)` the dolly's move (0: none). The lab's `gl/nav.ts zoomStep` takes the same arguments in the same order, with a
+state `{ t: [], lf: [], n: 0 }`, and returns `{ lf, clamped }`.
+
 Measured in the native app (`native_viewcube_test`): 10 notches in 300 ms give ×0.37 of the distance (bounds 0.33 to
 0.40). A touchpad flick of 30 events of 3.7 in 500 ms gives at most ×3 in 1 s (bound ≥ 0.33; it gave ×0.0005 before
 the clamps).
+
+## Motion (NAVFEEL, 30 Nov 2026)
+
+The owner, 30 Nov: "the view cube doesn't feel very responsive? … acceleration? inertia?". The sources are in
+`docs/research/2026-11-30-navigation-feel.md`; the native app's measurements in ADR 0084's NAVFEEL amendment.
+
+| What | Rule | Setting, default (off value) |
+|---|---|---|
+| Drags (orbit, pan, the cube, the ring, walk look) | Direct: the camera is the pointer's at every frame. No smoothing, no acceleration | none |
+| A wheel notch, a zoom key (`+ - Page Up Page Down`) | Eased toward its exact end about the same pivot: each frame applies the share k = 1 - e^(-dt / tau) of the log of the factor left, tau = ms / 3 (dt in ms, so the motion is the same at any frame rate). The end is snapped when 0.02 % of the distance is left, so the final camera is exactly the unsmoothed one. A new notch at the same pointer adds to the end; a notch elsewhere first jumps to the end. A dolly step (within `zoom_dolly_mm`) moves along the ray the same way and snaps within 0.5 mm. A touchpad's scroll and a pinch are not eased (their events are fine already) | `nav_smoothing_ms` 100 (0) |
+| After a drag's release | Inertia: the speed over the last 60 ms goes on and decays as e^(-t / tau) (the distance over dt: v tau (1 - e^(-dt / tau))); stops under 10 px/s, at a press or a wheel. No throw when the pointer stopped before the release | `nav_inertia_ms` 0, off (200 when on) |
+| The cube's click, Home, Fit | Turns in `anim_ms` with smoothstep (unchanged) | `anim_ms` 300 (0: a jump) |
+| A gesture | Ends at the button's release (a wheel's or a turn's last move) plus a hold; while it runs, every frame drawn is a moving frame and the picture is not drawn whole | `nav_hold_ms` 150 |
+
+The web lab's equivalent of the cadence is its `requestAnimationFrame` loop: it draws a frame only when the camera or the
+overlay changed, never a still (full detail) frame while a button is held.
 
 ## Keys
 
@@ -114,7 +136,8 @@ while a text field has focus, and they are shown in Keyboard shortcuts.
 
 The cube is viewcube.ts and viewcube.rs:
 - 120 px at the view's top right, 26 targets (faces, edges and corners);
-- a click turns the camera there in 300 ms (`anim_ms`), with smoothstep;
+- a click turns the camera there in 300 ms (`anim_ms`), with smoothstep (the ViewCube paper animates in 0.5 s, Blender in
+  200 ms: 300 ms is kept);
 - a drag on the cube orbits (0.008 rad/px), a drag on the ring turns about the vertical (0.01 rad/px);
 - the hovered target is filled in ink, never pink;
 - project north turns the cube and its ring (N in red).

@@ -76,4 +76,25 @@ void vc_on_target_plane(const double target[3], double yaw, double pitch, double
 /* The wheel's factor for `px` pixels of scroll (nav.ts wheelFactor: e^(0.001 px); < 1 zooms in). */
 double vc_wheel_factor(double px);
 
+/* ---- The zoom step (docs/spec/navigation.md "Zoom step"; NAVFEEL: pure, so the C <-> TS parity table calls it as
+ * gl/nav.ts zoomStep). One event of `steps` notches (a touchpad's fractions count by their share; > 0 zooms in) of
+ * device `kind` (1 a wheel, 2 a high-resolution wheel, 3 a touchpad, 4 a pinch, 5 keys: logged, the arithmetic is the
+ * same for all) at time now_ms: the log of the factor e^(-steps x 0.1 x zoom_speed) (zoom_speed within 0.25 .. 4), at most
+ * step_max (0.12) of the distance to the pivot an event either way, at most rate_max (x3) over the last second in each
+ * direction (the caller's state: a ring of the last events). ---- */
+#define VC_WHEEL_NOTCH_PX 100.0 /* a wheel's notch in the lab's px (Chromium: 100 px a notch at 100 %) */
+typedef struct {
+    double t[256], lf[256];
+    unsigned n;
+} vc_zoom_state;
+typedef struct {
+    double lf;   /* the log of the factor to apply (< 0 zooms in); 0: none */
+    int clamped; /* 0 no, 1 the step's cap, 2 the rate */
+} vc_zoom_out;
+vc_zoom_out vc_zoom_step(vc_zoom_state *s, double steps, int kind, double zoom_speed, double step_max, double rate_max, double now_ms);
+/* Within dolly_mm of the pivot (dist_pivot, mm), a zoom in (factor < 1) moves the camera along the cursor's ray instead: by
+ * max(the step, dolly_step_mm) mm (the step: dist_pivot x (1 - factor)). Returns that move, 0 when the zoom scales about
+ * the pivot (out, or farther, or off: dolly_mm 0). */
+double vc_zoom_dolly(double dist_pivot, double factor, double dolly_mm, double dolly_step_mm);
+
 #endif

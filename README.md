@@ -19,7 +19,7 @@ and as an MCP server for agents (ADR 0067–0069, ADR 0072).
 <!-- status:begin -->
 <!-- Written by `node ccore/tools/status.mjs --write` from ccore/results/. Do not edit between the markers: `ci/run.sh unit` checks them. -->
 
-## Status (version `0.1.0-preview.8`)
+## Status (version `0.1.0-preview.9`)
 
 A preview. Each number is copied from a generated report under `ccore/results/`; the sources and
 the conditions of each number are listed under the list.
@@ -44,10 +44,10 @@ the conditions of each number are listed under the list.
   (Ctrl N: the browser keeps it). The Rust answers were dumped from a development build that
   reports `bimble 0.18.1`, not from v0.19.0.
   6 controls still shown are not served by the C core; the report lists them.
-- **Size** [3]: 89,938 lines of C; the viewer wasm 643,169 bytes (300,063 gzip, 64.3 % of
+- **Size** [3]: 93,721 lines of C; the viewer wasm 643,169 bytes (300,063 gzip, 64.3 % of
   its 1,000,000-byte limit), the editor wasm 1,406,131 bytes (576,447 gzip), the native program
-  3,608,016 bytes (stripped), the Linux aarch64 release archive 5,892,227 bytes.
-  That archive was built on the dev machine with a stale `web/ccore/` copy inside (2,098,769 bytes
+  3,608,016 bytes (stripped), the Linux aarch64 release archive 5,894,724 bytes.
+  That archive was built on the dev machine with a stale `web/ccore/` copy inside (2,098,791 bytes
   before compression) that the CI archive does not have.
 - **Speed** [4]: Lighthouse performance (desktop / mobile, median of 3 runs): 80 / 75 for the
   current build served locally on the dev machine under load (load average 17.89 at the start);
