@@ -123,5 +123,138 @@
   "context": "anywhere",
   "rust": "lib.rs:1059",
   "typing": true
+ },
+ {
+  "keys": "Left",
+  "key": "arrowleft",
+  "action": null,
+  "effect": "orbit_left",
+  "context": "3d",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Right",
+  "key": "arrowright",
+  "action": null,
+  "effect": "orbit_right",
+  "context": "3d",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Up",
+  "key": "arrowup",
+  "action": null,
+  "effect": "orbit_up",
+  "context": "3d",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Down",
+  "key": "arrowdown",
+  "action": null,
+  "effect": "orbit_down",
+  "context": "3d",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Shift Left",
+  "key": "arrowleft",
+  "shift": true,
+  "action": null,
+  "effect": "pan_left",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Shift Right",
+  "key": "arrowright",
+  "shift": true,
+  "action": null,
+  "effect": "pan_right",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Shift Up",
+  "key": "arrowup",
+  "shift": true,
+  "action": null,
+  "effect": "pan_up",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Shift Down",
+  "key": "arrowdown",
+  "shift": true,
+  "action": null,
+  "effect": "pan_down",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "+",
+  "key": "+",
+  "action": null,
+  "effect": "zoom_in",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Shift +",
+  "key": "+",
+  "shift": true,
+  "action": null,
+  "effect": "zoom_in",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "=",
+  "key": "=",
+  "action": null,
+  "effect": "zoom_in",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "-",
+  "key": "-",
+  "action": null,
+  "effect": "zoom_out",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Page Up",
+  "key": "pageup",
+  "action": null,
+  "effect": "zoom_in",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Page Down",
+  "key": "pagedown",
+  "action": null,
+  "effect": "zoom_out",
+  "context": "view",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "Home",
+  "key": "home",
+  "action": null,
+  "effect": "home_view",
+  "context": "3d",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
+ },
+ {
+  "keys": "G",
+  "key": "g",
+  "action": null,
+  "effect": "walk",
+  "context": "3d",
+  "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  }
 ]

@@ -341,6 +341,73 @@ by Claude under the owner's delegation. Numbers on his project: the ticket's rep
 33. **Memory.** The resident memory is split into the heap and the files read in place (memory.csv, the session log, the
     report). 10 minutes of scripted section boxes and orbits on his project: see the ticket's report.
 
+## Amendment (30 Nov 2026, ticket NAVCUBE): one view cube and one navigation for the lab and the app (decisions 34-39)
+
+The owner, after using the app: the native view cube was a reduced redrawing (6 flat faces, 34 px, pink hover, no ring,
+no drag, two round buttons), and its navigation felt worse than the Rust viewer's and the lab's. The Rust viewer's cube
+(viewcube.rs) and the lab's port of it (web-ui/src/viewcube.ts) are the standard.
+
+34. **The cube is the lab's, in C, drawn with ImGui's draw list.** `ccore/native/ui/viewcube.c` holds viewcube.ts's
+    functions one for one (orientation, label, camera axes, cells, hit, the turn), plus gl/nav.ts's (orbit about a
+    pivot, zoom about a pivot, the target plane, the wheel's factor). tools.c draws it as the lab's 2D canvas does:
+    projected quads and lines, so no shader changes (Metal and DXIL untouched). 120 px at the view's top right, 26
+    targets, the ring with N, the hover in ink (ADR 0049), project north (ADR 0045: `query north`), no cube and no Home
+    in a plan or a section (ADR 0021). Under it: Home and Fit all as the lab's buttons, and Rust's "Fit sel." while
+    something is selected (the lab has no Fit selection).
+35. **Drift is tested, not promised.** `test/native_viewcube_test.mjs` runs viewcube.ts and gl/nav.ts themselves (types
+    stripped by Node, one import stubbed) and viewcube.c on one table of inputs: the 26 orientations, the cells at 62
+    camera angles, hit-testing on an 80 x 80 grid at each, the turn, the orbit, the zoom, the plane: equal to 1e-9.
+    Cells of equal depth are compared as a set: V8's sin and cos and the C library's differ in the last bit, so their
+    order on a tie is noise; viewcube.c is built without fused multiply-add, as JavaScript computes. The pictures:
+    `tools/viewcube_ref.mjs` draws 19 cases with viewcube.ts's own code in headless Chromium (committed in
+    `results/native/viewcube/`), and the app's crop of each must match: at most 5 % of the pixels off by more than 64
+    levels and a mean difference of at most 9. Measured: 0.6 to 2.9 % and 1.1 to 5.2. The old cube: 12.9 % and 24.3.
+36. **The point under the pointer is the last frame's depth.** The pivots of the orbit, the wheel and the pinch, and
+    the pan's grabbed point, come from one pixel of the last 3D frame's depth target, copied back in a later frame (no
+    redraw, no CPU pick). That pixel is read while the pointer rests and again by the press's own frame. The answer is
+    computed with the camera of the frame that drew it. A press is never held back for it: no point read means no
+    geometry. Then the orbit turns about the selection's centre (`cc_session_selection_bounds`), else about the target.
+    The wheel then zooms about the plane through the target. Direct3D 12 copies a depth texture whole only, so on
+    Windows the whole target is read, at a press only.
+37. **The behaviours, one table.** Orbit at 0.008 rad per logical px, pitch within 1.57. A drag starts after 4 px.
+    Right, middle and Shift + left drags pan. The pan follows the grabbed point's depth, so the point stays under the
+    cursor (the lab and Rust scale it by the target's depth). The wheel's factor is nav.ts's (e^(0.001 px), a notch
+    counted as 100 px). The distance stays within 10 mm and 1e8 mm. An orthographic camera's height follows the
+    distance, so the switch keeps the framed size. A double-click fits. Top is the lab's: pitch 1.5, north up, the
+    projection kept. Turns take `anim_ms` (default 300, lib.rs TURN_SECONDS) with smoothstep. A touchpad's two-finger
+    scroll pans (decision 32) and its pinch zooms about the pointer. The keys come from keys.json alone. The lab
+    exports no mouse table, so the mouse mapping is the lab's in code, in both.
+38. **The owner's rules (Pierre, 30 Nov, after using the app), for both products.** `docs/spec/navigation.md` is the rule
+    the web lab's ticket implements. Its table:
+
+    | Device / input | Rule |
+    |---|---|
+    | Touchpad, two-finger scroll | Zooms toward the point under the cursor, as the wheel: `wheel_mode` zoom is the new default (it reverses decision 32's pan). Shift + scroll pans. `auto` keeps the old rule, and a user's own setting is kept |
+    | Every zoom (wheel, touchpad, pinch, keys) | About the point under the cursor; one notch is the lab's ×0.905 × `zoom_speed` (0.25× to 4×, Settings › Navigation) |
+    | Zoom, one event | At most 12 % of the distance to the pivot (`zoom_step_max`) |
+    | Zoom, over a second | At most ×3 each way (`zoom_rate_max`): a touchpad's kinetic stream cannot fly. Measured: a flick of 30 events of 3.7 went from ×0.0005 to ×0.333 |
+    | Zoom over nothing | The last pivot's depth, never infinity |
+    | Zoom within 400 mm of the surface | Dollies through by 100 mm steps |
+    | Session log | Each second of zoom with its device |
+    | Arrows | Orbit by 15° |
+    | Shift + arrows | Pan by 10 % of the view |
+    | `+` `=` `-` Page Up / Page Down | One notch about the view's centre |
+    | Home key | The Home view |
+    | G | Walk mode |
+    | Touch screen | One finger orbits, two fingers pan and pinch about their midpoint, tap picks, double-tap fits, long press opens the menu |
+
+    The keys are rows of the lab's key table (`web-ui/src/shell/keys.ts`, `NAV_EFFECTS`), exported to keys.json. The lab's
+    handler is a hook (`viewportKeys.nav`) that its ticket implements.
+39. **Walk mode (G, or the Walk button; Esc or G leaves) is a mode, not always on**, so W A S D never clash with the
+    single-letter shortcuts:
+    - while walking, the letter shortcuts are suspended and the status bar says so;
+    - W S move along the view's horizontal direction (`walk_fly`: along the view itself), A D strafe, Q E go down and up,
+      a drag looks from the eye, the wheel sets the speed, Shift is ×4 and Ctrl ×¼;
+    - the speed is the scene's diagonal / 60, within 0.5 m/s and 20 m/s;
+    - the move is time-based with a 150 ms linear ramp;
+    - there is no collision: walls are walked through (the near plane is 10 mm);
+    - leaving walk mode orbits about the point in front of the eye.
+
 ## Revisit when
 
 - The tile pyramid (TILE1) lands: the parts become tiles (Decision 4).

@@ -356,16 +356,16 @@ quit
   const rep3 = existsSync(join(rtl.out, "report.txt")) ? readFileSync(join(rtl.out, "report.txt"), "utf8") : "";
   check(`tiles-links: drawn by tiles, the truth test found nothing missing (${lf} frames, ${lmi} missing)`, /detail loaded by tiles/.test(rep3) && lf > 5 && lmf === 0 && lmi === 0);
 
-  // ---- 3f. NUI3: the desktop: the window's title (the file's name), a touchpad's two-finger scroll pans (NUI4: continuous
-  // amounts; a high-resolution mouse wheel's 1/120 steps zoom: the old rule panned them), Ctrl + scroll and
-  // a pinch zoom, the section box by numbers (its top at 4.5 m), the command palette (Ctrl+K), a file dropped on the window
+  // ---- 3f. NUI3: the desktop: the window's title (the file's name), a touchpad's two-finger scroll ZOOMS since NAVCUBE (the
+  // owner, 30 Nov: "scroll on touch pad should not vertically pan but zoom in/out"; wheel_mode zoom), Shift + scroll pans,
+  // Ctrl + scroll and a pinch zoom, the section box by numbers (its top at 4.5 m), the command palette (Ctrl+K), a file dropped on the window
   // opened (the title follows); the session log has the drop and the box ----
   const dlogs = join(tmp, "desk-sessions");
   const rd = run("desktop", `
 wait complete
 frames 3
 expect_title frame.json
-swheel 0.5 0.5 0.437 0.613
+swheel 0.5 0.5 0.437 0.613 shift
 frames 3
 expect_cam panned
 swheel 0.5 0.5 0 0.5 ctrl
@@ -377,7 +377,7 @@ frames 3
 expect_cam zoomed
 swheel 0.5 0.5 0 -0.043
 frames 3
-expect_cam panned
+expect_cam zoomed
 pinch 1.3
 frames 3
 expect_cam zoomed

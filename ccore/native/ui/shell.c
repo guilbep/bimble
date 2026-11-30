@@ -359,8 +359,24 @@ void shell_status(App *a) {
     ImDrawList_AddLine(dl, V2(0, y), V2(W, y), C_LINE, 1 * s, 0);
     char buf[400];
     const char *hint = a->measure_on ? T(a, "action.measure") : a->cam.ortho ? T(a, "status.hintPlan") : T(a, "status.hint");
+    static char hb[400];
+    if (!a->measure_on) { /* NAVCUBE: Shift + scroll pans; the walk mode's key, as the key table has it */
+        const char *wk = "";
+        for (size_t i = 0; a->keys && a->keys->type == JR_ARR && i < a->keys->n; i++)
+            if (!strcmp(js(&a->keys->items[i], "effect"), "walk")) wk = js(&a->keys->items[i], "keys");
+        char w[64] = "";
+        if (*wk && !a->view_name[0]) Tf(a, w, sizeof w, "status.hintWalk", "{key}", wk);
+        snprintf(hb, sizeof hb, "%s · %s%s%s", hint, T(a, "status.hintShiftScroll"), *w ? " · " : "", w);
+        hint = hb;
+    }
     if (a->sel_link[0] && a->selected) hint = Tf(a, buf, sizeof buf, "status.linked", "{name}", a->sel_link);
     if (a->notice[0] && app_now() - a->notice_t < 6000) hint = a->notice;
+    static char wb[200];
+    if (a->walk_on) { /* NAVCUBE: walk mode, its speed, its keys; the letter shortcuts are off */
+        char sp[32];
+        snprintf(sp, sizeof sp, "%.1f", a->walk_speed / 1000);
+        hint = Tf(a, wb, sizeof wb, "native.nav.walkStatus", "{speed}", sp);
+    }
     { /* NUI2: links held simplified by the GPU budget, said, with one click to raise it (the owner looked at coarse
        * stand-ins for 7 links and nothing told him) */
         int held = 0;
@@ -402,15 +418,24 @@ void shell_status(App *a) {
     ImDrawList_AddText_FontPtr(dl, a->f_text, 13 * s, V2(12 * s, y + 8 * s), C_INK, hint, NULL, 0, NULL);
     /* the counts (StatusBar.vue), and the native frame's own numbers */
     nv_render_stats st = nv_render_get_stats(a->r);
-    uint32_t nel = 0;
-    for (uint32_t k = 0; k < nv_render_nparts(a->r); k++) nel += nv_part_scene(nv_render_part(a->r, k))->nelements;
+    /* NAVCUBE: the elements shown / in all, and the links apart. The sum of the renderer's parts missed every link drawn by
+     * tiles (NUI2, 04aefac: such a link has no part; tiles the default since NUI4): his 17-link project read "17 el" */
+    uint64_t nel = 0, nall = 0;
+    if (a->model_part) nall += nv_part_scene(a->model_part)->nelements;
+    else nall += a->model_nE;
+    nel = nall;
+    for (int i = 0; i < a->nlinks; i++) nall += a->links_s[i].nelem, nel += a->links_s[i].visible ? a->links_s[i].nelem : 0;
     int loading = 0;
     for (int i = 0; i < a->nlinks; i++) loading += a->links_s[i].detail_state != 2 && a->links_s[i].detail_state != 3;
     char perf[300], ld[64] = "";
     if (loading || a->links_busy) snprintf(ld, sizeof ld, " · %s %d", T(a, "native.loading"), loading);
     char vb[48] = ""; /* NUI4: the 3D frame's kind (a still frame apart from the UI's idle redraws) and the vblanks missed while moving */
     if (a->refresh_hz > 0 && a->missed_vbl) snprintf(vb, sizeof vb, " · %llu vblank%s missed", (unsigned long long)a->missed_vbl, a->missed_vbl > 1 ? "s" : "");
-    snprintf(perf, sizeof perf, "%u el · 3D %s %.1f ms · %.2f M tri · %u draws · GPU %.0f MB%s%s · %s", nel, a->last3d_moving ? "moving" : "still", a->last3d_ms, st.tris / 1e6,
+    char cnt[96];
+    if (nel == nall) snprintf(cnt, sizeof cnt, "%llu el", (unsigned long long)nall);
+    else snprintf(cnt, sizeof cnt, "%llu / %llu el", (unsigned long long)nel, (unsigned long long)nall);
+    if (a->nlinks) snprintf(cnt + strlen(cnt), sizeof cnt - strlen(cnt), " · %d link%s", a->nlinks, a->nlinks > 1 ? "s" : "");
+    snprintf(perf, sizeof perf, "%s · 3D %s %.1f ms · %.2f M tri · %u draws · GPU %.0f MB%s%s · %s", cnt, a->last3d_moving ? "moving" : "still", a->last3d_ms, st.tris / 1e6,
              st.draws, st.gpu_bytes / 1e6, ld, vb, a->moving ? T(a, "perf.moving") : T(a, "status.idle"));
     igPushFont(a->f_mono, 12.5f);
     ImVec2 ps = igCalcTextSize(perf, NULL, false, -1);

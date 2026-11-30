@@ -11,6 +11,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "ui.h"
+#include "viewcube.h"
+
+#define WHEEL_NOTCH_PX 100.0 /* a mouse wheel's notch in the lab's pixels (as tools.c's) */
 #include "calls.h"
 
 /* ---- the system's file dialogs ---- */
@@ -133,7 +136,7 @@ void desk_drop(App *a, const char *path) {
 }
 
 /* ---- the wheel and the touchpad: Ctrl + wheel and a mouse's wheel zoom; a touchpad's two-finger scroll (fractional
- * steps) pans (native.json touchpad_pan, on); a pinch zooms ---- */
+ * steps) zooms too since NAVCUBE (the owner's rule; Shift + scroll pans; wheel_mode auto: NUI3's pan); a pinch zooms ---- */
 /* NUI4: which device scrolled. SDL 3.4 gives no axis source (Wayland's wheel / finger) in its event, so the values decide:
  * a mouse's wheel sends whole steps, or with high-resolution scrolling (Wayland's axis_value120) multiples of 1/120 of a
  * step; a touchpad's fingers send continuous amounts (pixels / 10: 0.043, 0.37, ...). A mouse wheel always zooms (its
@@ -148,35 +151,46 @@ static int wheel_kind(float x, float y) {
     return 3;                                                   /* continuous: a touchpad's fingers */
 }
 int desk_wheel(App *a, const SDL_MouseWheelEvent *w, float mx, float my) {
-    int ctrl = (SDL_GetModState() & SDL_KMOD_CTRL) != 0;
+    SDL_Keymod mod = SDL_GetModState();
+    int ctrl = (mod & SDL_KMOD_CTRL) != 0, shift = (mod & SDL_KMOD_SHIFT) != 0;
     float x = w->x, y = w->y;
     if (w->direction == SDL_MOUSEWHEEL_FLIPPED) x = -x, y = -y;
     int kind = wheel_kind(x, y);
-    static double last_pad; /* a touchpad's stream stays one: a value that happens to be a 1/120 multiple mid-gesture still pans */
+    static double last_pad; /* a touchpad's stream stays one: a value that happens to be a 1/120 multiple mid-gesture is still the pad */
     if (kind == 3) last_pad = app_now();
     else if (kind == 2 && app_now() - last_pad < 400) kind = 3;
+    /* NAVCUBE (the owner, 30 Nov: "scroll on touch pad should not vertically pan but zoom in/out"): every scroll zooms
+     * (wheel_mode zoom, the default), toward the point under the cursor; Shift + scroll pans (both axes). wheel_mode pan: a
+     * fractional scroll pans; auto: NUI3's rule (a touchpad's two fingers pan, touchpad_pan). A user's own setting is kept. */
     const char *mode = nset_get("wheel_mode");
-    int force_zoom = mode && !strcmp(mode, "\"zoom\""), force_pan = mode && !strcmp(mode, "\"pan\"");
-    int pan = !ctrl && !force_zoom && (kind == 3 || (force_pan && kind == 2)) && nset_num("touchpad_pan", 1) != 0;
+    int m_auto = mode && !strcmp(mode, "\"auto\""), m_pan = mode && !strcmp(mode, "\"pan\"");
+    int pan = !ctrl && (shift || (m_auto && kind == 3 && nset_num("touchpad_pan", 1) != 0) || (m_pan && (kind == 2 || kind == 3)));
     static int said = -1; /* the session log says which device was detected, each time it changes */
-    if (said != kind && kind) {
-        said = kind;
+    if (said != kind * 2 + pan && kind) {
+        said = kind * 2 + pan;
         static const char *const K[4] = {"", "a mouse wheel (whole steps)", "a mouse wheel (high-resolution steps)", "a touchpad (continuous)"};
-        slog("wheel: %s: %s (dx %.3f dy %.3f%s, device %u, wheel_mode %s)", K[kind], pan ? "pans" : "zooms", x, y, ctrl ? ", Ctrl" : "", (unsigned)w->which, mode ? mode : "auto");
+        slog("wheel: %s: %s (dx %.3f dy %.3f%s%s, device %u, wheel_mode %s)", K[kind], pan ? "pans" : "zooms", x, y, ctrl ? ", Ctrl" : "", shift ? ", Shift" : "",
+             (unsigned)w->which, mode ? mode : "zoom (default)");
     }
     if (pan) {
-        nv_cam_pan(&a->cam, -x * 24 * a->scale, y * 24 * a->scale, a->vh);
+        float px = x, py = y;
+        if (shift && px == 0 && kind == 1) px = 0; /* (a mouse wheel with Shift: vertical stays vertical) */
+        nv_cam_pan(&a->cam, -px * 24 * a->scale, py * 24 * a->scale, a->vh);
         return 1;
     }
-    float steps = kind == 1 ? (y > 0 ? 1.f : y < 0 ? -1.f : 0.f) * (fabsf(y) > 1 ? fabsf(y) : 1.f) : y; /* fractions zoom by their share */
-    nv_cam_zoom_at(&a->cam, steps, mx - a->vx, my - a->vy, a->vw, a->vh);
+    if (a->walk_on) { /* NAVCUBE walk mode: the wheel sets the walk speed (x1.25 a notch), not a zoom */
+        a->walk_speed = fmin(50000, fmax(100, a->walk_speed * pow(1.25, kind == 1 ? (y > 0 ? 1 : y < 0 ? -1 : 0) : y)));
+        return 1;
+    }
+    /* the zoom: one notch (or a touchpad's share of one: its fractions) is one step of nav_zoom_step (clamped, rate-limited) */
+    float steps = kind == 1 ? (y > 0 ? 1.f : y < 0 ? -1.f : 0.f) * (fabsf(y) > 1 ? fabsf(y) : 1.f) : y;
+    if (steps != 0) nav_zoom_step(a, steps, kind, mx, my);
     return 1;
 }
 void desk_pinch(App *a, float scale) {
     if (!(scale > 0.01f && scale < 100)) return;
-    float mx, my;
-    SDL_GetMouseState(&mx, &my);
-    nv_cam_zoom_at(&a->cam, log(scale) / -log(0.85), mx - a->vx, my - a->vy, a->vw, a->vh); /* zoom_at: 0.85^steps */
+    /* fingers apart (scale > 1) zoom in, about the pointer as the app last saw it; as many lab pixels as that factor is */
+    nav_zoom_step(a, (float)(log(scale) / (WHEEL_NOTCH_PX * 0.001)), 4, a->mouse_x, a->mouse_y);
 }
 
 /* ---- the section box by numbers (the lab's small sheet shows its top and bottom; here all six faces, metres in the

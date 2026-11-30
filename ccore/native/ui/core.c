@@ -152,6 +152,15 @@ void core_refresh(App *a) {
     }
     a->links_synced = -1; /* any change: the links compared again (an eye, a colour, a move, a reload) */
     a->vis_dirty = 1;
+    { /* NAVCUBE: project north (ADR 0045: the cube, the compass and Home turn with it; query north plan_turn_project, radians;
+       * null without a model: 0) */
+        Json n = {0};
+        double was = a->north;
+        a->north = core_query(a, "north", NULL, &n) == 0 && n.root ? jnum(n.root, "plan_turn_project", 0) : 0;
+        if (!isfinite(a->north)) a->north = 0;
+        if (a->north != was) a->dirty = 1;
+        json_free(&n);
+    }
     a->core_rev = a->asked_rev = rev; /* the queries above are not changes */
 }
 
@@ -303,6 +312,20 @@ static const char *const NATIVE_STRINGS[][3] = {
     {"native.cube.back", "Arrière", "Back"},
     {"native.cube.left", "Gauche", "Left"},
     {"native.cube.right", "Droite", "Right"},
+    {"native.nav.home", "Accueil", "Home"}, /* NAVCUBE: under the view cube (lib.rs `navigation`, viewcube.ts) */
+    {"native.nav.homeTip", "Vue 3D par défaut de tout ce qui est visible", "Default 3D view of everything visible"},
+    {"native.nav.settings", "Navigation", "Navigation"},
+    {"native.nav.zoomSpeed", "Vitesse du zoom", "Zoom speed"},
+    {"native.nav.wheelZoom", "Le défilement zoome (Maj : déplace)", "Scrolling zooms (Shift: pans)"},
+    {"native.nav.wheelPan", "Le pavé tactile déplace", "The touchpad pans"},
+    {"native.nav.wheelAuto", "Auto (pavé : déplace, molette : zoome)", "Auto (touchpad pans, wheel zooms)"},
+    {"native.nav.walk", "Marcher", "Walk"},
+    {"native.nav.walkTip", "Mode marche (G) : W A S D, Q E, glisser pour regarder ; Échap quitte", "Walk mode (G): W A S D, Q E, drag to look; Esc leaves"},
+    {"native.nav.walkStatus", "Marche · {speed} m/s · W A S D, Q E, glisser : regarder, molette : vitesse · raccourcis à une lettre suspendus · Échap quitte",
+     "Walk · {speed} m/s · W A S D, Q E, drag: look, wheel: speed · letter shortcuts off · Esc leaves"},
+    {"native.nav.fitSel", "Cadrer sél.", "Fit sel."},
+    {"native.nav.fitSelTip", "Zoomer sur la sélection", "Zoom to the selection"},
+    {"native.nav.fitTip", "Zoomer sur tout ce qui est visible (F ou double-clic)", "Zoom to everything visible (F or double-click)"},
 };
 
 const char *T(App *a, const char *key) {
@@ -450,6 +473,16 @@ static int key_name_is(const char *name, SDL_Keycode k) {
     if (!strcmp(name, "delete")) return k == SDLK_DELETE;
     if (!strcmp(name, "escape")) return k == SDLK_ESCAPE;
     if (!strcmp(name, "enter")) return k == SDLK_RETURN;
+    /* NAVCUBE: the navigation's keys (KeyboardEvent.key names, lower case) */
+    if (!strcmp(name, "arrowleft")) return k == SDLK_LEFT;
+    if (!strcmp(name, "arrowright")) return k == SDLK_RIGHT;
+    if (!strcmp(name, "arrowup")) return k == SDLK_UP;
+    if (!strcmp(name, "arrowdown")) return k == SDLK_DOWN;
+    if (!strcmp(name, "pageup")) return k == SDLK_PAGEUP;
+    if (!strcmp(name, "pagedown")) return k == SDLK_PAGEDOWN;
+    if (!strcmp(name, "home")) return k == SDLK_HOME;
+    if (!strcmp(name, "+")) return k == SDLK_PLUS || k == SDLK_KP_PLUS;
+    if (!strcmp(name, "-")) return k == SDLK_MINUS || k == SDLK_KP_MINUS;
     return strlen(name) == 1 && (SDL_Keycode)(unsigned char)name[0] == k; /* SDL: lower-case letters are their ASCII */
 }
 
@@ -487,6 +520,7 @@ int core_key(App *a, SDL_Keycode k, SDL_Keymod mod, int typing) {
             buf_free(&o);
             return 1;
         }
+        if (*effect && strcmp(effect, "palette")) return nav_key(a, effect); /* NAVCUBE: the navigation's keys (tools.c) */
         if (!*action) return 1; /* the palette: not built natively */
         const JrVal *row = action_row(a, action);
         if (row && !jb(row, "enabled")) return 1;
