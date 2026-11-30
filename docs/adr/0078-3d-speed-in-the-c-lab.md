@@ -1010,6 +1010,16 @@ on his data; every optimisation a setting with a good default and an off value).
    after the front element is hidden (never answered) and after, far from the scene (the copy's picture has no proxies),
    and nothing from the copy with `pick_copy` off. **Alternative:** the 1-pixel read at the click (a synchronous wait on
    the GPU process) or the scan.
+78. **An element hidden is drawn first, the host told after that frame** (30 Nov 2026, GitHub's `lab_links_3d` "hide an
+   element of a link" 205 ms): a view rule hiding one element (the Navigator's, `viewRule`) goes through
+   `viewportKeys.ruleAfterFrame`: the viewport hides it at once (`localHide`: what is shown, its batches, the state
+   texture, a feedback frame) and calls the host in a frame callback after the viewport's, then a task; the host's sets
+   replace it when they arrive, at once on a refusal, after 1 s without an answer. Other rules (a class, a storey, a link,
+   show, isolate) still ask the host first. On battery, this machine: the feedback 13 to 23 ms (85 to 113 ms before), 7 to
+   20 ms on a machine 6 times slower than the reference (85 to 104 ms before). `lab_links_3d` times a change from the
+   frame callback's start (the condition's own pick, a scan of every element after a hide, is the test's work, not the
+   page's: most of GitHub's 205 ms) and checks that the first frame without the element came before the host's answer
+   (fails on the code before).
 
 ### Evidence (ticket VIS2)
 

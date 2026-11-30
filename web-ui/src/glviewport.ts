@@ -75,6 +75,7 @@ import {
   runAction, viewAdd, // VIEWSHEET: the section tool
   annotate, annotateCall, boxTool, deleteAnnotation, moveAnnotation, openViews, placing, select, selectLinked, selectionPending, state, toolCall,
   viewAnnotations, viewClip, visibility, visibilitySets, measure, measureCall, type MeasureState,
+  viewRule, // VIS2: an element hidden drawn first
   settingOut, // SETOUT
   userSettings, // 3D1: moving_fps
   refPlanes, // WAVE1B
@@ -815,6 +816,8 @@ interface GlStats {
   pickClickAt?: (cx: number, cy: number, copy: boolean) => { id: string | null; link: string | null; from: string | null };
   /** VIS2: the selection the last frame shows (selection ids | link | linked id) and when the viewport applied it. */
   selDrawn?: { key: string; at: number };
+  /** VIS2: elements hidden by the viewport first, the host told after the frame. */
+  rulesAfterFrame?: number;
   /** VIS2: selection changes drawn first, the host told after the frame; those the host refused. */
   selectsAfterFrame?: number;
   selectRefused?: number;
@@ -2563,8 +2566,15 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     return null;
   };
   // ---- end LNK3D ----
-  /** visibility.rs hidden_by over the whole sets. */
+  // VIS2 (28 Nov): elements hidden by the viewport first (ruleAfterFrame), until the host's sets have them, it refused, or 1 s
+  let localHide: { ids: Set<string>; seen: unknown; until: number } | null = null;
+  /** What is hidden: the host's sets (hiddenSets) and the viewport's own first hides (localHide). */
   const hiddenTest = () => {
+    const base = hiddenSets(), lh = localHide;
+    return lh ? (id: string) => lh.ids.has(id) || base(id) : base;
+  };
+  /** visibility.rs hidden_by over the whole sets. */
+  const hiddenSets = () => {
     const st = sets;
     if (!st) return () => false;
     const byView = new Set(st.by_view ?? []); // SEC1: the view's class, family, storey, material lists
@@ -4388,6 +4398,22 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     return true;
   };
   viewportKeys.selectAfterFrame = selectAfterFrame;
+  /** VIS2: an element hidden (a view rule on one element) drawn at once (localHide: what is shown, its batches, the state
+   *  texture, a feedback frame), the host told after that frame; the host's sets replace it when they arrive (a refusal: at
+   *  once). Other rules (a class, a storey, a link, show, isolate): false, the caller asks the host. */
+  viewportKeys.ruleAfterFrame = (op, rule) => {
+    if (op !== "hide" || !rule.element || rule.class || rule.storey || rule.link || !mesh || plan || !sets) return false;
+    const mine = { ids: new Set([rule.element]), seen: visibility.value, until: performance.now() + 1000 };
+    localHide = mine;
+    applyVisibility();
+    stats.rulesAfterFrame = (stats.rulesAfterFrame ?? 0) + 1;
+    requestAnimationFrame(() => setTimeout(() => {
+      mine.until = performance.now() + 1000; // (from the host's call: its answer within 1 s)
+      const err = viewRule(op, rule, true);
+      if (err) { console.warn("gl viewport: view rule:", err); if (localHide === mine) mine.until = 0; } // (refused: the host's sets at once)
+    }, 0));
+    return true;
+  };
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -4902,6 +4928,12 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     } else if (!loading && mesh && wantRev === rev && mesh.rev !== state.value.rev && rev.startsWith("d")) {
       mesh.rev = stats.meshRev = state.value.rev; // LNK3D: a new rev drawing the same (a hide in a view): its frame is this rev's
       dirty = true;
+    }
+    if (localHide && (visibility.value !== localHide.seen || performance.now() > localHide.until)) { // VIS2: the host's sets
+      const timedOut = visibility.value === localHide.seen;
+      localHide = null;
+      if (timedOut) applyVisibility(); // (no answer from the host within 1 s: its sets as they are)
+      else visKey = "\u0001"; // (the host's sets: applied below, whatever their key)
     }
     if (visibility.value !== seenVis) { // a change (or the box tool): what is hidden, the box
       seenVis = visibility.value;

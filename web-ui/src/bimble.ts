@@ -1226,6 +1226,9 @@ export const viewportKeys: {
   /** VIS2: a selection change drawn by the viewport at once, the host told after that frame (`link` null: the open model's
    *  `ids`; else that link's one id or none). False when the viewport cannot (no model drawn): the caller selects itself. */
   selectAfterFrame?: (link: string | null, ids: string[]) => boolean;
+  /** VIS2: a view rule drawn by the viewport at once (an element hidden), the host told after that frame (viewRule's
+   *  `direct` call); false when the viewport cannot (another rule, no model drawn): the caller asks the host itself. */
+  ruleAfterFrame?: (op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }) => boolean;
 } = {};
 // ---- end KEY1 ----
 
@@ -1796,7 +1799,9 @@ export const meshKey = () => tryQuery<{ draw: number; links: number; rev: number
 /** A linked element's property and quantity sets (in `query element {id, link}`). */
 export interface PropertySet { name: string; properties: { name: string; value: string }[]; type: string }
 /** The Navigator's eye: hide, show or isolate a class, a link's storey, a link or an element (hidden action view_rule). */
-export function viewRule(op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }): string | null {
+export function viewRule(op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }, direct = false): string | null {
+  // (VIS2: an element hidden is drawn by the viewport first, the host told after that frame: viewportKeys.ruleAfterFrame)
+  if (!direct && viewportKeys.ruleAfterFrame?.(op, rule)) return null;
   try { actionWith("view_rule", { op, ...rule }); return null; } catch (e) { return message(e); }
 }
 export function noteAdd(link: string, element: string, text: string): string | null {

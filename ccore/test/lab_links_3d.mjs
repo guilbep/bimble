@@ -198,7 +198,9 @@ async function main() {
   const pix = (kind) => evalJs(`${PIX}(${JSON.stringify(kind)})`);
   // an input timed from its start to the end of the first frame after it that meets `cond` (ADR 0074)
   const timedOnce = (startJs, cond) => evalJs(`new Promise((res) => { const g = window.__bbGl, f0 = g.frames, t0 = performance.now(); Promise.resolve((${startJs})());
-    const tick = () => { if (g.frames > f0 && (${cond})) res(performance.now() - t0); else if (performance.now() - t0 > 8000) res(-1); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
+    const tick = () => { const t = performance.now(); if (g.frames > f0 && (${cond})) res(t - t0); else if (t - t0 > 8000) res(-1); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
+  // (VIS2: the time is the frame callback's start, the frame there; the condition's own work (a pick: a scan of every element
+  // after a hide, up to 140 ms on 2 cores) is the test's, not the page's)
   const timings = [];
   const timed = async (what, startJs, cond, undoJs = null) => {
     await calm();
@@ -298,8 +300,29 @@ async function main() {
   check("an element of link_2 under some pixel", hit !== null, JSON.stringify(hit));
   if (hit) {
     const hideEl = `() => import('/src/bimble.ts').then((b) => b.viewRule("hide", { element: ${JSON.stringify(hit.id)} }))`;
-    const ms = await timed("hide an element of a link", hideEl, `window.__bbGl.pickInfoAt(${hit.x}, ${hit.y})?.id !== ${JSON.stringify(hit.id)}`);
+    // (VIS2: first on a machine 6 times slower than the reference one (GitHub's runner measured 205 ms unthrottled): this
+    // host calibrated (lab_inputs_links' loop, median of 5; the reference machine's 25.0 ms), the CPU throttled by what is
+    // left of the factor. The hide drawn by the viewport first, the host told after that frame (ADR 0078 decision 78); the
+    // code before took 100 to 113 ms here unthrottled on battery, its first hide the slowest: this one is the first)
+    await calm();
+    const loopMs = [];
+    for (let i = 0; i < 5; i++) loopMs.push(await evalJs(`(() => { const a = new Float64Array(1 << 16); let s = 0; const t0 = performance.now(); for (let r = 0; r < 300; r++) for (let i = 0; i < a.length; i++) { a[i] = a[i] * 1.0000001 + i; s += a[i]; } return s > -1 ? performance.now() - t0 : 0; })()`));
+    loopMs.sort((a, b) => a - b);
+    const slower = Math.max(0.1, loopMs[2] / 25.0), rate6 = Math.max(1, Math.round((6 / slower) * 100) / 100);
+    await S("Emulation.setCPUThrottlingRate", { rate: rate6 });
+    try {
+      const ms6 = await timedOnce(hideEl, `window.__bbGl.pickInfoAt(${hit.x}, ${hit.y})?.id !== ${JSON.stringify(hit.id)}`);
+      check(`hide an element of a link, 6x slower than the reference machine (this host ${slower.toFixed(2)}x, throttled ${rate6}x): feedback within 200 ms (ADR 0074)`, ms6 >= 0 && ms6 < 200, `${ms6.toFixed(1)} ms, load ${loadNow()}`);
+    } finally { await S("Emulation.setCPUThrottlingRate", { rate: 1 }); }
+    await evalJs("(async () => (await import('/src/bimble.ts')).runAction('show_all'))()");
+    await waitFor("shown again", 5000, () => evalJs(`window.__bbGl.pickInfoAt(${hit.x}, ${hit.y})?.id === ${JSON.stringify(hit.id)}`));
+    // (and whether the first frame without it came before the host's answer: the host's visibility as before the hide then)
+    await evalJs("(async () => { const b = await import('/src/bimble.ts'); window.__b = b; window.__drawnFirst = null; return 1; })()");
+    const ms = await timed("hide an element of a link", `() => { window.__vis0 = window.__b.visibility.value; return (${hideEl})(); }`,
+      `window.__bbGl.pickInfoAt(${hit.x}, ${hit.y})?.id !== ${JSON.stringify(hit.id)} && ((window.__drawnFirst ??= window.__b.visibility.value === window.__vis0), true)`);
     check("hide an element of a link: the frame after it shows it gone (not picked there)", ms >= 0, `${ms.toFixed(1)} ms`);
+    const first = await evalJs("window.__drawnFirst");
+    check("hide an element of a link: drawn before the host's answer (the viewport first, the host told after that frame: ADR 0078 decision 78)", first === true, `the host's visibility already changed at that frame: ${first === false}`);
     await noRefetch("hide an element");
     await evalJs("(async () => (await import('/src/bimble.ts')).runAction('show_all'))()");
     await waitFor("shown again", 5000, () => evalJs(`window.__bbGl.pickInfoAt(${hit.x}, ${hit.y})?.id === ${JSON.stringify(hit.id)}`));
