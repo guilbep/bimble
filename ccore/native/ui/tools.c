@@ -12,6 +12,7 @@
 #include <string.h>
 #include "ui.h"
 #include "calls.h"
+#include "viewcube.h"
 
 static void ray_json(App *a, float mx, float my, float tol_px, char *body, size_t n) {
     double o[3], d[3], o2[3], d2[3];
@@ -150,7 +151,7 @@ void tool_box_draw(App *a, ImDrawList *dl) {
     ImDrawList_PopClipRect(dl);
 }
 
-/* ---- NUI4: the camera's moves of the view cube, Home, Fit all and Top animated (anim_ms, 250 ms; 0 jumps): the first frame
+/* ---- NUI4: the camera's moves of the view cube, Home, Fit all and Top animated (anim_ms, 300 ms since NAVCUBE; 0 jumps): the first frame
  * after the click is a moving frame (the moving budget), never a full-detail still frame of the new view (100-165 ms on the
  * owner's project before its picture moved at all); the still frame comes when the move ends. ---- */
 static nv_camera anim_from, anim_to;
@@ -161,7 +162,7 @@ void anim_shift(const double c[3]) {
     for (int k = 0; k < 3; k++) anim_from.target[k] -= c[k];
 }
 static void anim_commit(App *a) {
-    double ms = nset_num("anim_ms", 250);
+    double ms = nset_num("anim_ms", 300); /* NAVCUBE: lib.rs TURN_SECONDS (0.3 s) */
     if (ms <= 0 || ms > 2000) { a->anim_on = 0, a->dirty = 1; return; }
     anim_to = a->cam, a->cam = anim_from;
     anim_t0 = app_now(), anim_dur = ms, a->anim_on = 1;
@@ -175,7 +176,7 @@ void anim_tick(App *a) {
         a->moving = 1, a->last_move = app_now(), a->dirty = 1; /* still after the usual 150 ms */
         return;
     }
-    double e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k); /* ease in and out */
+    double e = k * k * (3 - 2 * k); /* NAVCUBE: smoothstep, as lib.rs `animate` */
     nv_camera c = anim_to;
     double dy = remainder(anim_to.yaw - anim_from.yaw, 2 * NV_PI); /* the short way round */
     c.yaw = anim_from.yaw + dy * e;
@@ -193,91 +194,247 @@ void app_fit_anim(App *a) { anim_begin(a), app_fit(a), anim_commit(a); }
 void view_top_anim(App *a) { anim_begin(a), view_top(a), anim_commit(a); }
 void view_home_anim(App *a) { anim_begin(a), view_home(a), anim_commit(a); }
 
-/* ---- the view cube (ViewCube in glviewport.ts): the camera's turn shown on a cube at the view's top
- * right; a click on a face looks along it (Top: orthographic from above) ---- */
-static const char *const FACE_KEY[6] = {"native.cube.right", "native.cube.left", "native.cube.back", "native.cube.front", "native.cube.top", "native.cube.bottom"};
-int view_cube(App *a, ImDrawList *dl, float mx, float my, int click) {
+/* ---- NAVCUBE: the view cube, a port of the lab's (web-ui/src/viewcube.ts, itself the Rust viewer's viewcube.rs): its
+ * geometry is viewcube.c's (the same functions, tested against viewcube.ts on one table), drawn here with ImGui's draw list
+ * as the lab draws its 2D canvas (no shader): a 120 px square 8 px from the view's top right (display scale applied), the
+ * cube turned with the camera (yaw less project north: ADR 0045, FRONT is the building's south), its 26 targets, the hovered
+ * one filled with the control accent (ink; pink is selection only, ADR 0049), the compass ring under it (N red, the far half
+ * behind the cube, the near half in front), Home and Fit all under it (the lab's buttons: 64 x 22, a stone border, sheet,
+ * 13 px text). A plan or a section (ADR 0021): no cube, no Home; Fit all stays, at the top. A press on any of it never
+ * reaches the 3D view (no pick, no orbit): a click on a target turns there (nav_look), a drag on the cube orbits (0.008
+ * rad/px), a drag beside it (the ring) turns about the vertical (0.01 rad/px). ---- */
+/* A CSS font size (the em) as ImGui's (the line's height, ascender to descender: Source Sans 3's hhea 1024 + 400 a 1000 em) */
+#define CSS_EM 1.424f
+#ifndef TEXT_MID
+#define TEXT_MID 0.5f /* the line's middle at y (canvas: the em box's) */
+#endif
+typedef struct {
+    float x, y, s;  /* the square's top left, the display scale */
+    int cube;       /* the cube is shown (a 3D view) */
+    ImVec2 b0[3], b1[3]; /* Home, Fit all, Fit selection (b0[k].x < 0: not shown) */
+} Nav;
+
+static int nav_flat(App *a) { return a->view_name[0] != 0 || a->nav_flat; }
+static int nav_layout(App *a, Nav *n) {
     if (a->screen_kind != SCR_MAIN || a->show != SHOW_VIEW) return 0;
-    float s = a->scale, R = 34 * s;
-    float cx = a->vx + a->vw - 60 * s, cy = a->vy + 60 * s;
-    double e[3];
-    nv_camera c = a->cam;
-    c.target[0] = c.target[1] = c.target[2] = 0, c.dist = 1;
-    nv_cam_eye(&c, e); /* the direction to the eye */
-    double f[3] = {-e[0], -e[1], -e[2]};
-    double sx[3] = {f[1], -f[0], 0}, sl = sqrt(sx[0] * sx[0] + sx[1] * sx[1]);
-    if (sl < 1e-9) sx[0] = -sin(c.yaw), sx[1] = cos(c.yaw), sl = 1;
-    for (int i = 0; i < 3; i++) sx[i] /= sl;
-    double u[3] = {sx[1] * f[2] - sx[2] * f[1], sx[2] * f[0] - sx[0] * f[2], sx[0] * f[1] - sx[1] * f[0]};
-    static const int N[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    int hit_face = -1;
-    float best = -1;
-    for (int fc = 0; fc < 6; fc++) {
-        double facing = -(N[fc][0] * f[0] + N[fc][1] * f[1] + N[fc][2] * f[2]);
-        if (facing <= 0.05) continue;
-        ImVec2 q[4];
-        int ax = fc / 2, a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
-        for (int k = 0; k < 4; k++) {
-            double p[3] = {0, 0, 0};
-            p[ax] = N[fc][ax] * 0.5;
-            p[a1] = (k == 1 || k == 2) ? 0.5 : -0.5;
-            p[a2] = (k >= 2) ? 0.5 : -0.5;
-            double px = p[0] * sx[0] + p[1] * sx[1] + p[2] * sx[2], py = p[0] * u[0] + p[1] * u[1] + p[2] * u[2];
-            q[k] = V2(cx + (float)px * R * 1.4f, cy - (float)py * R * 1.4f);
-        }
-        /* inside the quad (convex): the same side of each edge */
-        int in = 1;
-        float sign = 0;
-        for (int k = 0; k < 4; k++) {
-            ImVec2 p0 = q[k], p1 = q[(k + 1) % 4];
-            float cr = (p1.x - p0.x) * (my - p0.y) - (p1.y - p0.y) * (mx - p0.x);
-            if (sign == 0) sign = cr;
-            else if (cr * sign < 0) in = 0;
-        }
-        if (in && facing > best) best = (float)facing, hit_face = fc;
-        if (dl) {
-            ImU32 fill = in ? C_PINK : C_SHEET;
-            ImDrawList_AddQuadFilled(dl, q[0], q[1], q[2], q[3], fill);
-            ImDrawList_AddQuad(dl, q[0], q[1], q[2], q[3], C_STONE, 1 * s, 0);
-            const char *lab = T(a, FACE_KEY[fc]);
-            ImVec2 c0 = V2((q[0].x + q[2].x) / 2, (q[0].y + q[2].y) / 2);
-            ImVec2 ts = igCalcTextSize(lab, NULL, false, -1);
-            if (facing > 0.35) ImDrawList_AddText_FontPtr(dl, a->f_text, 11 * s, V2(c0.x - ts.x * 11 / 28 * s, c0.y - 6 * s), C_INK, lab, NULL, 0, NULL);
-        }
+    float s = a->scale;
+    if (a->vw < (VC_SIZE + 2 * VC_MARGIN) * s || a->vh < (VC_SIZE + 2 * VC_MARGIN) * s) return 0; /* lib.rs `navigation`: smaller than it, none */
+    n->s = s, n->x = a->vx + a->vw - (float)(VC_MARGIN + VC_SIZE) * s, n->y = a->vy + (float)VC_MARGIN * s;
+    n->cube = !nav_flat(a);
+    float bw = (float)VC_BTN_W; /* wider when a language's words need it (French: "Tout afficher") */
+    static const char *const BK[3] = {"native.nav.home", "native.fit", "native.nav.fitSel"};
+    for (int b = 0; b < 3; b++) {
+        float w = ImFont_CalcTextSizeA(a->f_text, 13 * CSS_EM, 1e9f, 0, T(a, BK[b]), NULL, NULL).x + 12;
+        if (w > bw) bw = w > (float)VC_SIZE ? (float)VC_SIZE : w;
     }
-    /* Home and Fit all under the cube (the lab's buttons beside its view cube) */
-    for (int b = 0; b < 2; b++) {
-        float bx = cx, by = cy + R * 1.4f + (22 + 40 * b) * s;
-        int hov = (mx - bx) * (mx - bx) + (my - by) * (my - by) < 16 * 16 * s * s;
-        if (dl) {
-            ImDrawList_AddCircleFilled(dl, V2(bx, by), 16 * s, hov ? C_SUNK : C_SHEET, 0);
-            ImDrawList_AddCircle(dl, V2(bx, by), 16 * s, C_STONE, 0, 1 * s, 0);
-            icon_draw(a, dl, icon_for(a, b ? "fit" : "top"), bx - 10 * s, by - 10 * s, 20 * s, C_INK);
-        }
-        if (click && hov) {
-            if (b) app_fit_anim(a);
-            else view_home_anim(a);
+    float bx = n->x + ((float)VC_SIZE - bw) / 2 * s, by = n->cube ? n->y + (float)(VC_SIZE + VC_GAP) * s : n->y;
+    if (n->cube) {
+        n->b0[0] = V2(bx, by), n->b1[0] = V2(bx + bw * s, by + (float)VC_BTN_H * s);
+        by += (float)(VC_BTN_H + VC_GAP) * s;
+    } else n->b0[0] = n->b1[0] = V2(-1, -1);
+    n->b0[1] = V2(bx, by), n->b1[1] = V2(bx + bw * s, by + (float)VC_BTN_H * s);
+    /* Rust's "Fit sel." under them while something is selected (lib.rs `navigation`; the lab has none) */
+    by += (float)(VC_BTN_H + VC_GAP) * s;
+    if (a->selected) n->b0[2] = V2(bx, by), n->b1[2] = V2(bx + bw * s, by + (float)VC_BTN_H * s);
+    else n->b0[2] = n->b1[2] = V2(-1, -1);
+    return 1;
+}
+int nav_cube_rect(App *a, float r[4]) {
+    Nav n;
+    if (!nav_layout(a, &n)) return 0;
+    r[0] = n.x, r[1] = n.y, r[2] = (float)VC_SIZE * n.s, r[3] = n.b1[1].y - n.y;
+    return 1;
+}
+/* the cube's cells now, window px */
+static int nav_cells(App *a, const Nav *n, vc_cell cs[27]) {
+    double cx, cy, r;
+    vc_geom(VC_SIZE * n->s, &cx, &cy, &r);
+    return vc_cells(a->cam.yaw - a->north, a->cam.pitch, n->x + cx, n->y + cy, r, cs);
+}
+int nav_cube_cell(App *a, const int d[3], float *x, float *y) {
+    Nav n;
+    vc_cell cs[27];
+    if (!nav_layout(a, &n) || !n.cube) return 0;
+    int k = nav_cells(a, &n, cs);
+    for (int i = 0; i < k; i++)
+        if (cs[i].dir[0] == d[0] && cs[i].dir[1] == d[1] && cs[i].dir[2] == d[2]) { /* viewcube.ts cellAt: the first such cell */
+            double sx = 0, sy = 0;
+            for (int q = 0; q < 4; q++) sx += cs[i].poly[q].x, sy += cs[i].poly[q].y;
+            *x = (float)(sx / 4), *y = (float)(sy / 4);
             return 1;
         }
-    }
-    if (!click || hit_face < 0) return 0;
-    static const double YAW[6] = {0, NV_PI, NV_PI / 2, -NV_PI / 2, 0, 0};
-    if (hit_face == 4) { view_top_anim(a); return 1; }
+    return 0;
+}
+static int in_rect(float x, float y, ImVec2 p0, ImVec2 p1) { return p0.x >= 0 && x >= p0.x && y >= p0.y && x < p1.x && y < p1.y; }
+static int on_square(const Nav *n, float x, float y) { return n->cube && x >= n->x && y >= n->y && x < n->x + VC_SIZE * n->s && y < n->y + VC_SIZE * n->s; }
+static int nav_hit(App *a, const Nav *n, float x, float y, int d[3]) {
+    vc_cell cs[27];
+    int k = nav_cells(a, n, cs);
+    return vc_hit(cs, k, x, y, d);
+}
+
+void nav_look(App *a, double yaw, double pitch) { /* lib.rs turn_to: the camera turns about its target, the shortest way */
     anim_begin(a);
-    a->cam.yaw = hit_face == 5 ? a->cam.yaw : YAW[hit_face];
-    a->cam.pitch = hit_face == 5 ? -1.5707 : 0;
+    a->cam.yaw = vc_turn_end_yaw(a->cam.yaw, yaw), a->cam.pitch = pitch;
     anim_commit(a);
+}
+void nav_home(App *a) { /* lib.rs `navigation` Home: the default view (project north), then fit all */
+    if (nav_flat(a)) return;
+    anim_begin(a);
+    a->cam.yaw = vc_turn_end_yaw(a->cam.yaw, VC_HOME_YAW + a->north), a->cam.pitch = VC_HOME_PITCH;
+    app_fit(a);
+    anim_commit(a);
+}
+
+int nav_press(App *a, float x, float y, int button) {
+    Nav n;
+    if (!nav_layout(a, &n)) return 0;
+    for (int b = 0; b < 3; b++)
+        if (in_rect(x, y, n.b0[b], n.b1[b])) {
+            if (button == SDL_BUTTON_LEFT) a->nav_btn = b + 1;
+            return 1;
+        }
+    if (!on_square(&n, x, y)) return 0;
+    if (button == SDL_BUTTON_LEFT) a->cube_drag = 1, a->cube_moved = 0, a->cube_x0 = a->cube_lx = x, a->cube_y0 = a->cube_ly = y;
+    return 1; /* the cube's square takes every press (the lab's canvas over the view) */
+}
+int nav_motion(App *a, float x, float y) {
+    if (a->nav_btn) return 1;
+    if (!a->cube_drag) return 0;
+    Nav n;
+    if (!nav_layout(a, &n) || !n.cube) { a->cube_drag = 0; return 1; }
+    if (hypotf(x - a->cube_x0, y - a->cube_y0) > VC_CLICK_PX * n.s) a->cube_moved = 1;
+    float dx = (x - a->cube_lx) / n.s, dy = (y - a->cube_ly) / n.s; /* logical px, as the lab's CSS px */
+    if (!a->cube_moved || (dx == 0 && dy == 0)) return 1;
+    a->cube_lx = x, a->cube_ly = y;
+    a->anim_on = 0; /* the hand takes over from a turn */
+    int d[3];
+    /* on the ring (beside the cube): turn about the vertical; on the cube: orbit (viewcube.rs `show`: where the pointer is now) */
+    if (!nav_hit(a, &n, x, y, d)) vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_RING_RAD_PX, 0, NULL);
+    else vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_ORBIT_RAD_PX, dy * VC_ORBIT_RAD_PX, NULL);
+    a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+    return 1;
+}
+int nav_release(App *a, float x, float y) {
+    Nav n;
+    int had = a->cube_drag || a->nav_btn;
+    if (!had) return 0;
+    int lay = nav_layout(a, &n), btn = a->nav_btn, moved = a->cube_moved, cube = a->cube_drag;
+    a->cube_drag = a->nav_btn = a->cube_moved = 0;
+    if (!lay) return 1;
+    if (btn && in_rect(x, y, n.b0[btn - 1], n.b1[btn - 1])) {
+        if (btn == 1) nav_home(a);
+        else if (btn == 2) app_fit_anim(a);
+        else nav_fit_selection(a);
+        return 1;
+    }
+    int d[3];
+    if (cube && !moved && n.cube && nav_hit(a, &n, x, y, d)) {
+        double yaw, pitch;
+        vc_orientation(d, &yaw, &pitch);
+        nav_look(a, yaw + a->north, pitch);
+    }
     return 1;
 }
 
+/* French capitals with their accents (UTF-8, Latin-1 letters): "Arrière" -> "ARRIÈRE" */
+static void upper(const char *in, char *out, size_t n) {
+    size_t k = 0;
+    for (const unsigned char *p = (const unsigned char *)in; *p && k + 2 < n; p++) {
+        if (*p == 0xC3 && p[1] >= 0xA0 && p[1] <= 0xBE && p[1] != 0xB7) out[k++] = (char)0xC3, out[k++] = (char)(p[1] - 0x20), p++;
+        else out[k++] = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+    }
+    out[k] = 0;
+}
+static void text_mid(ImDrawList *dl, ImFont *f, float css_px, float x, float y, ImU32 col, const char *t) { /* textAlign center, textBaseline middle */
+    float size = css_px * CSS_EM;
+    ImVec2 ts = ImFont_CalcTextSizeA(f, size, 1e9f, 0, t, NULL, NULL);
+    ImDrawList_AddText_FontPtr(dl, f, size, V2(x - ts.x / 2, y - size * TEXT_MID), col, t, NULL, 0, NULL);
+}
+#define RGB(r, g, b) (0xFF000000u | (uint32_t)(b) << 16 | (uint32_t)(g) << 8 | (uint32_t)(r))
+
+void nav_draw(App *a, ImDrawList *dl) {
+    Nav n;
+    a->cube_hovered = 0;
+    if (!nav_layout(a, &n)) { a->cube_drag = a->nav_btn = 0; return; }
+    float s = n.s, mx = a->mouse_x, my = a->mouse_y;
+    if (n.cube) {
+        double cx, cy, r, right[3], up[3], back[3];
+        vc_geom(VC_SIZE * s, &cx, &cy, &r);
+        cx += n.x, cy += n.y;
+        double yaw = a->cam.yaw - a->north, pitch = a->cam.pitch;
+        vc_axes(yaw, pitch, right, up, back);
+        vc_cell cs[27];
+        int k = vc_cells(yaw, pitch, cx, cy, r, cs);
+        if (!a->drag && !a->cube_drag && on_square(&n, mx, my) && !igGetIO_Nil()->WantCaptureMouse) a->cube_hovered = vc_hit(cs, k, mx, my, a->cube_hover);
+        else if (a->cube_drag && !a->cube_moved) a->cube_hovered = vc_hit(cs, k, mx, my, a->cube_hover);
+        if (a->cube_hovered) igSetMouseCursor(ImGuiMouseCursor_Hand);
+        for (int near = 0; near < 2; near++) {
+            if (near) { /* the cells, back to front, between the ring's halves */
+                for (int i = 0; i < k; i++) {
+                    int face = (cs[i].dir[0] != 0) + (cs[i].dir[1] != 0) + (cs[i].dir[2] != 0) == 1;
+                    int hov = a->cube_hovered && !memcmp(a->cube_hover, cs[i].dir, sizeof cs[i].dir);
+                    ImVec2 q[4];
+                    for (int c = 0; c < 4; c++) q[c] = V2((float)cs[i].poly[c].x, (float)cs[i].poly[c].y);
+                    ImDrawList_AddConvexPolyFilled(dl, q, 4, hov ? C_INK : face ? RGB(214, 214, 214) : RGB(196, 196, 196), 0);
+                    ImDrawList_AddPolyline(dl, q, 4, RGB(150, 150, 150), 0.6f * s, ImDrawFlags_Closed);
+                }
+            }
+            /* the compass ring under the cube, in the horizontal plane: 48 segments 5 px wide, round caps */
+            for (int seg = 0; seg < 48; seg++) {
+                double a0 = seg / 48.0 * 2 * NV_PI, a1 = (seg + 1) / 48.0 * 2 * NV_PI, pm[3], p0[3], p1[3];
+                vc_ring_point((a0 + a1) / 2, pm);
+                if ((pm[0] * back[0] + pm[1] * back[1] + pm[2] * back[2] >= 0) != near) continue;
+                vc_ring_point(a0, p0), vc_ring_point(a1, p1);
+                vc_p2 q0 = vc_to_screen(p0, right, up, cx, cy, r), q1 = vc_to_screen(p1, right, up, cx, cy, r);
+                ImDrawList_AddLine(dl, V2((float)q0.x, (float)q0.y), V2((float)q1.x, (float)q1.y), RGB(90, 90, 90), 5 * s, 0);
+                ImDrawList_AddCircleFilled(dl, V2((float)q0.x, (float)q0.y), 2.5f * s, RGB(90, 90, 90), 12);
+                ImDrawList_AddCircleFilled(dl, V2((float)q1.x, (float)q1.y), 2.5f * s, RGB(90, 90, 90), 12);
+            }
+            for (int l = 0; l < 4; l++) {
+                double wp[3];
+                vc_letter_point(l, wp);
+                if ((wp[0] * back[0] + wp[1] * back[1] + wp[2] * back[2] >= 0) != near) continue;
+                vc_p2 p = vc_to_screen(wp, right, up, cx, cy, r);
+                ImDrawList_AddCircleFilled(dl, V2((float)p.x, (float)p.y), 7.5f * s, RGB(70, 70, 70), 0);
+                static const char *const LT[4] = {"N", "E", "S", "W"};
+                text_mid(dl, a->f_text, 10 * s, (float)p.x, (float)p.y, l == 0 ? RGB(255, 90, 90) : RGB(255, 255, 255), LT[l]);
+            }
+        }
+        /* the faces' labels, centred on the faces turned to the viewer (the UI's language, in capitals) */
+        static const int F[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        static const char *const FK[6] = {"native.cube.right", "native.cube.left", "native.cube.back", "native.cube.front", "native.cube.top", "native.cube.bottom"};
+        for (int f = 0; f < 6; f++) {
+            if (F[f][0] * back[0] + F[f][1] * back[1] + F[f][2] * back[2] <= 0.25) continue;
+            double p3[3] = {F[f][0], F[f][1], F[f][2]};
+            vc_p2 p = vc_to_screen(p3, right, up, cx, cy, r);
+            char lab[64];
+            upper(T(a, FK[f]), lab, sizeof lab);
+            text_mid(dl, a->f_text, 9 * s, (float)p.x, (float)p.y, RGB(60, 60, 60), lab);
+        }
+    }
+    /* Home and Fit all (viewcube.ts `button`: 64 x 22, a 1 px stone border, radius 8, the sheet, 13 px ink text) */
+    static const char *const BK[3] = {"native.nav.home", "native.fit", "native.nav.fitSel"},
+                             *const TK[3] = {"native.nav.homeTip", "native.nav.fitTip", "native.nav.fitSelTip"};
+    for (int b = 0; b < 3; b++) {
+        if (n.b0[b].x < 0) continue;
+        ImDrawList_AddRectFilled(dl, n.b0[b], n.b1[b], C_SHEET, 8 * s, 0);
+        ImDrawList_AddRect(dl, n.b0[b], n.b1[b], C_STONE, 8 * s, 1 * s, 0); /* (ImGui puts the line on the pixels inside) */
+        text_mid(dl, a->f_text, 13 * s, (n.b0[b].x + n.b1[b].x) / 2, (n.b0[b].y + n.b1[b].y) / 2, C_INK, T(a, BK[b]));
+        if (in_rect(mx, my, n.b0[b], n.b1[b]) && !a->drag && !a->cube_drag && !igGetIO_Nil()->WantCaptureMouse) igSetMouseCursor(ImGuiMouseCursor_Hand), igSetTooltip("%s", T(a, TK[b]));
+    }
+}
+
+/* NAVCUBE: Top as the lab's (glviewport.ts viewActions.top, ribbon.rs): from above at pitch 1.5, north up (project north),
+ * the projection and the framing kept (it was orthographic and fitted: the ribbon's Orthographic switch then said
+ * perspective while the camera was orthographic) */
 void view_top(App *a) {
-    a->cam.yaw = -NV_PI / 2, a->cam.pitch = 1.5707;
-    app_fit(a);
-    a->cam.ortho = 1;
+    if (a->view_name[0]) return; /* a plan or a section: already square on */
+    a->cam.yaw = vc_turn_end_yaw(a->cam.yaw, -NV_PI / 2 + a->north), a->cam.pitch = 1.5;
     a->dirty = 1;
 }
 void view_home(App *a) {
-    a->cam.yaw = -55 * NV_PI / 180, a->cam.pitch = 28 * NV_PI / 180, a->cam.ortho = 0;
+    a->cam.yaw = VC_HOME_YAW + a->north, a->cam.pitch = VC_HOME_PITCH, a->cam.ortho = 0;
     app_fit(a);
 }
 
@@ -345,4 +502,141 @@ void view_set(App *a, const char *name) {
     json_free(&c);
     buf_free(&b), buf_free(&o);
     a->dirty = 1;
+}
+
+/* ---- NAVCUBE: 3D navigation at the lab's and the Rust viewer's level (glviewport.ts NAV1, gl/nav.ts; lib.rs wheel_pivot,
+ * orbit_pivot_at, handle_view_input): the point under the pointer is the depth the last 3D frame left there (app.c's probe,
+ * one pixel read back, no CPU pick), else the plane through the target facing the viewer ---- */
+/* the point under (x, y) (window px) in the last picture: 1 a point of the geometry, 0 none known (nothing there, or not read) */
+int nav_point_at(App *a, float x, float y, double p[3]) {
+    if (a->probe_ok != 1 || fabsf(a->probe_x - x) > 0.5f || fabsf(a->probe_y - y) > 0.5f) return 0;
+    memcpy(p, a->probe_p, sizeof a->probe_p);
+    return 1;
+}
+/* the plane through the target facing the viewer, under (x, y) (Camera::on_target_plane) */
+static void target_plane_at(App *a, float x, float y, double p[3]) {
+    double o[3], d[3];
+    nv_cam_ray(&a->cam, x - a->vx, y - a->vy, a->vw, a->vh, o, d);
+    vc_on_target_plane(a->cam.target, a->cam.yaw, a->cam.pitch, a->cam.dist, o, d, p);
+}
+/* the selection's box (scene mm; lo = its centre when hi is NULL): the core's (cc_session_selection_bounds: the open model's
+ * selected elements, or the linked element) */
+int nav_selection_box(App *a, double lo[3], double *hi) {
+    if (!a->selected || !a->ses) return 0;
+    double l[3], h[3];
+    nv_ses_wr(a->loader);
+    int any = cc_session_selection_bounds(a->ses, l, h);
+    nv_ses_unwr(a->loader);
+    if (!any || !(l[0] <= h[0])) return 0;
+    for (int i = 0; i < 3; i++) {
+        double k = a->core_origin[i] - a->origin0[i]; /* the open scene's frame to the app's */
+        l[i] += k, h[i] += k;
+    }
+    if (hi) memcpy(lo, l, sizeof l), memcpy(hi, h, sizeof h);
+    else for (int i = 0; i < 3; i++) lo[i] = (l[i] + h[i]) / 2;
+    return 1;
+}
+/* Rust's "Fit sel." (lib.rs fit_selection): the camera fitted to the selection's box, its angles kept, animated */
+void nav_fit_selection(App *a) {
+    double lo[3], hi[3];
+    if (!nav_selection_box(a, lo, hi)) return;
+    anim_begin(a);
+    int ortho = a->cam.ortho;
+    double yaw = a->cam.yaw, pitch = a->cam.pitch;
+    nv_cam_fit_box(&a->cam, lo, hi);
+    a->cam.ortho = ortho, a->cam.yaw = yaw, a->cam.pitch = pitch;
+    anim_commit(a);
+}
+/* lib.rs handle_view_input, the wheel: zoom about the geometry under the cursor (in a plan: the plane, depth changes nothing on
+ * screen), kept while only the wheel moves the camera (the same pointer, the camera of the last zoom); factor < 1 zooms in. An
+ * orthographic camera's half height follows the distance (the framed size kept by the switch, as the lab's h = d tan(fov/2)). */
+void nav_zoom(App *a, double factor, float x, float y) {
+    double p[3];
+    int kept = a->zoom_kept && a->zoom_px == x && a->zoom_py == y && !memcmp(&a->zoom_cam, &a->cam, sizeof a->cam);
+    if (kept) memcpy(p, a->zoom_pivot, sizeof p);
+    else if (a->view_name[0] || !nav_point_at(a, x, y, p) || memcmp(&a->probe_cam, &a->cam, sizeof a->cam)) target_plane_at(a, x, y, p);
+    a->anim_on = 0;
+    double f = vc_zoom_at(a->cam.target, &a->cam.dist, factor, p);
+    if (a->cam.ortho) a->cam.ortho_h *= f;
+    memcpy(a->zoom_pivot, p, sizeof p), a->zoom_px = x, a->zoom_py = y, a->zoom_cam = a->cam, a->zoom_kept = 1;
+    a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+}
+/* a drag's move (dx, dy window px since the last): an orbit about the pivot picked under the press (else the target: the
+ * selection's centre is not known here), or a pan that keeps the grabbed point under the pointer */
+void nav_drag(App *a, float dx, float dy, int pan) {
+    float s = a->scale > 0 ? a->scale : 1;
+    a->anim_on = 0; /* the hand takes over from a turn */
+    if (pan) {
+        double e[3], q[3], f[3], sv[3], u[3];
+        nv_cam_eye(&a->cam, e);
+        if (!a->pan_grab) { /* the grabbed point's distance along the view (the target's when nothing is under the press) */
+            a->pan_grab = 1, a->pan_depth = 0;
+            if (nav_point_at(a, a->dx0, a->dy0, q) && !a->cam.ortho) {
+                double fw[3] = {a->cam.target[0] - e[0], a->cam.target[1] - e[1], a->cam.target[2] - e[2]}, l = sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+                double dd = l > 0 ? ((q[0] - e[0]) * fw[0] + (q[1] - e[1]) * fw[1] + (q[2] - e[2]) * fw[2]) / l : 0;
+                if (dd > 1) a->pan_depth = dd;
+            }
+        }
+        for (int i = 0; i < 3; i++) f[i] = a->cam.target[i] - e[i];
+        double fl = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+        if (fl < 1e-12) return;
+        for (int i = 0; i < 3; i++) f[i] /= fl;
+        sv[0] = f[1], sv[1] = -f[0], sv[2] = 0; /* render.c cam_axes */
+        double sl = sqrt(sv[0] * sv[0] + sv[1] * sv[1]);
+        if (sl < 1e-9) sv[0] = -sin(a->cam.yaw), sv[1] = cos(a->cam.yaw), sl = 1;
+        for (int i = 0; i < 3; i++) sv[i] /= sl;
+        u[0] = sv[1] * f[2] - sv[2] * f[1], u[1] = sv[2] * f[0] - sv[0] * f[2], u[2] = sv[0] * f[1] - sv[1] * f[0];
+        double half = a->cam.ortho ? a->cam.ortho_h : (a->pan_depth > 0 ? a->pan_depth : a->cam.dist) * tan(NV_FOV_Y / 2);
+        double k = 2 * half / (a->vh > 0 ? a->vh : 1);
+        for (int i = 0; i < 3; i++) a->cam.target[i] += -dx * k * sv[i] + dy * k * u[i];
+    } else {
+        /* the pivot, picked when the drag starts (lib.rs orbit_pivot_at): the geometry under the press (the depth the last 3D
+         * frame left there, read back while the pointer rested or by the press's own frame), else the selection's centre,
+         * else none (the target). Never waited for: a read not back yet is no point. */
+        if (!a->orbit_pivot_set) {
+            a->orbit_pivot_set = 1, a->orbit_has_pivot = 1;
+            const char *from = "the geometry under the press";
+            if (!nav_point_at(a, a->dx0, a->dy0, a->orbit_pivot)) {
+                from = "the selection's centre";
+                if (!nav_selection_box(a, a->orbit_pivot, NULL)) a->orbit_has_pivot = 0, from = "the target";
+            }
+            a->orbit_from = a->orbit_has_pivot ? (from[4] == 'g' ? 1 : 2) : 0;
+            if (getenv("BIMBLE_DEBUG_NAV")) slog("orbit: about %s", from);
+        }
+        vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx / s * VC_ORBIT_RAD_PX, dy / s * VC_ORBIT_RAD_PX, a->orbit_has_pivot ? a->orbit_pivot : NULL);
+    }
+    a->moving = 1, a->last_move = app_now(), a->dirty = 1;
+}
+/* where the orbit turns about, while it does (lib.rs handle_view_input: a 4 px disc in the selection's blue, a white ring) */
+void nav_pivot_draw(App *a, ImDrawList *dl) {
+    if (a->drag != 1 || !a->drag_moved || !a->orbit_pivot_set || !a->orbit_has_pivot || a->view_name[0]) return;
+    double q[2];
+    if (!nv_cam_project(&a->cam, a->orbit_pivot, a->vw, a->vh, q)) return;
+    float s = a->scale;
+    ImVec2 c = V2(a->vx + (float)q[0], a->vy + (float)q[1]);
+    ImDrawList_AddCircleFilled(dl, c, 4 * s, RGB(31, 78, 140), 0);
+    ImDrawList_AddCircle(dl, c, 4 * s, RGB(255, 255, 255), 0, 1.5f * s, 0);
+}
+
+/* ---- NAVCUBE: for the driver (drive.c): what is shown, where a compass letter and a button are ---- */
+int nav_state(App *a) { /* 0 nothing, 1 Fit all alone (a plan), 2 the cube, Home and Fit all */
+    Nav n;
+    return !nav_layout(a, &n) ? 0 : n.cube ? 2 : 1;
+}
+int nav_letter_at(App *a, int k, float *x, float *y) {
+    Nav n;
+    if (!nav_layout(a, &n) || !n.cube) return 0;
+    double cx, cy, r, right[3], up[3], back[3], wp[3];
+    vc_geom(VC_SIZE * n.s, &cx, &cy, &r);
+    vc_axes(a->cam.yaw - a->north, a->cam.pitch, right, up, back);
+    vc_letter_point(k, wp);
+    vc_p2 p = vc_to_screen(wp, right, up, n.x + cx, n.y + cy, r);
+    *x = (float)p.x, *y = (float)p.y;
+    return 1;
+}
+int nav_button_at(App *a, int b, float *x, float *y) { /* 0 Home, 1 Fit all, 2 Fit selection: its centre */
+    Nav n;
+    if (!nav_layout(a, &n) || n.b0[b].x < 0) return 0;
+    *x = (n.b0[b].x + n.b1[b].x) / 2, *y = (n.b0[b].y + n.b1[b].y) / 2;
+    return 1;
 }

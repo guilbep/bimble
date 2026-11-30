@@ -1,0 +1,24 @@
+{
+  "about": "The view cube's picture cases (ticket NAVCUBE): the lab's drawing (ccore/tools/viewcube_ref.mjs, web-ui/src/viewcube.ts) and the native app's (test/native_viewcube_test.mjs) for each; yaw and pitch in degrees, the cube's (the camera's minus project north); hover: the target under the pointer; theme: themes.json's; flat: a plan view (Fit all alone).",
+  "cases": [
+    { "name": "home", "yaw": -55, "pitch": 28 },
+    { "name": "top", "yaw": -90, "pitch": 89.954373835539243 },
+    { "name": "front", "yaw": -90, "pitch": 0 },
+    { "name": "edge-front-top", "yaw": -90, "pitch": 45 },
+    { "name": "corner-iso", "yaw": -45, "pitch": 35.264389682754654 },
+    { "name": "corner-below", "yaw": 135, "pitch": -35.264389682754654 },
+    { "name": "right", "yaw": 0, "pitch": 0 },
+    { "name": "turned", "yaw": 130, "pitch": -20 },
+    { "name": "hover-top", "yaw": -55, "pitch": 28, "hover": [0, 0, 1] },
+    { "name": "hover-corner", "yaw": -45, "pitch": 35.264389682754654, "hover": [1, -1, 1] },
+    { "name": "hover-edge", "yaw": -90, "pitch": 20, "hover": [0, -1, 1] },
+    { "name": "theme-dark", "yaw": -55, "pitch": 28, "hover": [0, 0, 1], "theme": "dark" },
+    { "name": "theme-light", "yaw": -55, "pitch": 28, "hover": [0, 0, 1], "theme": "light" },
+    { "name": "theme-solarized-dark", "yaw": -55, "pitch": 28, "hover": [0, 0, 1], "theme": "solarized-dark" },
+    { "name": "theme-solarized-light", "yaw": -55, "pitch": 28, "hover": [0, 0, 1], "theme": "solarized-light" },
+    { "name": "theme-high-contrast", "yaw": -55, "pitch": 28, "hover": [0, 0, 1], "theme": "high-contrast" },
+    { "name": "plan", "yaw": -90, "pitch": 89.954373835539243, "flat": true },
+    { "name": "home-x2", "yaw": -55, "pitch": 28, "scale": 2 },
+    { "name": "hover-corner-x2", "yaw": -45, "pitch": 35.264389682754654, "hover": [1, -1, 1], "scale": 2 }
+  ]
+}

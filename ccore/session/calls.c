@@ -2353,6 +2353,11 @@ static int iss71_sel_bounds(cc_session *s, const cc_scene *sc, float yaw, double
     return any;
 }
 
+int cc_session_selection_bounds(cc_session *s, double lo[3], double hi[3]) { /* NAVCUBE */
+    const cc_scene *sc = loaded(s) ? scene_now(s) : NULL;
+    return sc ? iss71_sel_bounds(s, sc, 0, lo, hi) : 0;
+}
+
 static void iss71_box_to_selection(cc_session *s) {
     cc_vis *v = &s->vis;
     const cc_scene *sc = scene_now(s);

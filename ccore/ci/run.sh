@@ -178,6 +178,7 @@ native_suites() {
     suite native_app env CCORE_NATIVE_REQUIRED=1 node test/native_app_test.mjs
     suite native_geo env CCORE_NATIVE_REQUIRED=1 node test/native_geo_test.mjs
     suite native_pick env CCORE_NATIVE_REQUIRED=1 node test/native_pick_test.mjs
+    suite native_viewcube env CCORE_NATIVE_REQUIRED=1 node test/native_viewcube_test.mjs # NAVCUBE: the cube and the navigation against the lab's
     # WINAPP (ADR 0089): Direct3D 12's paths forced on this device too: the id buffer a read-only storage texture, the
     # instance (and the proxy's vertex) index from attributes. Lavapipe (VK_DRIVER_FILES naming lvp: ccore-native) crashes
     # in its JIT on read-only storage images (NUI3's note in shaders/ttest.comp; Mesa 26.0.8 and 26.2.5 measured: a jump

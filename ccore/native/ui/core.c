@@ -152,6 +152,15 @@ void core_refresh(App *a) {
     }
     a->links_synced = -1; /* any change: the links compared again (an eye, a colour, a move, a reload) */
     a->vis_dirty = 1;
+    { /* NAVCUBE: project north (ADR 0045: the cube, the compass and Home turn with it; query north plan_turn_project, radians;
+       * null without a model: 0) */
+        Json n = {0};
+        double was = a->north;
+        a->north = core_query(a, "north", NULL, &n) == 0 && n.root ? jnum(n.root, "plan_turn_project", 0) : 0;
+        if (!isfinite(a->north)) a->north = 0;
+        if (a->north != was) a->dirty = 1;
+        json_free(&n);
+    }
     a->core_rev = a->asked_rev = rev; /* the queries above are not changes */
 }
 
@@ -303,6 +312,11 @@ static const char *const NATIVE_STRINGS[][3] = {
     {"native.cube.back", "Arrière", "Back"},
     {"native.cube.left", "Gauche", "Left"},
     {"native.cube.right", "Droite", "Right"},
+    {"native.nav.home", "Accueil", "Home"}, /* NAVCUBE: under the view cube (lib.rs `navigation`, viewcube.ts) */
+    {"native.nav.homeTip", "Vue 3D par défaut de tout ce qui est visible", "Default 3D view of everything visible"},
+    {"native.nav.fitSel", "Cadrer sél.", "Fit sel."},
+    {"native.nav.fitSelTip", "Zoomer sur la sélection", "Zoom to the selection"},
+    {"native.nav.fitTip", "Zoomer sur tout ce qui est visible (F ou double-clic)", "Zoom to everything visible (F or double-click)"},
 };
 
 const char *T(App *a, const char *key) {

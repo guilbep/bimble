@@ -28,6 +28,19 @@
  *   ids_ref | tiles_reset                           NUI3: the elements a frame shows kept; every tile released, then each
  *                                                   frame until they all show again ("drive: correct: ... ms")
  *   cube face|home|fit                              NUI4: a click on the view cube (the face nearest the eye), Home, Fit all
+ *   NAVCUBE (the view cube and the navigation, test/native_viewcube_test.mjs):
+ *   cam yaw pitch                                   the camera's angles (radians; yaw: the cube's, project north added)
+ *   cube_click dx dy dz | hover_cube dx dy dz        a click on / the pointer over that target's cell (its centre where drawn)
+ *   cube_drag dx dy dz ddx ddy ms | ring_drag N|E|S|W ddx ddy ms   a drag from that cell / that compass letter (logical px)
+ *   cube_button home|fit|fit_selection | hover fx fy | dblclick fx fy   a button under the cube; the pointer there; a double-click
+ *   wait_anim | expect_cube_view dx dy dz | expect_cam_delta dyaw dpitch tol | expect_home | expect_fitted
+ *   expect_no_pick | expect_some_selected | expect_cube_hover dx dy dz|none | expect_cube | expect_no_cube
+ *   cube_cell dx dy dz | cube_rect                  "drive: cube_cell d x y" / "drive: cube_rect x y w h" (device px of a shot)
+ *   wheel_keep fx fy n | pinch_keep fx fy scale     n wheel steps / a pinch there: the world point under the pointer stays (+-1 px)
+ *   expect_fit_selection | expect_orbit_from geometry|selection|target   the camera fitted to the selection / the last orbit's pivot
+ *   orbit_keep fx0 fy0 fx1 fy1 ms | pan_keep ...    a left drag (its pivot keeps its pixel) / a right drag (the grabbed point
+ *                                                   follows the cursor), +-1 px every frame
+ *   theme <id> | flat on|off                        a theme of themes.json; the plan's navigation without a plan (pictures)
  *   fit_far | expect_fit_left n                     NUI4: the far link left out of the fit fitted alone / links left out
  *   expect_origin_near <link>                         WINAPP: that link within 1 km of the scene origin (its f32 steps fine)
  *   log_pick                                        NUI4: "drive: pick <id> <link> quick <n>" (the quick picks so far)
@@ -42,6 +55,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "ui.h"
+#include "viewcube.h"
 
 static const char PRESET_ORBIT_ZOOM[] = /* the spike's gesture: the numbers compare with NAT2's table */
     "wait complete\nwait 300\nshot first.png\npress 0.35 0.5\nmoveto 0.60 0.5 3000\nwheel 0.5 0.5 1\nwait 100\nwheel 0.5 0.5 1\nwait 100\n"
@@ -164,6 +178,245 @@ static int world_xy(App *a, const char *arg, float *x, float *y) {
     return 1;
 }
 
+/* ---- NAVCUBE's steps ---- */
+static uint32_t sel_before;
+static int picks_before, nav_done, nav_phase;
+static double nav_world[3], nav_dev, nav_t;
+static float nav_x0, nav_y0, nav_x1, nav_y1;
+static int dirs3(const char *arg, int d[3]) { return sscanf(arg, "%d %d %d", &d[0], &d[1], &d[2]) == 3; }
+static double ang_diff(double a, double b) { return fabs(remainder(a - b, 2 * NV_PI)); }
+/* the world point (scene mm) on screen (window px); 0 behind the eye */
+static int scr(App *a, const double p[3], double *x, double *y) {
+    double q[2];
+    if (!nv_cam_project(&a->cam, p, a->vw, a->vh, q)) return 0;
+    *x = a->vx + q[0], *y = a->vy + q[1];
+    return 1;
+}
+static int fitted_now(App *a) { /* the camera is where Fit all puts it (target and distance) */
+    nv_camera keep = a->cam;
+    int anim = a->anim_on;
+    app_fit(a);
+    nv_camera fit = a->cam;
+    a->cam = keep, a->anim_on = anim;
+    double dt = 0;
+    for (int i = 0; i < 3; i++) dt = fmax(dt, fabs(fit.target[i] - keep.target[i]));
+    return dt <= 1e-3 * fmax(1, fit.dist) && fabs(fit.dist - keep.dist) <= 1e-6 * fit.dist;
+}
+/* 1 when op is one of these steps; nav_done: the step is done */
+static int nav_step(App *a, const char *op, const char *arg, double now) {
+    char what[400];
+    int d[3];
+    float x, y, fx, fy, fx1, fy1, ddx = 0, ddy = 0;
+    double ms = 0;
+    nav_done = 1;
+    if (!strcmp(op, "cam")) {
+        double yaw, pitch;
+        if (sscanf(arg, "%lf %lf", &yaw, &pitch) == 2) a->cam.yaw = yaw + a->north, a->cam.pitch = pitch, a->anim_on = 0, a->dirty = 1;
+        return 1;
+    }
+    if (!strcmp(op, "theme")) {
+        static const char *const ID[] = {"grey", "dark", "light", "solarized-dark", "solarized-light", "high-contrast"};
+        for (int k = 0; k < 6; k++) if (!strcmp(arg, ID[k])) theme_set(a, k);
+        a->dirty = 1;
+        return 1;
+    }
+    if (!strcmp(op, "flat")) { a->nav_flat = !strcmp(arg, "on"); return 1; }
+    if (!strcmp(op, "wait_anim")) { nav_done = !a->anim_on && now - step_t0 > 20; return 1; }
+    if (!strcmp(op, "hover")) {
+        sscanf(arg, "%f %f", &fx, &fy), vxy(a, fx, fy, &x, &y);
+        push_mouse(a, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
+        return 1;
+    }
+    if (!strcmp(op, "cube_rect")) {
+        float r[4], k = a->lw > 0 ? (float)a->pw / (float)a->lw : 1;
+        if (!nav_cube_rect(a, r)) { expect(a, 0, "cube_rect: no navigation shown"); return 1; }
+        fprintf(stderr, "drive: cube_rect %d %d %d %d\n", (int)lroundf(r[0] * k), (int)lroundf(r[1] * k), (int)lroundf(r[2] * k), (int)lroundf(r[3] * k));
+        return 1;
+    }
+    if (!strcmp(op, "cube_cell") || !strcmp(op, "cube_click") || !strcmp(op, "hover_cube") || !strcmp(op, "cube_drag")) {
+        if (!dirs3(arg, d) || !nav_cube_cell(a, d, &x, &y)) {
+            snprintf(what, sizeof what, "%s %s: that target is not on the cube now", op, arg);
+            expect(a, 0, what);
+            return 1;
+        }
+        if (!strcmp(op, "cube_cell")) {
+            float k = a->lw > 0 ? (float)a->pw / (float)a->lw : 1;
+            fprintf(stderr, "drive: cube_cell %d %d %d %.1f %.1f\n", d[0], d[1], d[2], x * k, y * k);
+            return 1;
+        }
+        if (!strcmp(op, "hover_cube")) { push_mouse(a, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0); return 1; }
+        if (!strcmp(op, "cube_click")) {
+            cam_before = a->cam, sel_before = a->selected, picks_before = a->npick_asked;
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
+            push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, 0, SDL_BUTTON_LEFT);
+            push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, x, y, 0, SDL_BUTTON_LEFT);
+            return 1;
+        }
+        sscanf(arg, "%*d %*d %*d %f %f %lf", &ddx, &ddy, &ms);
+    } else if (!strcmp(op, "ring_drag")) {
+        const char *L = "NESW", *c = strchr(L, arg[0]);
+        if (!arg[0] || !c || !nav_letter_at(a, (int)(c - L), &x, &y)) { expect(a, 0, "ring_drag: no compass letter there"); return 1; }
+        sscanf(arg + 1, "%f %f %lf", &ddx, &ddy, &ms);
+    }
+    if (!strcmp(op, "cube_drag") || !strcmp(op, "ring_drag")) { /* a held drag from (x, y) by (ddx, ddy) logical px, 60 Hz */
+        if (step_t0 == now) {
+            cam_before = a->cam, sel_before = a->selected, picks_before = a->npick_asked;
+            nav_x0 = x, nav_y0 = y;
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
+            held = 1;
+            push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, 0, SDL_BUTTON_LEFT);
+            last_ev = now, nav_done = 0;
+            return 1;
+        }
+        nav_done = 0;
+        if (now - last_ev >= 1000.0 / 60) {
+            double k = ms > 0 ? (now - step_t0) / ms : 1;
+            if (k > 1) k = 1;
+            float px = nav_x0 + (float)(ddx * a->scale * k), py = nav_y0 + (float)(ddy * a->scale * k);
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, px, py, 0, 0);
+            last_ev = now;
+            if (k >= 1) push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, px, py, 0, SDL_BUTTON_LEFT), held = 0, nav_done = 1;
+        }
+        return 1;
+    }
+    if (!strcmp(op, "dblclick")) {
+        sscanf(arg, "%f %f", &fx, &fy), vxy(a, fx, fy, &x, &y);
+        SDL_Event e;
+        push_mouse(a, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
+        for (int c = 1; c <= 2; c++)
+            for (int up = 0; up < 2; up++) {
+                memset(&e, 0, sizeof e);
+                e.type = up ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN;
+                e.button.windowID = SDL_GetWindowID(a->win), e.button.button = SDL_BUTTON_LEFT, e.button.x = x, e.button.y = y, e.button.down = !up, e.button.clicks = (Uint8)c;
+                SDL_PushEvent(&e);
+            }
+        return 1;
+    }
+    if (!strcmp(op, "expect_cube_view")) {
+        double yaw, pitch;
+        if (!dirs3(arg, d)) return 1;
+        vc_orientation(d, &yaw, &pitch);
+        yaw += a->north;
+        snprintf(what, sizeof what, "the cube's target %d %d %d turned the camera to its view (yaw %.4f, pitch %.4f; got %.4f, %.4f)", d[0], d[1], d[2], yaw, pitch, a->cam.yaw, a->cam.pitch);
+        expect(a, (fabs(pitch) > 1.5 || ang_diff(a->cam.yaw, yaw) < 1e-6) && fabs(a->cam.pitch - pitch) < 1e-6 && ang_diff(a->cam.yaw, yaw) < 1e-6, what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_no_pick")) {
+        snprintf(what, sizeof what, "a press on the cube picked nothing (picks asked %d -> %d, selection %u -> %u)", picks_before, a->npick_asked, sel_before, a->selected);
+        expect(a, a->npick_asked == picks_before && a->selected == sel_before && !a->pick_pending, what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_some_selected")) { expect(a, a->selected != 0, "an element is selected (the properties panel open)"); return 1; }
+    if (!strcmp(op, "expect_cam_delta")) {
+        double dy0 = 0, dp0 = 0, tol = 1e-3;
+        sscanf(arg, "%lf %lf %lf", &dy0, &dp0, &tol);
+        double dyaw = remainder(a->cam.yaw - cam_before.yaw, 2 * NV_PI), dp = a->cam.pitch - cam_before.pitch;
+        snprintf(what, sizeof what, "the drag turned the camera by yaw %.4f, pitch %.4f (expected %.4f, %.4f +- %.4f; picks %d -> %d)", dyaw, dp, dy0, dp0, tol, picks_before, a->npick_asked);
+        expect(a, fabs(dyaw - dy0) <= tol && fabs(dp - dp0) <= tol && a->npick_asked == picks_before, what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_cube_hover")) {
+        int none = !strcmp(arg, "none");
+        if (!none && !dirs3(arg, d)) return 1;
+        snprintf(what, sizeof what, "the target under the pointer: %s (got %s %d %d %d)", arg, a->cube_hovered ? "" : "none", a->cube_hover[0], a->cube_hover[1], a->cube_hover[2]);
+        expect(a, none ? !a->cube_hovered : a->cube_hovered && !memcmp(a->cube_hover, d, sizeof d), what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_cube") || !strcmp(op, "expect_no_cube")) {
+        int st = nav_state(a), want = !strcmp(op, "expect_cube");
+        snprintf(what, sizeof what, "%s (navigation state %d: 0 none, 1 Fit all alone, 2 the cube)", want ? "the view cube is shown (3D)" : "no view cube in a plan, Fit all there", st);
+        expect(a, want ? st == 2 : st == 1, what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_home")) {
+        snprintf(what, sizeof what, "Home: yaw -55 deg + north, pitch 28 deg, fitted (got %.4f, %.4f)", a->cam.yaw, a->cam.pitch);
+        expect(a, ang_diff(a->cam.yaw, VC_HOME_YAW + a->north) < 1e-6 && fabs(a->cam.pitch - VC_HOME_PITCH) < 1e-6 && fitted_now(a), what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_fitted")) { expect(a, fitted_now(a), "the camera is fitted (Fit all's target and distance)"); return 1; }
+    if (!strcmp(op, "expect_orbit_from")) {
+        static const char *const K[3] = {"target", "geometry", "selection"};
+        snprintf(what, sizeof what, "the last orbit turned about %s (got %s)", arg, K[a->orbit_from < 0 || a->orbit_from > 2 ? 0 : a->orbit_from]);
+        expect(a, !strcmp(arg, K[a->orbit_from < 0 || a->orbit_from > 2 ? 0 : a->orbit_from]), what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_fit_selection")) {
+        double lo[3], hi[3], c[3];
+        int ok = nav_selection_box(a, lo, hi);
+        for (int i = 0; ok && i < 3; i++) c[i] = (lo[i] + hi[i]) / 2, ok = fabs(c[i] - a->cam.target[i]) < 1;
+        snprintf(what, sizeof what, "Fit selection: the camera's target at the selection's centre (%s: box %.0f %.0f %.0f .. %.0f %.0f %.0f scene mm, target %.0f %.0f %.0f, distance %.0f mm)",
+                 a->sel_id, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], a->cam.target[0], a->cam.target[1], a->cam.target[2], a->cam.dist);
+        expect(a, ok, what);
+        return 1;
+    }
+    if (!strcmp(op, "wheel_keep") || !strcmp(op, "orbit_keep") || !strcmp(op, "pan_keep") || !strcmp(op, "pinch_keep")) {
+        int pinch = op[1] == 'i', wheel = op[0] == 'w' || pinch, orbit = op[0] == 'o', n = 1;
+        float psc = 1;
+        if (pinch) sscanf(arg, "%f %f %f", &fx, &fy, &psc), fx1 = fx, fy1 = fy;
+        else if (wheel) sscanf(arg, "%f %f %d", &fx, &fy, &n), fx1 = fx, fy1 = fy;
+        else sscanf(arg, "%f %f %f %f %lf", &fx, &fy, &fx1, &fy1, &ms);
+        nav_done = 0;
+        if (step_t0 == now) { /* the pointer there, at rest: its depth read */
+            vxy(a, fx, fy, &nav_x0, &nav_y0), vxy(a, fx1, fy1, &nav_x1, &nav_y1);
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, nav_x0, nav_y0, 0, 0);
+            nav_phase = 0, nav_dev = 0, nav_t = now;
+            return 1;
+        }
+        if (nav_phase == 0) {
+            if (!nav_point_at(a, nav_x0, nav_y0, nav_world) || memcmp(&a->probe_cam, &a->cam, sizeof a->cam)) {
+                if (now - nav_t > 2000) {
+                    snprintf(what, sizeof what, "%s: no geometry read under (%.0f, %.0f) within 2 s (the last read: %s at (%.0f, %.0f), %s camera%s)", op, nav_x0, nav_y0,
+                             a->probe_ok == 1 ? "a point" : a->probe_ok == 2 ? "nothing" : "none", a->probe_x, a->probe_y,
+                             memcmp(&a->probe_cam, &a->cam, sizeof a->cam) ? "another" : "this", a->probe_pending ? ", one on its way" : "");
+                    expect(a, 0, what), nav_done = 1;
+                }
+                return 1;
+            }
+            nav_phase = 1, nav_t = now, last_ev = now;
+            if (pinch) {
+                SDL_Event e;
+                memset(&e, 0, sizeof e);
+                e.type = SDL_EVENT_PINCH_UPDATE, e.pinch.scale = psc, e.pinch.windowID = SDL_GetWindowID(a->win);
+                SDL_PushEvent(&e);
+            } else if (wheel) push_mouse(a, SDL_EVENT_MOUSE_WHEEL, nav_x0, nav_y0, (float)n, 0);
+            else {
+                held = 1;
+                if (orbit) push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, nav_x0, nav_y0, 0, SDL_BUTTON_LEFT);
+                else push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, nav_x0, nav_y0, 0, SDL_BUTTON_RIGHT);
+                cam_before = a->cam;
+            }
+            return 1;
+        }
+        /* every frame: where the point is against where it should be (the wheel and the orbit: where it was; the pan: the
+         * pointer's last position handled) */
+        double sx, sy;
+        float tx = wheel || orbit ? nav_x0 : a->lx, ty = wheel || orbit ? nav_y0 : a->ly;
+        if (!wheel && !a->drag_moved) tx = nav_x0, ty = nav_y0;
+        if (scr(a, nav_world, &sx, &sy)) nav_dev = fmax(nav_dev, hypot(sx - tx, sy - ty));
+        else nav_dev = 1e9;
+        double k = ms > 0 ? (now - nav_t) / ms : 1;
+        if (!wheel && now - last_ev >= 1000.0 / 60 && nav_phase == 1) {
+            if (k > 1) k = 1;
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, nav_x0 + (nav_x1 - nav_x0) * (float)k, nav_y0 + (nav_y1 - nav_y0) * (float)k, 0, 0);
+            last_ev = now;
+            if (k >= 1) push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, nav_x1, nav_y1, 0, orbit ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT), held = 0, nav_phase = 2, nav_t = now;
+            return 1;
+        }
+        if (wheel && nav_phase == 1) nav_phase = 2, nav_t = now;
+        if (nav_phase == 2 && now - nav_t > 60) {
+            double turned = fabs(remainder(a->cam.yaw - cam_before.yaw, 2 * NV_PI)) + fabs(a->cam.pitch - cam_before.pitch);
+            if (pinch) snprintf(what, sizeof what, "pinch x%.2f at (%.0f, %.0f): the world point under the pointer stayed under it (at most %.2f px off; distance %.0f mm)", psc, nav_x0, nav_y0, nav_dev, a->cam.dist);
+            else if (wheel) snprintf(what, sizeof what, "wheel %d at (%.0f, %.0f): the world point under the cursor stayed under it (at most %.2f px off; distance %.0f mm)", n, nav_x0, nav_y0, nav_dev, a->cam.dist);
+            else if (orbit) snprintf(what, sizeof what, "orbit from (%.0f, %.0f): its pivot (the point under the press) kept its pixel (at most %.2f px off; turned %.3f rad)", nav_x0, nav_y0, nav_dev, turned);
+            else snprintf(what, sizeof what, "pan from (%.0f, %.0f): the grabbed point followed the cursor (at most %.2f px off)", nav_x0, nav_y0, nav_dev);
+            expect(a, nav_dev <= 1.0 && (!orbit || turned > 0.05), what);
+            nav_done = 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* One step, or part of one; 1 when it is done. */
 static int run_step(App *a, Step *s, double now) {
     const char *op = s->op, *arg = s->arg;
@@ -238,14 +491,20 @@ static int run_step(App *a, Step *s, double now) {
         fprintf(stderr, "drive: pick %s %s quick %d%s%s\n", a->selected ? a->sel_id : "none", a->sel_link[0] ? a->sel_link : "-", a->nqpick, *arg ? " " : "", arg);
         return 1;
     }
-    if (!strcmp(op, "cube")) { /* NUI4: cube face|home|fit: a click on the view cube (its face nearest the eye) or the button under it */
-        float s0 = a->scale, R = 34 * s0, cx = a->vx + a->vw - 60 * s0, cy = a->vy + 60 * s0;
-        float by = !strcmp(arg, "home") ? cy + R * 1.4f + 22 * s0 : !strcmp(arg, "fit") ? cy + R * 1.4f + 62 * s0 : cy;
-        push_mouse(a, SDL_EVENT_MOUSE_MOTION, cx, by, 0, 0);
-        push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, cx, by, 0, SDL_BUTTON_LEFT);
-        push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, cx, by, 0, SDL_BUTTON_LEFT);
+    if (!strcmp(op, "cube") || !strcmp(op, "cube_button")) { /* NUI4: cube face|home|fit: a click on the view cube (the cell at its centre: the face
+                                                                * nearest the eye) or the button under it (NAVCUBE: found where drawn) */
+        float r[4], bx = 0, by = 0;
+        int btn = !strcmp(arg, "home") ? 0 : !strcmp(arg, "fit") ? 1 : !strcmp(arg, "fit_selection") ? 2 : -1;
+        int ok = btn >= 0 ? nav_button_at(a, btn, &bx, &by) : 0;
+        if (!ok && btn < 0 && nav_cube_rect(a, r)) ok = 1, bx = r[0] + r[2] / 2, by = r[1] + (float)(VC_SIZE / 2 - VC_SIZE * 0.08) * a->scale;
+        if (!ok) { expect(a, 0, "cube: the view cube or its button is not shown"); return 1; }
+        cam_before = a->cam, sel_before = a->selected, picks_before = a->npick_asked;
+        push_mouse(a, SDL_EVENT_MOUSE_MOTION, bx, by, 0, 0);
+        push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, bx, by, 0, SDL_BUTTON_LEFT);
+        push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, bx, by, 0, SDL_BUTTON_LEFT);
         return 1;
     }
+    if (nav_step(a, op, arg, now)) return nav_done;
     if (!strcmp(op, "box_handle")) { /* box_handle <face 0..5> <dx px> <dy px> <ms>: a held drag of that face's handle, found where it is drawn */
         int f = 0;
         float dx = 0, dy = 0;
@@ -481,7 +740,9 @@ static int run_step(App *a, Step *s, double now) {
     }
     if (!strcmp(op, "click_cube")) { /* a click on the view cube's centre (its face toward the eye) */
         cam_before = a->cam;
-        x = a->vx + a->vw - 60 * a->scale, y = a->vy + 60 * a->scale;
+        float r[4];
+        if (!nav_cube_rect(a, r)) { expect(a, 0, "click_cube: no view cube"); return 1; }
+        x = r[0] + r[2] / 2, y = r[1] + (float)(VC_SIZE / 2 - VC_SIZE * 0.08) * a->scale;
         push_mouse(a, SDL_EVENT_MOUSE_MOTION, x, y, 0, 0);
         push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, x, y, 0, SDL_BUTTON_LEFT);
         push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, x, y, 0, SDL_BUTTON_LEFT);

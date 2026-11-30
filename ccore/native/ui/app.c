@@ -137,7 +137,7 @@ static int quick_pick_ok(App *a) {
 }
 
 void app_pick_at(App *a, float x, float y) {
-    a->pick_pending = 1;
+    a->pick_pending = 1, a->npick_asked++;
     a->pick_x = (int)((x - a->vx) / a->vw * a->vpw), a->pick_y = (int)((y - a->vy) / a->vh * a->vph);
     /* NUI4: no 3D frame drawn again for it: the id target of the last frame answers (pick_quick, on) */
     if (!quick_pick_ok(a)) a->dirty = 1;
@@ -170,19 +170,31 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
         if (getenv("BIMBLE_DEBUG_TOOLS")) fprintf(stderr, "press at %.0f %.0f: ui %d, in view %d, box %d, measure %d\n", x, y, ui_wants_mouse, in_view(a, x, y), a->box_on, a->measure_on);
         if (ui_wants_mouse || !in_view(a, x, y)) break;
         a->ctx_menu = 0;
-        if (view_cube(a, NULL, x, y, 1)) { input_start(a, ev, "view cube"); break; }
+        /* NAVCUBE: the view cube, Home and Fit all take their presses (the lab's own canvas over the view: no pick, no orbit) */
+        if (nav_press(a, x, y, ev->button.button)) { input_start(a, ev, "view cube"); break; }
         if (a->box_on && ev->button.button == SDL_BUTTON_LEFT && !a->measure_on && tool_box_input(a, "box_press", x, y)) {
             a->box_drag = 1; /* a handle of the section box is held: no orbit */
             slog("section box: a handle held at (%.0f, %.0f) px in the view", x - a->vx, y - a->vy);
             input_start(a, ev, "box handle");
             break;
         }
+        /* NAVCUBE (lib.rs handle_view_input, glviewport.ts): a double-click fits all (a plan: the plan's box), except while
+         * measuring; the second press starts no drag (its release picks nothing) */
+        if (ev->button.button == SDL_BUTTON_LEFT && ev->button.clicks >= 2 && !a->measure_on) {
+            input_start(a, ev, "double-click");
+            app_fit_anim(a);
+            break;
+        }
         a->drag = ev->button.button == SDL_BUTTON_LEFT ? 1 : ev->button.button == SDL_BUTTON_RIGHT ? 3 : 2;
+        /* NAVCUBE: Shift + left drag pans, as the lab's and the Rust viewer's (a Shift-click still picks) */
+        a->drag_pan = a->drag != 1 || (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
         a->lx = a->dx0 = x, a->ly = a->dy0 = y, a->drag_moved = 0;
+        a->orbit_pivot_set = 0, a->pan_grab = 0;
         input_start(a, ev, "press");
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (nav_release(a, ev->button.x, ev->button.y)) { input_start(a, ev, "view cube"); break; }
         if (a->box_drag) {
             tool_box_input(a, "box_release", ev->button.x, ev->button.y);
             a->box_drag = 0, a->vis_dirty = 1;
@@ -199,9 +211,12 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
             app_pick_at(a, ev->button.x, ev->button.y);
             a->ctx_menu = 1, a->ctx_x = ev->button.x, a->ctx_y = ev->button.y;
         }
+        if (a->drag && a->drag_moved) a->dirty = 1; /* the pivot's marker goes */
         a->drag = 0;
         break;
     case SDL_EVENT_MOUSE_MOTION:
+        a->mouse_x = ev->motion.x, a->mouse_y = ev->motion.y;
+        if (nav_motion(a, ev->motion.x, ev->motion.y)) { input_start(a, ev, "view cube drag"); break; }
         if (a->box_drag) {
             input_start(a, ev, "box drag");
             tool_box_input(a, "box_move", ev->motion.x, ev->motion.y);
@@ -216,11 +231,12 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
             }
             break;
         }
-        if (fabsf(ev->motion.x - a->dx0) + fabsf(ev->motion.y - a->dy0) > 3) a->drag_moved = 1;
+        /* NAVCUBE: a press that moves more than 4 px is a drag (the lab's CLICK_PX) */
+        if (hypotf(ev->motion.x - a->dx0, ev->motion.y - a->dy0) > 4 * (a->scale > 0 ? a->scale : 1)) a->drag_moved = 1;
         if (!a->drag_moved) break;
-        input_start(a, ev, a->drag == 1 ? "orbit" : "pan");
-        if (a->drag == 1 && !a->cam.ortho) nv_cam_orbit(&a->cam, ev->motion.x - a->lx, ev->motion.y - a->ly);
-        else nv_cam_pan(&a->cam, ev->motion.x - a->lx, ev->motion.y - a->ly, a->vh);
+        input_start(a, ev, a->drag == 1 && !a->drag_pan ? "orbit" : "pan");
+        /* a plan or a section has no orbit: any drag pans (ADR 0021); an orthographic 3D view orbits, as the lab's */
+        nav_drag(a, ev->motion.x - a->lx, ev->motion.y - a->ly, a->drag_pan || a->view_name[0]);
         a->lx = ev->motion.x, a->ly = ev->motion.y;
         a->moving = 1, a->last_move = app_now(), a->dirty = 1;
         break;
@@ -512,6 +528,77 @@ static int truth_compare(App *a) {
 }
 
 /* ---- one frame: the 3D (when dirty), then the UI over the whole window, one command buffer ---- */
+/* ---- NAVCUBE: the depth under the pointer (the navigation's pivots: nav_zoom, nav_drag): one pixel of the last 3D frame's
+ * depth target read back in the frame being recorded (a copy, no draw), its answer at that frame's fence; the point it gives
+ * is computed with the camera that frame was drawn with. A press asks for the press's pixel; else the pointer's, again after
+ * a 3D frame. One read on its way at a time. Direct3D 12 copies a depth texture whole only (CopyTextureRegion): there the
+ * whole target is read, and only at a press. ---- */
+static SDL_GPUTransferBuffer *probe_tb;
+static uint32_t probe_cap;
+static SDL_GPUDevice *probe_dev;
+static struct { float x, y; uint32_t px, py, w, h, whole; nv_camera cam; float vx, vy, vw, vh; } probe_rec;
+static uint64_t n3d, probe_n3d; /* 3D frames recorded; the one the last probe read */
+static int probe_record(App *a, SDL_GPUCommandBuffer *cmd, int drew3d) {
+    if (drew3d) a->last3d_cam = a->cam, n3d++;
+    if (!a->r || !a->drew_once || a->show != SHOW_VIEW || a->screen_kind != SCR_MAIN || a->probe_pending || !a->vpw || !a->vph) return 0;
+    float tx = a->drag ? a->dx0 : a->mouse_x, ty = a->drag ? a->dy0 : a->mouse_y;
+    if (!in_view(a, tx, ty)) return 0;
+    int want = a->drag ? (a->drag == 1 && !a->drag_pan ? !a->orbit_pivot_set : !a->pan_grab) : !a->cube_drag && !a->nav_btn;
+    if (!want || (a->probe_ok && tx == a->probe_x && ty == a->probe_y && probe_n3d == n3d)) return 0;
+#ifdef _WIN32
+    int whole = 1;
+    if (!a->drag) return 0;
+#else
+    int whole = 0;
+#endif
+    uint32_t need = whole ? a->vpw * a->vph * 4 : 4;
+    if (probe_tb && (probe_cap < need || probe_dev != a->dev)) SDL_ReleaseGPUTransferBuffer(probe_dev, probe_tb), probe_tb = NULL;
+    if (!probe_tb) {
+        SDL_GPUTransferBufferCreateInfo tci = {.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = need};
+        probe_tb = SDL_CreateGPUTransferBuffer(a->dev, &tci), probe_cap = need, probe_dev = a->dev;
+        if (!probe_tb) return 0;
+    }
+    float fx = (tx - a->vx) / a->vw * (float)a->vpw, fy = (ty - a->vy) / a->vh * (float)a->vph;
+    uint32_t px = fx < 0 ? 0 : (uint32_t)fx >= a->vpw ? a->vpw - 1 : (uint32_t)fx, py = fy < 0 ? 0 : (uint32_t)fy >= a->vph ? a->vph - 1 : (uint32_t)fy;
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src = {.texture = nv_render_depth(a->r), .x = whole ? 0 : px, .y = whole ? 0 : py, .w = whole ? a->vpw : 1, .h = whole ? a->vph : 1, .d = 1};
+    SDL_GPUTextureTransferInfo dst = {.transfer_buffer = probe_tb};
+    SDL_DownloadFromGPUTexture(cp, &src, &dst);
+    SDL_EndGPUCopyPass(cp);
+    probe_rec.x = tx, probe_rec.y = ty, probe_rec.px = px, probe_rec.py = py, probe_rec.w = a->vpw, probe_rec.h = a->vph, probe_rec.whole = (uint32_t)whole;
+    probe_rec.cam = a->last3d_cam, probe_rec.vx = a->vx, probe_rec.vy = a->vy, probe_rec.vw = a->vw, probe_rec.vh = a->vh;
+    a->probe_pending = 1, a->probe_wx = tx, a->probe_wy = ty, probe_n3d = n3d;
+    return 1;
+}
+static void probe_read(App *a) {
+    a->probe_pending = 0;
+    if (!probe_tb) return;
+    const float *m = SDL_MapGPUTransferBuffer(a->dev, probe_tb, false);
+    if (!m) return;
+    float depth = probe_rec.whole ? m[probe_rec.py * probe_rec.w + probe_rec.px] : m[0];
+    SDL_UnmapGPUTransferBuffer(a->dev, probe_tb);
+    a->probe_x = probe_rec.x, a->probe_y = probe_rec.y, a->probe_cam = probe_rec.cam;
+    if (getenv("BIMBLE_DEBUG_NAV")) fprintf(stderr, "probe (%.0f, %.0f) px (%u, %u) of %ux%u%s: depth %g\n", probe_rec.x, probe_rec.y, probe_rec.px, probe_rec.py, probe_rec.w, probe_rec.h, probe_rec.whole ? " (whole)" : "", depth);
+    if (!(depth > 0) || !(depth <= 1)) { a->probe_ok = 2; return; } /* the ground: nothing there (reverse Z clears to 0) */
+    const nv_camera *c = &probe_rec.cam;
+    double o[3], d[3], e[3], f[3];
+    nv_cam_ray(c, probe_rec.x - probe_rec.vx, probe_rec.y - probe_rec.vy, probe_rec.vw, probe_rec.vh, o, d);
+    nv_cam_eye(c, e);
+    for (int i = 0; i < 3; i++) f[i] = c->target[i] - e[i];
+    double fl = sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (fl < 1e-12) { a->probe_ok = 2; return; }
+    for (int i = 0; i < 3; i++) f[i] /= fl;
+    if (c->ortho) { /* render.c nv_cam_vp: depth 1 at 1 mm, 0 at 2 distances + 100 m */
+        double fa = 2 * c->dist + 1e5, dv = fa - depth * (fa - 1);
+        for (int i = 0; i < 3; i++) a->probe_p[i] = o[i] + f[i] * dv;
+    } else { /* reverse Z, an infinite far plane: depth = NEAR_MM (10 mm) / the distance along the view */
+        double dv = 10.0 / depth, df = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+        if (df < 1e-9) { a->probe_ok = 2; return; }
+        for (int i = 0; i < 3; i++) a->probe_p[i] = o[i] + d[i] * dv / df;
+    }
+    a->probe_ok = 1;
+}
+
 static void frame(App *a) {
     double t0 = app_now();
     if (a->input_t && !a->in_q.t_frame) a->in_q.t_frame = t0; /* NUI4: the input's frame started */
@@ -605,8 +692,8 @@ static void frame(App *a) {
             ImDrawList *fg = bg; /* the overlays under every window (a dialog or a menu covers them) */
             tool_box_draw(a, fg);
             tool_measure_draw(a, fg);
-            ImVec2 mp = igGetIO_Nil()->MousePos;
-            view_cube(a, fg, mp.x, mp.y, 0);
+            nav_pivot_draw(a, fg); /* NAVCUBE: the orbit's pivot, the view cube, Home and Fit all */
+            nav_draw(a, fg);
         }
         panel_links(a);
         panel_section_box(a); /* NUI3 */
@@ -661,6 +748,8 @@ static void frame(App *a) {
         drew3d = 1, a->dirty = 0, a->drew_once = 1;
     }
     uint64_t tris3d = drew3d ? nv_render_get_stats(a->r).tris : 0;
+    /* NAVCUBE: the depth under the pointer (not in a frame of the UI alone that is submitted without its fence below) */
+    int probe = !(a->pend.f && !drew3d && a->pace_tiles && !SDL_QueryGPUFence(a->dev, a->pend.f)) ? probe_record(a, cmd, drew3d) : (drew3d ? (a->last3d_cam = a->cam, n3d++, 0) : 0);
     double t_rec = app_now();
     a->st_rec3d = t_rec - t_ui;
     ImVec4 bgc = col4(C_CREAM);
@@ -699,7 +788,7 @@ static void frame(App *a) {
     Pend cur = {SDL_SubmitGPUCommandBufferAndAcquireFence(cmd), drew3d, pick && drew3d, a->moving, t_ui, t_recui, a->input_t, "", a->pick_add};
     if (pick && (drew3d || qpick)) a->pick_pending = 0, a->pick_add = 0; /* the pick is this frame's (answered when it is done) */
     cur.qpick = qpick, cur.pick = pick && (drew3d || qpick);
-    cur.cam = a->cam, cur.full = drew3d && a->rec_full;
+    cur.cam = a->cam, cur.full = drew3d && a->rec_full, cur.probe = probe;
     snprintf(cur.input_what, sizeof cur.input_what, "%s", a->input_what);
     memcpy(cur.st, st_now, sizeof cur.st);
     cur.t0 = a->in_q.t_frame ? a->in_q.t_frame : t0, cur.t_submit = t_sub, cur.fence_wait = fw, cur.iq = a->in_q, cur.tris = tris3d;
@@ -762,6 +851,7 @@ static void frame_done(App *a, Pend *p, double t1) {
         /* the first picture: something drawn, or nothing left to draw (an empty model) */
         if (!a->t_first_picture && (nv_render_nparts(a->r) > 0 || nv_render_get_stats(a->r).tiles > 0 || scene_complete(a))) a->t_first_picture = t1; /* NUI2: a tile drawn counts */
     }
+    if (p->probe) probe_read(a); /* NAVCUBE: the depth under the pointer */
     if (pick && p->qpick) { /* NUI4: the quick pick's answer */
         uint32_t picked = nv_render_pick_read(a->r);
         a->nqpick++;
@@ -1145,7 +1235,7 @@ int main(int argc, char **argv) {
             }
         }
         /* idle: wait for an event; loading (the open, a conversion, the loader): poll every few ms */
-        int busy = a->dirty || a->moving || a->anim_on || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f);
+        int busy = a->dirty || a->moving || a->anim_on || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f) || a->probe_pending; /* NAVCUBE: a depth read on its way */
         int loading = a->screen_kind == SCR_OPENING || nv_loader_busy(a->loader) || a->links_busy;
         if (!had && !busy && n > 2) {
             /* NUI4: a frame still on the GPU is looked at every 2 ms (its fence seen when it passes: its time, its pick), not

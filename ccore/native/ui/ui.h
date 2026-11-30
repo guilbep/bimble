@@ -103,7 +103,7 @@ typedef struct { double t; double ms; char what[48]; } InputTime;
  * it (fence_wait) and the GPU (submit -> fence, as seen by the main thread). */
 typedef struct { double t_poll, q_fence, q_acquire, q_sleep, handler, t_frame; } InQueue; /* t_frame: the first frame started after it */
 typedef struct { SDL_GPUFence *f; int drew3d, pick, moving; double t_ui, t_recui, input_t; char input_what[48]; int pick_add; double st[5];
-                 double t0, t_submit, fence_wait; InQueue iq; uint64_t tris; int qpick, full; nv_camera cam; } Pend; /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
+                 double t0, t_submit, fence_wait; InQueue iq; uint64_t tris; int qpick, full; nv_camera cam; int probe; } Pend; /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
 
 struct App {
     /* the process */
@@ -183,6 +183,7 @@ struct App {
     int drag;                  /* 0, 1 left, 2 right/middle */
     float lx, ly, dx0, dy0;
     int drag_moved;
+    int drag_pan;              /* NAVCUBE: the drag pans (right, middle, Shift + left, a plan) */
     int pick_pending, pick_x, pick_y, pick_add;
     uint32_t msel[256];        /* NUI2, Ctrl-click: the other selected elements (global + 1), the last picked is `selected` */
     int nmsel;
@@ -193,6 +194,30 @@ struct App {
     double box_min[3], box_max[3];
     double box_org[3];         /* NUI3: the core's frame of the box (its origin_mm, world mm) */
     char view_name[128];       /* the view shown ("" the 3D view) */
+    /* NAVCUBE: the view cube and the navigation (tools.c nav_*, viewcube.c) */
+    double north;              /* project north (query north plan_turn_project, radians): the cube's and Home's turn (ADR 0045) */
+    int cube_hover[3], cube_hovered; /* the cube's target under the pointer */
+    int cube_drag, cube_moved, nav_btn; /* a press held on the cube (1) / on Home (1) or Fit all (2) */
+    float cube_x0, cube_y0, cube_lx, cube_ly;
+    int nav_flat;              /* the driver's plan look without a plan (pictures: Fit all alone) */
+    int orbit_from;            /* the last orbit's pivot: 1 the geometry under the press, 2 the selection's centre, 0 the target */
+    double orbit_pivot[3];
+    int orbit_has_pivot, orbit_pivot_set, pan_grab;
+    double pan_depth;          /* the grabbed point's distance along the view (a pan follows it), 0: the target's */
+    double zoom_pivot[3];      /* the wheel's pivot, kept while only the wheel moves the camera (lib.rs zoom_pivot) */
+    float zoom_px, zoom_py;
+    nv_camera zoom_cam;
+    int zoom_kept;
+    /* the depth under the pointer, read back from the last 3D frame (app.c probe_*): the point there (scene mm) */
+    int probe_ok;              /* 1: probe_p is the point under (probe_x, probe_y); 2: nothing there (the ground) */
+    float probe_x, probe_y;
+    double probe_p[3];
+    nv_camera probe_cam;       /* the camera of the frame the depth came from */
+    int probe_pending;         /* a read on its way for (probe_wx, probe_wy) */
+    float probe_wx, probe_wy;
+    nv_camera last3d_cam;      /* the camera of the last 3D frame recorded (its depth is in the target) */
+    float mouse_x, mouse_y;    /* the pointer (logical px), -1 when outside the window */
+    int npick_asked;           /* picks asked (app_pick_at), the driver's count */
     double view_lo[3], view_hi[3]; /* the view's clip (scene mm) while a plan or section is shown */
     int view_clip;
     /* the shell */
@@ -371,7 +396,23 @@ void tool_measure_input(App *a, float mx, float my, int click);
 void tool_measure_draw(App *a, ImDrawList *dl);
 int tool_box_input(App *a, const char *what, float mx, float my);
 void tool_box_draw(App *a, ImDrawList *dl);
-int view_cube(App *a, ImDrawList *dl, float mx, float my, int click);
+void nav_draw(App *a, ImDrawList *dl);                       /* NAVCUBE: the view cube, Home and Fit all (tools.c) */
+int nav_press(App *a, float x, float y, int button);         /* a press on them: 1 taken (never reaches the 3D view) */
+int nav_motion(App *a, float x, float y);                    /* 1 while a press on them is held */
+int nav_release(App *a, float x, float y);
+int nav_cube_rect(App *a, float r[4]);                       /* the navigation column (cube, Home, Fit all): x, y, w, h; 0 not shown */
+int nav_cube_cell(App *a, const int d[3], float *x, float *y); /* where a target's cell is (its centroid), 0 when not shown */
+void nav_look(App *a, double yaw, double pitch);             /* a turn to these angles (anim_ms, smoothstep) */
+void nav_home(App *a);
+int nav_point_at(App *a, float x, float y, double p[3]);    /* the geometry's point under (x, y) in the last picture (the probe) */
+void nav_zoom(App *a, double factor, float x, float y);      /* the wheel, a pinch: about the point under the pointer */
+void nav_drag(App *a, float dx, float dy, int pan);          /* an orbit about the pivot under the press, or a pan that keeps it */
+void nav_pivot_draw(App *a, ImDrawList *dl);
+int nav_selection_box(App *a, double lo[3], double *hi);    /* the selection's box (scene mm), or its centre (hi NULL) */
+void nav_fit_selection(App *a);                              /* Rust's "Fit sel.": the camera fitted to the selection */
+int nav_state(App *a);                                       /* 0 none, 1 Fit all alone (a plan), 2 the cube */
+int nav_letter_at(App *a, int k, float *x, float *y);        /* the compass's N E S W (k 0..3) on screen */
+int nav_button_at(App *a, int b, float *x, float *y);        /* Home (0), Fit all (1): its centre */
 void view_set(App *a, const char *name);                     /* a view of `query views` (plans, sections, 3D) */
 void view_top(App *a);
 void view_home(App *a);

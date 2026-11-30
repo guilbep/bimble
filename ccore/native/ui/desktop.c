@@ -11,6 +11,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "ui.h"
+#include "viewcube.h"
+
+#define WHEEL_NOTCH_PX 100.0 /* a mouse wheel's notch in the lab's pixels (Chromium: 100 px a notch at 100 %) */
 #include "calls.h"
 
 /* ---- the system's file dialogs ---- */
@@ -169,14 +172,14 @@ int desk_wheel(App *a, const SDL_MouseWheelEvent *w, float mx, float my) {
         return 1;
     }
     float steps = kind == 1 ? (y > 0 ? 1.f : y < 0 ? -1.f : 0.f) * (fabsf(y) > 1 ? fabsf(y) : 1.f) : y; /* fractions zoom by their share */
-    nv_cam_zoom_at(&a->cam, steps, mx - a->vx, my - a->vy, a->vw, a->vh);
+    /* NAVCUBE: the lab's step (nav.ts wheelFactor: e^(0.001 px), a notch 100 px: x 0.905 a notch; it was 0.85) about the
+     * geometry under the cursor (nav_zoom: the point there stays there) */
+    nav_zoom(a, vc_wheel_factor(-steps * WHEEL_NOTCH_PX), mx, my);
     return 1;
 }
 void desk_pinch(App *a, float scale) {
     if (!(scale > 0.01f && scale < 100)) return;
-    float mx, my;
-    SDL_GetMouseState(&mx, &my);
-    nv_cam_zoom_at(&a->cam, log(scale) / -log(0.85), mx - a->vx, my - a->vy, a->vw, a->vh); /* zoom_at: 0.85^steps */
+    nav_zoom(a, 1.0 / scale, a->mouse_x, a->mouse_y); /* the pointer as the app last saw it (its motion events) */ /* NAVCUBE: fingers apart (scale > 1) zoom in, about the point under the pointer */
 }
 
 /* ---- the section box by numbers (the lab's small sheet shows its top and bottom; here all six faces, metres in the

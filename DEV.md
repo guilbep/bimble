@@ -122,9 +122,16 @@ make native-test                  # = ccore/ci/run.sh native (the CI job ccore-n
   when the runs' power states differ: compare in one state only. frames.csv (session): `frame_ms_*` over 3D frames,
   `frames_ui`/`ui_ms_*` the UI alone, `frames_3d_still`, `missed_vblanks`, `anon_mb`/`file_mb` (the heap / the caches read
   in place). Settings (native.json, only what the user set; Settings › Optimisations lists them with Reset):
-  `pick_quick` (on), `anim_ms` (250), `section_cull` (on), `shell_mode` (native: off), `wheel_mode` (auto|zoom|pan).
+  `pick_quick` (on), `anim_ms` (300 since NAVCUBE), `section_cull` (on), `shell_mode` (native: off), `wheel_mode` (auto|zoom|pan).
   Driver steps `cube face|home|fit`, `fit_far`, `expect_fit_left n`, `log_pick`. `BIMBLE_TILES` (the bake's settings, as
   bimble-ccore's) is read by the native app too. `ccore/test/native_pick_test.mjs`: every quick pick against the full frame's.
+- **NAVCUBE** (ADR 0084 decisions 34-37): the view cube is viewcube.ts's in C (`native/ui/viewcube.c`); the orbit, wheel and
+  pinch pivots come from the last frame's depth under the pointer (`BIMBLE_DEBUG_NAV=1` prints each read).
+  `ccore/test/native_viewcube_test.mjs` compares viewcube.c with viewcube.ts and gl/nav.ts on one table and the
+  app's cube with the lab's pictures. After a change to viewcube.ts or its drawing, run `node ccore/tools/viewcube_ref.mjs`
+  (one headless Chromium) and commit `ccore/results/native/viewcube/`. Driver steps: `cam`, `cube_click`, `cube_drag`,
+  `ring_drag`, `hover_cube`, `cube_button`, `wheel_keep`, `orbit_keep`, `pan_keep`, `pinch_keep`, `dblclick`, `theme`
+  (the list is at the top of drive.c).
 - A crash: `ccore/native/symbolize.sh [session folder]` turns the session log's raw stack into functions and
   lines with `ccore/out/app/debug/<build id>.debug` (kept by `native/build.sh app`, the last 20 builds).
 
