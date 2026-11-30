@@ -178,6 +178,10 @@ int desk_wheel(App *a, const SDL_MouseWheelEvent *w, float mx, float my) {
         nv_cam_pan(&a->cam, -px * 24 * a->scale, py * 24 * a->scale, a->vh);
         return 1;
     }
+    if (a->walk_on) { /* NAVCUBE walk mode: the wheel sets the walk speed (x1.25 a notch), not a zoom */
+        a->walk_speed = fmin(50000, fmax(100, a->walk_speed * pow(1.25, kind == 1 ? (y > 0 ? 1 : y < 0 ? -1 : 0) : y)));
+        return 1;
+    }
     /* the zoom: one notch (or a touchpad's share of one: its fractions) is one step of nav_zoom_step (clamped, rate-limited) */
     float steps = kind == 1 ? (y > 0 ? 1.f : y < 0 ? -1.f : 0.f) * (fabsf(y) > 1 ? fabsf(y) : 1.f) : y;
     if (steps != 0) nav_zoom_step(a, steps, kind, mx, my);

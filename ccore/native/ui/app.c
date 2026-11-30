@@ -234,7 +234,12 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
         /* NAVCUBE: a press that moves more than 4 px is a drag (the lab's CLICK_PX) */
         if (hypotf(ev->motion.x - a->dx0, ev->motion.y - a->dy0) > 4 * (a->scale > 0 ? a->scale : 1)) a->drag_moved = 1;
         if (!a->drag_moved) break;
-        input_start(a, ev, a->drag == 1 && !a->drag_pan ? "orbit" : "pan");
+        input_start(a, ev, a->drag == 1 && !a->drag_pan ? (a->walk_on ? "walk look" : "orbit") : "pan");
+        if (a->walk_on && a->drag == 1 && !a->drag_pan && !a->view_name[0]) { /* NAVCUBE: walk mode looks from the eye */
+            nav_walk_look(a, ev->motion.x - a->lx, ev->motion.y - a->ly);
+            a->lx = ev->motion.x, a->ly = ev->motion.y;
+            break;
+        }
         /* a plan or a section has no orbit: any drag pans (ADR 0021); an orthographic 3D view orbits, as the lab's */
         nav_drag(a, ev->motion.x - a->lx, ev->motion.y - a->ly, a->drag_pan || a->view_name[0]);
         a->lx = ev->motion.x, a->ly = ev->motion.y;
@@ -257,7 +262,16 @@ static void view_input(App *a, const SDL_Event *ev, int ui_wants_mouse) {
     case SDL_EVENT_DROP_FILE: /* NUI3: a file or folder dropped on the window */
         desk_drop(a, ev->drop.data);
         break;
+    case SDL_EVENT_KEY_UP:
+        if (nav_walk_key(a, ev->key.scancode, 0)) a->dirty = 1; /* NAVCUBE: a walk key let go */
+        break;
     case SDL_EVENT_KEY_DOWN: /* the key table, data/keys.json (keys.ts KEYS) */
+        if (a->walk_on && !igGetIO_Nil()->WantTextInput) { /* NAVCUBE: walk mode takes W A S D Q E, G and Esc; the other letters are
+                                                             * suspended (Ctrl keys still work) */
+            if (!ev->key.repeat && nav_walk_key(a, ev->key.scancode, 1)) { input_start(a, ev, "walk key"); a->dirty = 1; break; }
+            if (ev->key.repeat) break;
+            if (!(ev->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && ev->key.key >= 'a' && ev->key.key <= 'z') { a->walk_suspended++; break; }
+        }
         if (!ev->key.repeat) {
             char kw[48];
             snprintf(kw, sizeof kw, "key %s%s", (ev->key.mod & SDL_KMOD_CTRL) ? "Ctrl " : "", SDL_GetKeyName(ev->key.key)); /* which key (the session log's slow inputs) */
@@ -610,6 +624,7 @@ static void frame(App *a) {
     if (a->screen_kind == SCR_MAIN) {
         a->measure_on = jb(action_row(a, "measure"), "pressed");
         anim_tick(a); /* NUI4 */
+        nav_walk_tick(a); /* NAVCUBE: walk mode's held keys */
         scene_tick(a);
     }
     /* NUI2: the target of THIS frame first (the swapchain's texture: on Wayland with fractional scaling or a tiling
@@ -1235,7 +1250,7 @@ int main(int argc, char **argv) {
             }
         }
         /* idle: wait for an event; loading (the open, a conversion, the loader): poll every few ms */
-        int busy = a->dirty || a->moving || a->anim_on || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f) || a->probe_pending; /* NAVCUBE: a depth read on its way */
+        int busy = a->dirty || a->moving || a->anim_on || a->pick_pending || a->drag || a->box_drag || (a->dirty_tiles && !a->pend.f) || a->probe_pending || (a->walk_on && (a->walk_held || a->walk_v[0] || a->walk_v[1] || a->walk_v[2])); /* NAVCUBE: a depth read; walking */
         int loading = a->screen_kind == SCR_OPENING || nv_loader_busy(a->loader) || a->links_busy;
         if (!had && !busy && n > 2) {
             /* NUI4: a frame still on the GPU is looked at every 2 ms (its fence seen when it passes: its time, its pick), not

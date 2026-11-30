@@ -341,7 +341,7 @@ by Claude under the owner's delegation. Numbers on his project: the ticket's rep
 33. **Memory.** The resident memory is split into the heap and the files read in place (memory.csv, the session log, the
     report). 10 minutes of scripted section boxes and orbits on his project: see the ticket's report.
 
-## Amendment (30 Nov 2026, ticket NAVCUBE): one view cube and one navigation for the lab and the app
+## Amendment (30 Nov 2026, ticket NAVCUBE): one view cube and one navigation for the lab and the app (decisions 34-39)
 
 The owner, after using the app: the native view cube was a reduced redrawing (6 flat faces, 34 px, pink hover, no ring,
 no drag, two round buttons), and its navigation felt worse than the Rust viewer's and the lab's. The Rust viewer's cube
@@ -377,6 +377,36 @@ no drag, two round buttons), and its navigation felt worse than the Rust viewer'
     projection kept. Turns take `anim_ms` (default 300, lib.rs TURN_SECONDS) with smoothstep. A touchpad's two-finger
     scroll pans (decision 32) and its pinch zooms about the pointer. The keys come from keys.json alone. The lab
     exports no mouse table, so the mouse mapping is the lab's in code, in both.
+38. **The owner's rules (Pierre, 30 Nov, after using the app), for both products.** `docs/spec/navigation.md` is the rule
+    the web lab's ticket implements. Its table:
+
+    | Device / input | Rule |
+    |---|---|
+    | Touchpad, two-finger scroll | Zooms toward the point under the cursor, as the wheel: `wheel_mode` zoom is the new default (it reverses decision 32's pan). Shift + scroll pans. `auto` keeps the old rule, and a user's own setting is kept |
+    | Every zoom (wheel, touchpad, pinch, keys) | About the point under the cursor; one notch is the lab's ×0.905 × `zoom_speed` (0.25× to 4×, Settings › Navigation) |
+    | Zoom, one event | At most 12 % of the distance to the pivot (`zoom_step_max`) |
+    | Zoom, over a second | At most ×3 each way (`zoom_rate_max`): a touchpad's kinetic stream cannot fly. Measured: a flick of 30 events of 3.7 went from ×0.0005 to ×0.333 |
+    | Zoom over nothing | The last pivot's depth, never infinity |
+    | Zoom within 400 mm of the surface | Dollies through by 100 mm steps |
+    | Session log | Each second of zoom with its device |
+    | Arrows | Orbit by 15° |
+    | Shift + arrows | Pan by 10 % of the view |
+    | `+` `=` `-` Page Up / Page Down | One notch about the view's centre |
+    | Home key | The Home view |
+    | G | Walk mode |
+    | Touch screen | One finger orbits, two fingers pan and pinch about their midpoint, tap picks, double-tap fits, long press opens the menu |
+
+    The keys are rows of the lab's key table (`web-ui/src/shell/keys.ts`, `NAV_EFFECTS`), exported to keys.json. The lab's
+    handler is a hook (`viewportKeys.nav`) that its ticket implements.
+39. **Walk mode (G, or the Walk button; Esc or G leaves) is a mode, not always on**, so W A S D never clash with the
+    single-letter shortcuts:
+    - while walking, the letter shortcuts are suspended and the status bar says so;
+    - W S move along the view's horizontal direction (`walk_fly`: along the view itself), A D strafe, Q E go down and up,
+      a drag looks from the eye, the wheel sets the speed, Shift is ×4 and Ctrl ×¼;
+    - the speed is the scene's diagonal / 60, within 0.5 m/s and 20 m/s;
+    - the move is time-based with a 150 ms linear ramp;
+    - there is no collision: walls are walked through (the near plane is 10 mm);
+    - leaving walk mode orbits about the point in front of the eye.
 
 ## Revisit when
 

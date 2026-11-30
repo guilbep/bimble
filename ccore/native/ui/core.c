@@ -319,6 +319,10 @@ static const char *const NATIVE_STRINGS[][3] = {
     {"native.nav.wheelZoom", "Le défilement zoome (Maj : déplace)", "Scrolling zooms (Shift: pans)"},
     {"native.nav.wheelPan", "Le pavé tactile déplace", "The touchpad pans"},
     {"native.nav.wheelAuto", "Auto (pavé : déplace, molette : zoome)", "Auto (touchpad pans, wheel zooms)"},
+    {"native.nav.walk", "Marcher", "Walk"},
+    {"native.nav.walkTip", "Mode marche (G) : W A S D, Q E, glisser pour regarder ; Échap quitte", "Walk mode (G): W A S D, Q E, drag to look; Esc leaves"},
+    {"native.nav.walkStatus", "Marche · {speed} m/s · W A S D, Q E, glisser : regarder, molette : vitesse · raccourcis à une lettre suspendus · Échap quitte",
+     "Walk · {speed} m/s · W A S D, Q E, drag: look, wheel: speed · letter shortcuts off · Esc leaves"},
     {"native.nav.fitSel", "Cadrer sél.", "Fit sel."},
     {"native.nav.fitSelTip", "Zoomer sur la sélection", "Zoom to the selection"},
     {"native.nav.fitTip", "Zoomer sur tout ce qui est visible (F ou double-clic)", "Zoom to everything visible (F or double-click)"},
@@ -469,6 +473,16 @@ static int key_name_is(const char *name, SDL_Keycode k) {
     if (!strcmp(name, "delete")) return k == SDLK_DELETE;
     if (!strcmp(name, "escape")) return k == SDLK_ESCAPE;
     if (!strcmp(name, "enter")) return k == SDLK_RETURN;
+    /* NAVCUBE: the navigation's keys (KeyboardEvent.key names, lower case) */
+    if (!strcmp(name, "arrowleft")) return k == SDLK_LEFT;
+    if (!strcmp(name, "arrowright")) return k == SDLK_RIGHT;
+    if (!strcmp(name, "arrowup")) return k == SDLK_UP;
+    if (!strcmp(name, "arrowdown")) return k == SDLK_DOWN;
+    if (!strcmp(name, "pageup")) return k == SDLK_PAGEUP;
+    if (!strcmp(name, "pagedown")) return k == SDLK_PAGEDOWN;
+    if (!strcmp(name, "home")) return k == SDLK_HOME;
+    if (!strcmp(name, "+")) return k == SDLK_PLUS || k == SDLK_KP_PLUS;
+    if (!strcmp(name, "-")) return k == SDLK_MINUS || k == SDLK_KP_MINUS;
     return strlen(name) == 1 && (SDL_Keycode)(unsigned char)name[0] == k; /* SDL: lower-case letters are their ASCII */
 }
 
@@ -506,6 +520,7 @@ int core_key(App *a, SDL_Keycode k, SDL_Keymod mod, int typing) {
             buf_free(&o);
             return 1;
         }
+        if (*effect && strcmp(effect, "palette")) return nav_key(a, effect); /* NAVCUBE: the navigation's keys (tools.c) */
         if (!*action) return 1; /* the palette: not built natively */
         const JrVal *row = action_row(a, action);
         if (row && !jb(row, "enabled")) return 1;

@@ -130,8 +130,11 @@ make native-test                  # = ccore/ci/run.sh native (the CI job ccore-n
   `ccore/test/native_viewcube_test.mjs` compares viewcube.c with viewcube.ts and gl/nav.ts on one table and the
   app's cube with the lab's pictures. After a change to viewcube.ts or its drawing, run `node ccore/tools/viewcube_ref.mjs`
   (one headless Chromium) and commit `ccore/results/native/viewcube/`. Driver steps: `cam`, `cube_click`, `cube_drag`,
-  `ring_drag`, `hover_cube`, `cube_button`, `wheel_keep`, `orbit_keep`, `pan_keep`, `pinch_keep`, `dblclick`, `theme`
-  (the list is at the top of drive.c).
+  `ring_drag`, `hover_cube`, `cube_button`, `wheel_keep`, `orbit_keep`, `pan_keep`, `pinch_keep`, `dblclick`, `theme`,
+  `zoom_flick`, `zoom_sky`, `walk_hold`, `walk_look`, `key left|plus|pageup|home …` (the list is at the top of drive.c).
+  The rule both products follow is `docs/spec/navigation.md`. The settings: `wheel_mode` (zoom, the default since the
+  owner's rule; pan; auto), `zoom_speed` (Settings › Navigation), `zoom_step_max` (0.12), `zoom_rate_max` (3), `zoom_dolly_mm`
+  (400), `zoom_dolly_step_mm` (100), `walk_fly` (off).
 - A crash: `ccore/native/symbolize.sh [session folder]` turns the session log's raw stack into functions and
   lines with `ccore/out/app/debug/<build id>.debug` (kept by `native/build.sh app`, the last 20 builds).
 

@@ -213,7 +213,7 @@ void view_home_anim(App *a) { anim_begin(a), view_home(a), anim_commit(a); }
 typedef struct {
     float x, y, s;  /* the square's top left, the display scale */
     int cube;       /* the cube is shown (a 3D view) */
-    ImVec2 b0[3], b1[3]; /* Home, Fit all, Fit selection (b0[k].x < 0: not shown) */
+    ImVec2 b0[4], b1[4]; /* Home, Fit all, Fit selection, Walk (b0[k].x < 0: not shown) */
 } Nav;
 
 static int nav_flat(App *a) { return a->view_name[0] != 0 || a->nav_flat; }
@@ -224,8 +224,8 @@ static int nav_layout(App *a, Nav *n) {
     n->s = s, n->x = a->vx + a->vw - (float)(VC_MARGIN + VC_SIZE) * s, n->y = a->vy + (float)VC_MARGIN * s;
     n->cube = !nav_flat(a);
     float bw = (float)VC_BTN_W; /* wider when a language's words need it (French: "Tout afficher") */
-    static const char *const BK[3] = {"native.nav.home", "native.fit", "native.nav.fitSel"};
-    for (int b = 0; b < 3; b++) {
+    static const char *const BK[4] = {"native.nav.home", "native.fit", "native.nav.fitSel", "native.nav.walk"};
+    for (int b = 0; b < 4; b++) {
         float w = ImFont_CalcTextSizeA(a->f_text, 13 * CSS_EM, 1e9f, 0, T(a, BK[b]), NULL, NULL).x + 12;
         if (w > bw) bw = w > (float)VC_SIZE ? (float)VC_SIZE : w;
     }
@@ -235,8 +235,10 @@ static int nav_layout(App *a, Nav *n) {
         by += (float)(VC_BTN_H + VC_GAP) * s;
     } else n->b0[0] = n->b1[0] = V2(-1, -1);
     n->b0[1] = V2(bx, by), n->b1[1] = V2(bx + bw * s, by + (float)VC_BTN_H * s);
-    /* Rust's "Fit sel." under them while something is selected (lib.rs `navigation`; the lab has none) */
+    /* NAVCUBE: Walk (G) in 3D; Rust's "Fit sel." under them while something is selected (lib.rs `navigation`; the lab has none) */
     by += (float)(VC_BTN_H + VC_GAP) * s;
+    if (n->cube) n->b0[3] = V2(bx, by), n->b1[3] = V2(bx + bw * s, by + (float)VC_BTN_H * s), by += (float)(VC_BTN_H + VC_GAP) * s;
+    else n->b0[3] = n->b1[3] = V2(-1, -1);
     if (a->selected) n->b0[2] = V2(bx, by), n->b1[2] = V2(bx + bw * s, by + (float)VC_BTN_H * s);
     else n->b0[2] = n->b1[2] = V2(-1, -1);
     return 1;
@@ -291,7 +293,7 @@ void nav_home(App *a) { /* lib.rs `navigation` Home: the default view (project n
 int nav_press(App *a, float x, float y, int button) {
     Nav n;
     if (!nav_layout(a, &n)) return 0;
-    for (int b = 0; b < 3; b++)
+    for (int b = 0; b < 4; b++)
         if (in_rect(x, y, n.b0[b], n.b1[b])) {
             if (button == SDL_BUTTON_LEFT) a->nav_btn = b + 1;
             return 1;
@@ -327,7 +329,8 @@ int nav_release(App *a, float x, float y) {
     if (btn && in_rect(x, y, n.b0[btn - 1], n.b1[btn - 1])) {
         if (btn == 1) nav_home(a);
         else if (btn == 2) app_fit_anim(a);
-        else nav_fit_selection(a);
+        else if (btn == 3) nav_fit_selection(a);
+        else nav_walk(a, !a->walk_on);
         return 1;
     }
     int d[3];
@@ -416,11 +419,11 @@ void nav_draw(App *a, ImDrawList *dl) {
         }
     }
     /* Home and Fit all (viewcube.ts `button`: 64 x 22, a 1 px stone border, radius 8, the sheet, 13 px ink text) */
-    static const char *const BK[3] = {"native.nav.home", "native.fit", "native.nav.fitSel"},
-                             *const TK[3] = {"native.nav.homeTip", "native.nav.fitTip", "native.nav.fitSelTip"};
-    for (int b = 0; b < 3; b++) {
+    static const char *const BK[4] = {"native.nav.home", "native.fit", "native.nav.fitSel", "native.nav.walk"},
+                             *const TK[4] = {"native.nav.homeTip", "native.nav.fitTip", "native.nav.fitSelTip", "native.nav.walkTip"};
+    for (int b = 0; b < 4; b++) {
         if (n.b0[b].x < 0) continue;
-        ImDrawList_AddRectFilled(dl, n.b0[b], n.b1[b], C_SHEET, 8 * s, 0);
+        ImDrawList_AddRectFilled(dl, n.b0[b], n.b1[b], b == 3 && a->walk_on ? C_SUNK : C_SHEET, 8 * s, 0); /* Walk: pressed while on */
         ImDrawList_AddRect(dl, n.b0[b], n.b1[b], C_STONE, 8 * s, 1 * s, 0); /* (ImGui puts the line on the pixels inside) */
         text_mid(dl, a->f_text, 13 * s, (n.b0[b].x + n.b1[b].x) / 2, (n.b0[b].y + n.b1[b].y) / 2, C_INK, T(a, BK[b]));
         if (in_rect(mx, my, n.b0[b], n.b1[b]) && !a->drag && !a->cube_drag && !igGetIO_Nil()->WantCaptureMouse) igSetMouseCursor(ImGuiMouseCursor_Hand), igSetTooltip("%s", T(a, TK[b]));
@@ -700,4 +703,109 @@ int nav_button_at(App *a, int b, float *x, float *y) { /* 0 Home, 1 Fit all, 2 F
     if (!nav_layout(a, &n) || n.b0[b].x < 0) return 0;
     *x = (n.b0[b].x + n.b1[b].x) / 2, *y = (n.b0[b].y + n.b1[b].y) / 2;
     return 1;
+}
+
+/* ---- NAVCUBE: the navigation's keys (the key table's effects, docs/spec/navigation.md): arrows orbit by 15 degrees about the
+ * target, Shift + arrows pan by 10 % of the view's height, + - Page Up / Down zoom one notch about the view's centre, Home the
+ * Home view, G walk mode ---- */
+int nav_key(App *a, const char *e) {
+    if (a->screen_kind != SCR_MAIN || a->show != SHOW_VIEW) return 0;
+    int flat = nav_flat(a);
+    double st = 15 * NV_PI / 180;
+    a->anim_on = 0;
+    if (!strncmp(e, "orbit_", 6)) {
+        if (flat) return 0;
+        double dx = !strcmp(e + 6, "left") ? -st : !strcmp(e + 6, "right") ? st : 0, dy = !strcmp(e + 6, "up") ? st : !strcmp(e + 6, "down") ? -st : 0;
+        anim_begin(a);
+        vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx, dy, NULL);
+        anim_commit(a);
+        return 1;
+    }
+    if (!strncmp(e, "pan_", 4)) {
+        float k = a->vh * 0.1f;
+        float dx = !strcmp(e + 4, "left") ? k : !strcmp(e + 4, "right") ? -k : 0, dy = !strcmp(e + 4, "up") ? k : !strcmp(e + 4, "down") ? -k : 0;
+        a->dx0 = a->vx + a->vw / 2, a->dy0 = a->vy + a->vh / 2, a->pan_grab = 0;
+        nav_drag(a, dx, dy, 1);
+        a->pan_grab = 0;
+        return 1;
+    }
+    if (!strcmp(e, "zoom_in") || !strcmp(e, "zoom_out")) {
+        nav_zoom_step(a, !strcmp(e, "zoom_in") ? 1 : -1, 5, a->vx + a->vw / 2, a->vy + a->vh / 2);
+        return 1;
+    }
+    if (!strcmp(e, "home_view")) { if (flat) return 0; nav_home(a); return 1; }
+    if (!strcmp(e, "walk")) { if (flat) return 0; nav_walk(a, !a->walk_on); return 1; }
+    return 0;
+}
+
+/* ---- NAVCUBE walk mode (the owner, 30 Nov: "maybe an 'edit mode' like vim with asdw like video games"; docs/spec/navigation.md):
+ * first person, the eye is the pivot. W S along the view's horizontal direction (walk_fly: the true view direction), A D strafe,
+ * Q E down and up (the only change of the eye's height), Shift x4, Ctrl x1/4; a drag looks from the eye; the wheel changes
+ * the speed. Time-based with a 150 ms linear ramp (a 1 s hold moves exactly speed x 1 s: the ramp up and down cancel). No
+ * collision: walls are walked through. While on, the letter shortcuts are suspended (app.c) and the status bar says so. ---- */
+void nav_walk(App *a, int on) {
+    if (on == a->walk_on) return;
+    a->walk_on = on, a->walk_held = 0, a->walk_v[0] = a->walk_v[1] = a->walk_v[2] = 0, a->walk_t = app_now();
+    if (on) {
+        a->anim_on = 0, a->cam.ortho = 0; /* first person is perspective */
+        if (!(a->walk_speed > 0)) {
+            double lo[3], hi[3], dg = 84000; /* a building's scale: 1.4 m/s */
+            if (scene_box(a, lo, hi)) dg = sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) + (hi[2] - lo[2]) * (hi[2] - lo[2]));
+            a->walk_speed = fmin(20000, fmax(500, dg / 60));
+        }
+        slog("walk mode on: %.1f m/s", a->walk_speed / 1000);
+    } else slog("walk mode off: orbiting about the point %.1f m in front of the eye", a->cam.dist / 1000);
+    a->dirty = 1;
+}
+int nav_walk_key(App *a, SDL_Scancode sc, int down) {
+    if (!a->walk_on) return 0;
+    unsigned bit = sc == SDL_SCANCODE_W ? 1 : sc == SDL_SCANCODE_S ? 2 : sc == SDL_SCANCODE_A ? 4 : sc == SDL_SCANCODE_D ? 8 : sc == SDL_SCANCODE_Q ? 16 : sc == SDL_SCANCODE_E ? 32 : 0;
+    if (bit) {
+        if (down) a->walk_held |= bit;
+        else a->walk_held &= ~bit;
+        if (down && !a->walk_held) a->walk_t = app_now();
+        return 1;
+    }
+    if (down && (sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_G)) { nav_walk(a, 0); return 1; }
+    return 0;
+}
+void nav_walk_tick(App *a) {
+    if (!a->walk_on) return;
+    double now = app_now(), dt = (now - a->walk_t) / 1000;
+    a->walk_t = now;
+    if (dt > 0.1) dt = 0.1; /* a stall (a long frame) is not a jump */
+    if (dt <= 0) return;
+    SDL_Keymod mod = SDL_GetModState();
+    double sp = a->walk_speed * ((mod & SDL_KMOD_SHIFT) ? 4 : 1) * ((mod & SDL_KMOD_CTRL) ? 0.25 : 1);
+    double cy = cos(a->cam.yaw), sy = sin(a->cam.yaw), cp = cos(a->cam.pitch), spt = sin(a->cam.pitch);
+    int fly = nset_num("walk_fly", 0) != 0;
+    double fw[3] = {-cy * (fly ? cp : 1), -sy * (fly ? cp : 1), fly ? -spt : 0}, rt[3] = {-sy, cy, 0}, up[3] = {0, 0, 1};
+    unsigned h = a->walk_held;
+    double kf = (h & 1 ? 1 : 0) - (h & 2 ? 1 : 0), kr = (h & 8 ? 1 : 0) - (h & 4 ? 1 : 0), ku = (h & 32 ? 1 : 0) - (h & 16 ? 1 : 0);
+    double want[3], dv[3], n = 0;
+    for (int i = 0; i < 3; i++) want[i] = (fw[i] * kf + rt[i] * kr + up[i] * ku) * sp, dv[i] = want[i] - a->walk_v[i], n += dv[i] * dv[i];
+    n = sqrt(n);
+    double acc = a->walk_speed * ((mod & SDL_KMOD_SHIFT) ? 4 : 1) / 0.15 * dt; /* 150 ms to full speed, or to a stop */
+    double k = n > acc ? acc / n : 1;
+    double moved = 0;
+    for (int i = 0; i < 3; i++) {
+        double v0 = a->walk_v[i];
+        a->walk_v[i] += dv[i] * k;
+        a->cam.target[i] += (v0 + a->walk_v[i]) / 2 * dt; /* the eye moves with the target: the angles and distance kept */
+        moved += fabs(a->walk_v[i]) + fabs(v0);
+    }
+    if (moved > 0) a->moving = 1, a->last_move = now, a->dirty = 1;
+}
+/* a drag in walk mode looks around from the eye (first person): the eye stays, the target turns about it */
+void nav_walk_look(App *a, float dx, float dy) {
+    float s = a->scale > 0 ? a->scale : 1;
+    double e[3];
+    nv_cam_eye(&a->cam, e);
+    a->cam.yaw -= dx / s * 0.004, a->cam.pitch += dy / s * 0.004; /* the look follows the pointer (right: looks right; up: looks up) */
+    if (a->cam.pitch > VC_PITCH_LIMIT) a->cam.pitch = VC_PITCH_LIMIT;
+    if (a->cam.pitch < -VC_PITCH_LIMIT) a->cam.pitch = -VC_PITCH_LIMIT;
+    double cp = cos(a->cam.pitch);
+    a->cam.target[0] = e[0] - a->cam.dist * cp * cos(a->cam.yaw), a->cam.target[1] = e[1] - a->cam.dist * cp * sin(a->cam.yaw),
+    a->cam.target[2] = e[2] - a->cam.dist * sin(a->cam.pitch);
+    a->moving = 1, a->last_move = app_now(), a->dirty = 1;
 }

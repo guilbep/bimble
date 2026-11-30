@@ -13,7 +13,9 @@
 //      the cursor (+-1 px); an orbit keeps its pivot (picked under the press) on the same pixel (+-1 px); a pan keeps the
 //      grabbed point under the cursor (+-1 px); a pinch about the pointer; a touchpad's two-finger scroll zooms and Shift +
 //      scroll pans (the owner's rule, 30 Nov); the zoom's clamps: 10 notches in 300 ms x0.37, a touchpad flick of 30 x 3.7 at
-//      most x3 a second (x0.33), 10 notches out at most x3, one event of 3 notches at most 12 % of the distance;
+//      most x3 a second (x0.33), 10 notches out at most x3, one event of 3 notches at most 12 % of the distance; the keys
+//      (arrows orbit 15 deg, Shift + arrows pan, + - Page Up zoom, Home); walk mode (G, the button: W D A E S held move the
+//      eye at its speed +-5 %, a drag looks from the eye, letter shortcuts suspended, Esc and G leave);
 //      the orbit's pivot is the selection's centre off geometry, else the target; Fit selection; a double-click fits; at scale 1 and 2, after a resize, with the
 //      properties panel open; the cube click's frame started within 33 ms (inputs.csv start_ms);
 //   3. the pictures: each case of results/native/viewcube/cases.json drawn by the native app (the navigation's column
@@ -373,6 +375,67 @@ wait_anim
 wait 1100
 zoom_flick 0.5 0.5 80 1 8000 0 100
 expect_through
+cube_button home
+wait_anim
+cam -0.9599 0.4887
+frames 2
+cam_mark
+key left
+wait_anim
+expect_cam_delta 0.2618 0 1e-4
+cam_mark
+key up
+wait_anim
+expect_cam_delta 0 0.2618 1e-4
+cam_mark
+key right
+wait_anim
+key down
+wait_anim
+expect_cam_delta -0.2618 -0.2618 1e-4
+cam_mark
+key left shift
+frames 2
+expect_cam panned
+cam_mark
+key plus
+frames 2
+expect_cam zoomed
+cam_mark
+key minus
+frames 2
+expect_cam zoomed
+cam_mark
+key pageup
+frames 2
+expect_cam zoomed
+key home
+wait_anim
+expect_home
+key g
+frames 2
+expect_walk on
+walk_hold w 1000
+walk_hold d 1000
+walk_hold a 500
+walk_hold e 800
+walk_hold s 1000
+walk_look 50 -20
+cam_mark
+key f
+key t
+key o
+frames 3
+expect_walk_suspended 3
+key escape
+frames 2
+expect_walk off
+cube_button walk
+frames 2
+expect_walk on
+key g
+frames 2
+expect_walk off
 view Plan Niveau 1
 frames 5
 expect_no_cube

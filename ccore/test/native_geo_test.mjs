@@ -5,7 +5,7 @@
 // origin must sit where the triangles are. It used to be the first link ready: a small link at 0, ready first, put
 // every other link at 155 mm steps (this test fails on that code). Checks:
 //   1. the same synthetic building (a slab 18,300 mm long, 14 columns, two beams 15.6 m, a 12 m beam turned 30 degrees) linked
-//      alone at 0 and, at 2,600 km, beside a small link at 0: the same picture (at most 0.2 % of pixels differ);
+//      alone at 0 and, at 2,600 km, beside a small link at 0: the same picture (at most 0.2 % of the 3D view's pixels differ);
 //   2. Measure on the building at 0 and far: 18,300 mm to 1.5 mm (far too: MEAS2 measures each link in its own frame);
 //   3. the session log names the scene origin and the far link (f32 steps reported).
 // Without the binary, SDL3 or a Vulkan device: "skipped: <why>"; CCORE_NATIVE_REQUIRED=1 makes that a failure.
@@ -158,7 +158,14 @@ quit
   check(`geo-fit: the far link left out, then (its element selected) the building (${lefts.join(", ")})`, lefts[0] === "a-local.ifc" && lefts[1] === "b-building.ifc");
   let share = 1, detail = "";
   try {
-    const a = readPng(join(r0.out, "geo.png")), b = readPng(join(r1.out, "geo.png"));
+    // NAVCUBE: the 3D view's rectangle (scale 1: left panel 296 px, tabs to 216 px, status bar 32 px), not the window: the
+    // status bar counts the links (1 here, 2 there) since the element count was fixed, the links panel lists them
+    const view = (img) => {
+      const x0 = 296, y0 = 216, w = img.width - x0, h = img.height - 32 - y0, out = Buffer.alloc(w * h * 4);
+      for (let j = 0; j < h; j++) img.rgba.copy(out, j * w * 4, ((y0 + j) * img.width + x0) * 4, ((y0 + j) * img.width + x0 + w) * 4);
+      return { width: w, height: h, rgba: out };
+    };
+    const a = view(readPng(join(r0.out, "geo.png"))), b = view(readPng(join(r1.out, "geo.png")));
     share = diffShare(a, b), detail = `${(share * 100).toFixed(3)} % of pixels differ; ink ${(inkShare(a) * 100).toFixed(1)} %`;
     check("geo: the picture at 0 is not blank", inkShare(a) > 0.02, detail);
   } catch (e) { detail = String(e); }

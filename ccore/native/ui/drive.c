@@ -36,6 +36,8 @@
  *   wait_anim | expect_cube_view dx dy dz | expect_cam_delta dyaw dpitch tol | expect_home | expect_fitted
  *   expect_no_pick | expect_some_selected | expect_cube_hover dx dy dz|none | expect_cube | expect_no_cube
  *   cube_cell dx dy dz | cube_rect                  "drive: cube_cell d x y" / "drive: cube_rect x y w h" (device px of a shot)
+ *   key left|right|up|down|pageup|pagedown|home|plus|minus [shift]   the navigation's keys (the key table's effects)
+ *   walk_hold <key> ms | walk_look dx dy | expect_walk on|off | cam_mark | expect_walk_suspended n   walk mode (G)
  *   expect_through | zoom_sky fx fy                 the last zoom_flick went through its surface / a notch over nothing stays finite
  *   zoom_flick fx fy n dy ms lo hi                  n scrolls of dy over ms: distance to the pointer's point after / before in [lo, hi]
  *   wheel_keep fx fy n | pinch_keep fx fy scale     n wheel steps / a pinch there: the world point under the pointer stays (+-1 px)
@@ -161,9 +163,18 @@ static void push_key(App *a, SDL_Keycode k, SDL_Keymod mod) {
     SDL_Event e;
     memset(&e, 0, sizeof e);
     e.type = SDL_EVENT_KEY_DOWN, e.key.windowID = SDL_GetWindowID(a->win), e.key.key = k, e.key.mod = mod, e.key.down = true;
+    e.key.scancode = SDL_GetScancodeFromKey(k, NULL); /* NAVCUBE: walk mode reads scancodes (W A S D where they are) */
     SDL_PushEvent(&e);
     e.type = SDL_EVENT_KEY_UP, e.key.down = false;
     SDL_PushEvent(&e);
+}
+
+/* a key's name as the key step spells it: a letter, escape, delete; NAVCUBE: left right up down pageup pagedown home plus minus */
+static SDL_Keycode key_code(const char *k) {
+    static const struct { const char *n; SDL_Keycode c; } N[] = {{"escape", SDLK_ESCAPE}, {"delete", SDLK_DELETE}, {"left", SDLK_LEFT}, {"right", SDLK_RIGHT},
+        {"up", SDLK_UP}, {"down", SDLK_DOWN}, {"pageup", SDLK_PAGEUP}, {"pagedown", SDLK_PAGEDOWN}, {"home", SDLK_HOME}, {"plus", SDLK_PLUS}, {"minus", SDLK_MINUS}};
+    for (size_t i = 0; i < sizeof N / sizeof *N; i++) if (!strcmp(k, N[i].n)) return N[i].c;
+    return (SDL_Keycode)(unsigned char)k[0];
 }
 
 static void expect(App *a, int ok, const char *what) {
@@ -349,6 +360,80 @@ static int nav_step(App *a, const char *op, const char *arg, double now) {
         snprintf(what, sizeof what, "Fit selection: the camera's target at the selection's centre (%s: box %.0f %.0f %.0f .. %.0f %.0f %.0f scene mm, target %.0f %.0f %.0f, distance %.0f mm)",
                  a->sel_id, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], a->cam.target[0], a->cam.target[1], a->cam.target[2], a->cam.dist);
         expect(a, ok, what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_walk")) {
+        int want = !strcmp(arg, "on");
+        snprintf(what, sizeof what, "walk mode %s (got %s; %.1f m/s)", arg, a->walk_on ? "on" : "off", a->walk_speed / 1000);
+        expect(a, a->walk_on == want, what);
+        return 1;
+    }
+    if (!strcmp(op, "expect_walk_suspended")) { /* expect_walk_suspended n: letter shortcuts not run while walking, at least n */
+        snprintf(what, sizeof what, "letter shortcuts suspended while walking: %d (at least %s); the camera kept (%s)", a->walk_suspended, arg,
+                 memcmp(&a->cam, &cam_before, sizeof a->cam) ? "moved" : "kept");
+        expect(a, a->walk_suspended >= atoi(arg) && !memcmp(&a->cam, &cam_before, sizeof a->cam), what);
+        return 1;
+    }
+    if (!strcmp(op, "cam_mark")) { cam_before = a->cam; return 1; }
+    if (!strcmp(op, "walk_hold")) { /* walk_hold <key> ms: hold that key, let go; the eye's move along the view's horizontal
+                                     * direction, its right and up against the walk speed x ms (+-5 %) */
+        static double e0[3], sp0, ms0;
+        static SDL_Keycode kc;
+        char k[16] = "";
+        sscanf(arg, "%15s %lf", k, &ms);
+        nav_done = 0;
+        SDL_Event e;
+        memset(&e, 0, sizeof e);
+        e.key.windowID = SDL_GetWindowID(a->win);
+        if (step_t0 == now) {
+            kc = key_code(k), ms0 = ms, sp0 = a->walk_speed;
+            nv_cam_eye(&a->cam, e0), cam_before = a->cam;
+            e.type = SDL_EVENT_KEY_DOWN, e.key.key = kc, e.key.scancode = SDL_GetScancodeFromKey(kc, NULL), e.key.down = true;
+            SDL_PushEvent(&e);
+            nav_phase = 0;
+            return 1;
+        }
+        if (nav_phase == 0 && now - step_t0 >= ms0) {
+            e.type = SDL_EVENT_KEY_UP, e.key.key = kc, e.key.scancode = SDL_GetScancodeFromKey(kc, NULL), e.key.down = false;
+            SDL_PushEvent(&e);
+            nav_phase = 1;
+        }
+        if (nav_phase == 0 || now - step_t0 < ms0 + 400) return 1;
+        double e1[3], d[3];
+        nv_cam_eye(&a->cam, e1);
+        for (int i = 0; i < 3; i++) d[i] = e1[i] - e0[i];
+        double cy = cos(cam_before.yaw), sy = sin(cam_before.yaw);
+        double fwd = -cy * d[0] - sy * d[1], right = -sy * d[0] + cy * d[1], up = d[2], want = sp0 * ms0 / 1000;
+        double ax = kc == 'w' ? fwd : kc == 's' ? -fwd : kc == 'd' ? right : kc == 'a' ? -right : kc == 'e' ? up : -up;
+        double other = kc == 'w' || kc == 's' ? hypot(right, up) : kc == 'a' || kc == 'd' ? hypot(fwd, up) : hypot(fwd, right);
+        snprintf(what, sizeof what, "walk: %s held %.0f ms moved the eye %.0f mm its way (speed %.2f m/s x %.2f s = %.0f mm +- 5 %%; across it %.0f mm)", k, ms0, ax, sp0 / 1000, ms0 / 1000, want, other);
+        expect(a, fabs(ax - want) <= 0.05 * want && other <= 0.02 * want, what);
+        nav_done = 1;
+        return 1;
+    }
+    if (!strcmp(op, "walk_look")) { /* walk_look dx dy: a left drag in walk mode: the eye stays, the yaw and pitch turn by 0.004 rad/px */
+        static double e0[3];
+        float ddx = 0, ddy = 0;
+        sscanf(arg, "%f %f", &ddx, &ddy);
+        nav_done = 0;
+        if (step_t0 == now) {
+            nv_cam_eye(&a->cam, e0), cam_before = a->cam;
+            vxy(a, 0.5f, 0.5f, &nav_x0, &nav_y0);
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, nav_x0, nav_y0, 0, 0);
+            held = 1;
+            push_mouse(a, SDL_EVENT_MOUSE_BUTTON_DOWN, nav_x0, nav_y0, 0, SDL_BUTTON_LEFT);
+            push_mouse(a, SDL_EVENT_MOUSE_MOTION, nav_x0 + ddx * a->scale, nav_y0 + ddy * a->scale, 0, 0);
+            push_mouse(a, SDL_EVENT_MOUSE_BUTTON_UP, nav_x0 + ddx * a->scale, nav_y0 + ddy * a->scale, 0, SDL_BUTTON_LEFT), held = 0;
+            return 1;
+        }
+        if (now - step_t0 < 100) return 1;
+        double e1[3];
+        nv_cam_eye(&a->cam, e1);
+        double moved = sqrt((e1[0] - e0[0]) * (e1[0] - e0[0]) + (e1[1] - e0[1]) * (e1[1] - e0[1]) + (e1[2] - e0[2]) * (e1[2] - e0[2]));
+        double dyaw = remainder(a->cam.yaw - cam_before.yaw, 2 * NV_PI), dp = a->cam.pitch - cam_before.pitch;
+        snprintf(what, sizeof what, "walk look: the eye stayed (moved %.3f mm), yaw %.4f (expected %.4f), pitch %.4f (expected %.4f)", moved, dyaw, -ddx * 0.004, dp, ddy * 0.004);
+        expect(a, moved < 1 && fabs(dyaw + ddx * 0.004) < 1e-6 && fabs(dp - ddy * 0.004) < 1e-6, what);
+        nav_done = 1;
         return 1;
     }
     if (!strcmp(op, "expect_through")) { /* the last zoom_flick's point is behind the eye now: the camera went through that surface */
@@ -580,7 +665,7 @@ static int run_step(App *a, Step *s, double now) {
     if (!strcmp(op, "cube") || !strcmp(op, "cube_button")) { /* NUI4: cube face|home|fit: a click on the view cube (the cell at its centre: the face
                                                                 * nearest the eye) or the button under it (NAVCUBE: found where drawn) */
         float r[4], bx = 0, by = 0;
-        int btn = !strcmp(arg, "home") ? 0 : !strcmp(arg, "fit") ? 1 : !strcmp(arg, "fit_selection") ? 2 : -1;
+        int btn = !strcmp(arg, "home") ? 0 : !strcmp(arg, "fit") ? 1 : !strcmp(arg, "fit_selection") ? 2 : !strcmp(arg, "walk") ? 3 : -1;
         int ok = btn >= 0 ? nav_button_at(a, btn, &bx, &by) : 0;
         if (!ok && btn < 0 && nav_cube_rect(a, r)) ok = 1, bx = r[0] + r[2] / 2, by = r[1] + (float)(VC_SIZE / 2 - VC_SIZE * 0.08) * a->scale;
         if (!ok) { expect(a, 0, "cube: the view cube or its button is not shown"); return 1; }
@@ -715,8 +800,7 @@ static int run_step(App *a, Step *s, double now) {
         char k[32] = "";
         sscanf(arg, "%31s", k);
         SDL_Keymod mod = (strstr(arg, "ctrl") ? SDL_KMOD_CTRL : 0) | (strstr(arg, "shift") ? SDL_KMOD_SHIFT : 0);
-        SDL_Keycode kc = !strcmp(k, "escape") ? SDLK_ESCAPE : !strcmp(k, "delete") ? SDLK_DELETE : (SDL_Keycode)(unsigned char)k[0];
-        push_key(a, kc, mod);
+        push_key(a, key_code(k), mod);
         return 1;
     }
     if (!strcmp(op, "action")) { a->input_t = app_now(), snprintf(a->input_what, sizeof a->input_what, "action %.30s", arg); tool_run_action(a, arg); return 1; }

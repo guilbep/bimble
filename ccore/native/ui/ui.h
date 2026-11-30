@@ -210,6 +210,12 @@ struct App {
     int zoom_kept;
     double zoom_depth;         /* the last geometry pivot's depth along the view (mm): a zoom over nothing uses it */
     int zoom_events, zoom_clamped, zoom_dollies; /* the driver's counts */
+    /* NAVCUBE walk mode (G; Esc leaves): first person, W A S D Q E held, drag looks from the eye */
+    int walk_on;
+    unsigned walk_held;        /* bits: 1 W, 2 S, 4 A, 8 D, 16 Q, 32 E */
+    double walk_speed;         /* mm/s (the wheel changes it) */
+    double walk_v[3], walk_t;  /* the velocity now (mm/s, a 150 ms ramp), the last tick */
+    int walk_suspended;        /* letter shortcuts not run while walking (the driver's count) */
     /* the depth under the pointer, read back from the last 3D frame (app.c probe_*): the point there (scene mm) */
     int probe_ok;              /* 1: probe_p is the point under (probe_x, probe_y); 2: nothing there (the ground) */
     float probe_x, probe_y;
@@ -406,6 +412,11 @@ int nav_cube_rect(App *a, float r[4]);                       /* the navigation c
 int nav_cube_cell(App *a, const int d[3], float *x, float *y); /* where a target's cell is (its centroid), 0 when not shown */
 void nav_look(App *a, double yaw, double pitch);             /* a turn to these angles (anim_ms, smoothstep) */
 void nav_home(App *a);
+int nav_key(App *a, const char *effect);
+void nav_walk(App *a, int on);                               /* walk mode on / off */
+void nav_walk_tick(App *a);
+void nav_walk_look(App *a, float dx, float dy);             /* a drag in walk mode: look from the eye */                                  /* each frame: the held keys move the eye (dt) */
+int nav_walk_key(App *a, SDL_Scancode sc, int down);         /* 1 when walk mode took the key */                     /* NAVCUBE: a navigation key of the key table; 1 handled */
 int nav_point_at(App *a, float x, float y, double p[3]);    /* the geometry's point under (x, y) in the last picture (the probe) */
 void nav_zoom(App *a, double factor, float x, float y);      /* a zoom about the point under the pointer (no clamp) */
 void nav_zoom_step(App *a, double steps, int kind, float x, float y); /* the wheel, a touchpad, a pinch, keys: clamped, rate-limited */

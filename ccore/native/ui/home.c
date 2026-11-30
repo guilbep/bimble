@@ -778,7 +778,9 @@ static void keys_dialog(App *a) {
 #else
             const char *mod = "Ctrl ";
 #endif
-            snprintf(k, sizeof k, "%s%s%s", jb(r, "ctrl") ? mod : "", jb(r, "shift") ? "Shift " : "", js(r, "key"));
+            const char *ks = js(r, "keys"); /* NAVCUBE: the row's own spelling ("Page Up", "Shift Left"), Ctrl as this system says it */
+            if (jb(r, "ctrl") && !strncmp(ks, "Ctrl ", 5)) snprintf(k, sizeof k, "%s%s", mod, ks + 5);
+            else snprintf(k, sizeof k, "%s", ks);
             igTableNextRow(0, 0);
             igTableNextColumn();
             igPushFont(a->f_mono, 13), igTextUnformatted(k, NULL), igPopFont();
@@ -786,7 +788,8 @@ static void keys_dialog(App *a) {
             const char *act = js(r, "action");
             char key[96];
             snprintf(key, sizeof key, "action.%s", act);
-            igTextUnformatted(*act ? T(a, key) : js(r, "effect"), NULL);
+            if (!*act) snprintf(key, sizeof key, "keys.effect.%s", js(r, "effect")); /* NAVCUBE: the effects' labels (the lab's i18n) */
+            igTextUnformatted(T(a, key), NULL);
         }
         igEndTable();
     }

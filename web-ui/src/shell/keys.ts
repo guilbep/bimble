@@ -35,8 +35,8 @@ export interface KeyRow {
   shift?: boolean;
   /** The ribbon action it runs (`query actions`), or null for an effect of its own. */
   action: string | null;
-  /** An effect that is not one action: "delete", "escape", "palette". */
-  effect?: "delete" | "escape" | "palette";
+  /** An effect that is not one action: "delete", "escape", "palette"; NAVCUBE: the navigation's (NAV_EFFECTS, below). */
+  effect?: "delete" | "escape" | "palette" | NavEffect;
   context: KeyContext;
   /** Rust's source of the binding. */
   rust: string;
@@ -45,6 +45,12 @@ export interface KeyRow {
   /** Ctrl S: the browser's default prevented even when there is nothing to do. */
   swallow?: boolean;
 }
+
+/** NAVCUBE (the owner, 30 Nov: "arrow key +/- key should work also"; a walk mode): the navigation's key effects, the same in the
+ *  native app (core.c core_key) and the lab (viewportKeys.nav: the lab's ticket implements it; docs/spec/navigation.md). */
+export const NAV_EFFECTS = ["orbit_left", "orbit_right", "orbit_up", "orbit_down", "pan_left", "pan_right", "pan_up", "pan_down", "zoom_in", "zoom_out",
+  "home_view", "walk"] as const;
+export type NavEffect = (typeof NAV_EFFECTS)[number];
 
 export const KEYS: readonly KeyRow[] = [
   { keys: "Ctrl N", key: "n", ctrl: true, action: "new", context: "anywhere", rust: "lib.rs:2939" },
@@ -63,6 +69,24 @@ export const KEYS: readonly KeyRow[] = [
   { keys: "M", key: "m", action: "measure", context: "view", rust: "lib.rs:2987" },
   { keys: "P", key: "p", action: "paper_view", context: "2d", rust: "lib.rs:2988" },
   { keys: "Ctrl K", key: "k", ctrl: true, action: null, effect: "palette", context: "anywhere", rust: "lib.rs:1059", typing: true },
+  // NAVCUBE: arrows orbit by 15 deg, Shift + arrows pan by 10 % of the view, + - Page Up / Down zoom one notch about the view's
+  // centre, Home the Home view, G walk mode (docs/spec/navigation.md)
+  { keys: "Left", key: "arrowleft", action: null, effect: "orbit_left", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Right", key: "arrowright", action: null, effect: "orbit_right", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Up", key: "arrowup", action: null, effect: "orbit_up", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Down", key: "arrowdown", action: null, effect: "orbit_down", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Left", key: "arrowleft", shift: true, action: null, effect: "pan_left", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Right", key: "arrowright", shift: true, action: null, effect: "pan_right", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Up", key: "arrowup", shift: true, action: null, effect: "pan_up", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Down", key: "arrowdown", shift: true, action: null, effect: "pan_down", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "+", key: "+", action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift +", key: "+", shift: true, action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "=", key: "=", action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "-", key: "-", action: null, effect: "zoom_out", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Page Up", key: "pageup", action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Page Down", key: "pagedown", action: null, effect: "zoom_out", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Home", key: "home", action: null, effect: "home_view", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "G", key: "g", action: null, effect: "walk", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
 ];
 
 /** Escape's layers, first that applies wins (lib.rs:3031-3050, then the lab's own screens):
@@ -139,6 +163,8 @@ function run(r: KeyRow, typing: boolean): boolean {
     return true;
   }
   if (r.effect === "delete") return deleteSelected();
+  // NAVCUBE: the navigation's keys go to the viewport (its hook: the lab's ticket implements it; until then not handled)
+  if (r.effect) return (viewportKeys as { nav?: (e: NavEffect) => boolean }).nav?.(r.effect) ?? false;
   const a = r.action!;
   if (!enabled(a)) return false;
   if (a === "new" && !can({ do: "new" })) return false;
