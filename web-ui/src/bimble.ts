@@ -1031,6 +1031,10 @@ export interface SettingsValues {
   edge_mode?: "screen" | "lines" | "none"; cull_back?: boolean; still_px?: number; refill_offscreen?: boolean;
   /** VIS2: a click's pick from the element attachment's copy (true; false: the pick as before). */
   pick_copy?: boolean;
+  /** WEBNAV (docs/spec/navigation.md), shared with the native app: what a scroll does (zoom: the default) and the zoom's
+   *  speed (0.25 .. 4, 1). Absent from an older core: the defaults. */
+  wheel_mode?: "zoom" | "pan" | "auto";
+  zoom_speed?: number;
 }
 /** `query settings`. */
 export interface UserSettings {
@@ -1229,7 +1233,17 @@ export const viewportKeys: {
   /** VIS2: a view rule drawn by the viewport at once (an element hidden), the host told after that frame (viewRule's
    *  `direct` call); false when the viewport cannot (another rule, no model drawn): the caller asks the host itself. */
   ruleAfterFrame?: (op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }) => boolean;
+  /** WEBNAV (docs/spec/navigation.md): a navigation key's effect (shell/keys.ts NAV_EFFECTS: arrows orbit 15 deg, Shift + arrows
+   *  pan, + - Page Up / Down zoom one notch, Home, G walk mode). True when it did something. */
+  nav?: (effect: "orbit_left" | "orbit_right" | "orbit_up" | "orbit_down" | "pan_left" | "pan_right" | "pan_up" | "pan_down" | "zoom_in" | "zoom_out" | "home_view" | "walk") => boolean;
+  /** WEBNAV walk mode: a key down or up while walking (W A S D Q E held; G and Escape leave; any other letter suspended).
+   *  True when the key is walk mode's (taken: no shortcut runs). Undefined or false: not walking. */
+  walkKey?: (e: KeyboardEvent, down: boolean) => boolean;
+  /** WEBNAV: walk mode is on. */
+  walking?: () => boolean;
 } = {};
+/** WEBNAV: what the status bar says about the navigation (walk mode: its speed, m/s, and the letters suspended). */
+export const navStatus = shallowRef<{ walk: number | null; suspended: number }>({ walk: null, suspended: 0 });
 // ---- end KEY1 ----
 
 // ---- FS1: the file actions of the native host go to files.ts (its dialogs; set there, no import cycle) ----

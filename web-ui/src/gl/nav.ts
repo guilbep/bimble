@@ -95,6 +95,142 @@ export function wheelFactor(e: { deltaY: number; deltaMode: number }): number {
   return Math.exp(px * 0.001);
 }
 
+// ---- WEBNAV (docs/spec/navigation.md, the owner's rules of 30 Nov 2026, the native app's tools.c nav_zoom_step / nav_zoom /
+// nav_walk_tick / nav_walk_look and desktop.c desk_wheel): the zoom step, the wheel's devices, the dolly, walk mode. Pure, on
+// numbers, so the parity table (ccore/test/native_viewcube_test.mjs) runs them against the app's. ----
+
+/** One notch is 100 lab px (a CSS px). */
+export const NOTCH_PX = 100;
+/** One event moves the camera at most this share of its distance to the pivot (`zoom_step_max`). */
+export const ZOOM_STEP_MAX = 0.12;
+/** At most x3 a second each way (`zoom_rate_max`). */
+export const ZOOM_RATE_MAX = 3;
+/** Within this distance of the pivot a zoom-in dollies through (`zoom_dolly_mm`), by at least `zoom_dolly_step_mm` x speed. */
+export const ZOOM_DOLLY_MM = 400;
+export const ZOOM_DOLLY_STEP_MM = 100;
+export const ZOOM_SPEED_MIN = 0.25, ZOOM_SPEED_MAX = 4;
+
+/** The last zoom steps (time ms, log of the factor), 256 at most, as the app's static ring. */
+export interface ZoomRing { t: Float64Array; lf: Float64Array; n: number }
+export const zoomRing = (): ZoomRing => ({ t: new Float64Array(256), lf: new Float64Array(256), n: 0 });
+
+/** tools.c nav_zoom_step's arithmetic: `steps` notches (> 0 zooms in; a touchpad's fractions of one) at `now` ms, as the log
+ *  of the factor applied (< 0 zooms in; 0: nothing), clamped to `stepMax` of the distance an event and `rateMax` a second each
+ *  way. clamped: 0 none, 1 the step, 2 the rate. The ring is updated (one entry each call, as the app's). */
+export function zoomStep(ring: ZoomRing, steps: number, now: number, speed = 1, stepMax = ZOOM_STEP_MAX, rateMax = ZOOM_RATE_MAX): { lf: number; clamped: 0 | 1 | 2 } {
+  let sp = speed, mx = stepMax, rate = rateMax;
+  if (!(sp >= ZOOM_SPEED_MIN)) sp = ZOOM_SPEED_MIN;
+  if (sp > ZOOM_SPEED_MAX) sp = ZOOM_SPEED_MAX;
+  if (!(mx > 0.01 && mx < 0.9)) mx = ZOOM_STEP_MAX;
+  if (!(rate > 1.01)) rate = ZOOM_RATE_MAX;
+  let lf = -steps * NOTCH_PX * 0.001 * sp;
+  const cap = -Math.log(1 - mx);
+  let clamped: 0 | 1 | 2 = 0;
+  if (lf > cap) lf = cap, clamped = 1;
+  if (lf < -cap) lf = -cap, clamped = 1;
+  let used = 0;
+  for (let i = 0; i < 256 && i < ring.n; i++) if (now - ring.t[i]! < 1000 && (ring.lf[i]! < 0) === (lf < 0)) used += Math.abs(ring.lf[i]!);
+  const room = Math.log(rate) - used;
+  if (room <= 0) lf = 0, clamped = 2;
+  else if (Math.abs(lf) > room) lf = lf < 0 ? -room : room, clamped = 2;
+  ring.t[ring.n % 256] = now, ring.lf[ring.n % 256] = lf, ring.n++;
+  return { lf, clamped };
+}
+
+/** nav_zoom's dolly: within `dollyMm` of the pivot a zoom-in (factor < 1) in perspective moves the camera along the cursor's
+ *  ray by max(the step, stepMm x speed) mm instead of scaling about the pivot; 0: no dolly (scale about the pivot). */
+export function dollyStep(distToPivot: number, factor: number, speed: number, perspective3d: boolean, dollyMm = ZOOM_DOLLY_MM, stepMm = ZOOM_DOLLY_STEP_MM): number {
+  if (!perspective3d || !(factor < 1) || !(distToPivot < dollyMm) || !(dollyMm > 0)) return 0;
+  const st = distToPivot * (1 - factor), min = stepMm * Math.min(ZOOM_SPEED_MAX, Math.max(ZOOM_SPEED_MIN, speed || 1));
+  return st > min ? st : min;
+}
+
+/** nav_zoom over the sky: the point on the ray (origin, unit dir) at the last pivot's depth along the view (unit fwd); null
+ *  when there is no depth yet or the ray runs away from the view (then the target plane). */
+export function skyPoint(origin: V3, dir: V3, fwd: V3, depth: number): V3 | null {
+  const df = dot(dir, fwd);
+  if (!(depth > 0) || !(df > 1e-6)) return null;
+  return add(origin, scale(dir, depth / df));
+}
+
+/** A point's depth along the view (unit fwd) from the eye. */
+export const depthAlong = (p: V3, eye: V3, fwd: V3): number => dot(sub(p, eye), fwd);
+
+/** What a scroll is (desk_wheel): 1 a mouse wheel's whole notches, 3 a touchpad (continuous), 4 a pinch (Chromium's
+ *  Ctrl + wheel with small deltas), and what it does under `mode` (wheel_mode). steps: notches (> 0 zooms in); pan: CSS px to
+ *  move the picture by (as a drag). `lastPadAt`: the last touchpad event (ms; a stream stays a touchpad for 400 ms). */
+export interface WheelLike { deltaX: number; deltaY: number; deltaMode: number; ctrlKey: boolean; shiftKey: boolean; metaKey?: boolean }
+export function wheelInput(e: WheelLike, mode: string | undefined, now: number, lastPadAt: number): { kind: 1 | 3 | 4; steps: number; pan: [number, number] | null } {
+  const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+  const dx = e.deltaX * k, dy = e.deltaY * k;
+  let kind: 1 | 3 | 4;
+  if (e.deltaMode === 0 && e.ctrlKey && Math.abs(dy) < 50) kind = 4; // Chromium's pinch: Ctrl + wheel, deltaY = -100 ln(scale)
+  else if (e.deltaMode !== 0 || (dx === 0 && Math.abs(dy) >= 50 && Number.isInteger(dy))) kind = 1;
+  else kind = 3;
+  if (kind === 1 && e.deltaMode === 0 && now - lastPadAt < 400) kind = 3;
+  if (kind === 4) return { kind, steps: -dy / 10, pan: null }; // a pinch of scale s: ln(s) / 0.1 notches
+  const m = mode === "pan" || mode === "auto" ? mode : "zoom";
+  const pan = !e.ctrlKey && (e.shiftKey || (kind === 3 && (m === "auto" || m === "pan")));
+  if (pan) {
+    // (Shift + a mouse wheel: Chromium and Firefox give the vertical wheel as deltaX on some systems; it pans sideways then)
+    return { kind, steps: 0, pan: [-dx, -dy] };
+  }
+  return { kind, steps: -dy / NOTCH_PX, pan: null };
+}
+
+/** Walk mode's speed at first (mm/s): the scene's box diagonal / 60, within 0.5 and 20 m/s (84 m: 1.4 m/s). */
+export const walkSpeedFor = (diagonal: number | null): number => Math.min(20000, Math.max(500, (diagonal && diagonal > 0 ? diagonal : 84000) / 60));
+/** The wheel in walk mode: the speed x1.25 a notch (a mouse wheel's event is one notch whatever its size), 0.1 .. 50 m/s. */
+export const walkSpeedWheel = (speed: number, kind: number, steps: number): number =>
+  Math.min(50000, Math.max(100, speed * Math.pow(1.25, kind === 1 ? Math.sign(steps) : steps)));
+
+/** Held walk keys: bits W 1, S 2, A 4, D 8, Q 16, E 32. */
+export const WALK_BITS: Record<string, number> = { w: 1, s: 2, a: 4, d: 8, q: 16, e: 32 };
+
+/** nav_walk_tick: one step of `dt` s (at most 0.1: a stall is not a jump) with the keys `held`; the velocity ramps to the
+ *  wanted one in 150 ms (linear), the eye moves with the target (the angles and the distance kept). Shift x4, Ctrl x1/4;
+ *  `fly`: W S along the true view direction. Returns the new camera and velocity (mm/s). */
+export function walkTick(c: OrbitCam, v: V3, held: number, dt: number, speed: number, shift: boolean, ctrl: boolean, fly = false): { cam: OrbitCam; v: V3; moved: boolean } {
+  if (dt > 0.1) dt = 0.1;
+  if (!(dt > 0)) return { cam: c, v, moved: false };
+  const sp = speed * (shift ? 4 : 1) * (ctrl ? 0.25 : 1);
+  const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), spt = Math.sin(c.pitch);
+  const fw: V3 = [-cy * (fly ? cp : 1), -sy * (fly ? cp : 1), fly ? -spt : 0], rt: V3 = [-sy, cy, 0], up: V3 = [0, 0, 1];
+  const kf = (held & 1 ? 1 : 0) - (held & 2 ? 1 : 0), kr = (held & 8 ? 1 : 0) - (held & 4 ? 1 : 0), ku = (held & 32 ? 1 : 0) - (held & 16 ? 1 : 0);
+  const want: V3 = [0, 0, 0], dv: V3 = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < 3; i++) want[i] = (fw[i]! * kf + rt[i]! * kr + up[i]! * ku) * sp, dv[i] = want[i]! - v[i]!, n += dv[i]! * dv[i]!;
+  n = Math.sqrt(n);
+  const acc = speed * (shift ? 4 : 1) / 0.15 * dt;
+  const k = n > acc ? acc / n : 1;
+  const nv: V3 = [0, 0, 0], t: V3 = [...c.target];
+  let moved = 0;
+  for (let i = 0; i < 3; i++) {
+    nv[i] = v[i]! + dv[i]! * k;
+    t[i] = t[i]! + (v[i]! + nv[i]!) / 2 * dt;
+    moved += Math.abs(nv[i]!) + Math.abs(v[i]!);
+  }
+  return { cam: { ...c, target: t }, v: nv, moved: moved > 0 };
+}
+
+/** nav_walk_look: a drag of (dx, dy) CSS px looks around from the eye (0.004 rad/px; right looks right, up looks up), the eye
+ *  where it is, the pitch within ±1.57. */
+export function walkLook(c: OrbitCam, dx: number, dy: number): OrbitCam {
+  const e = eyeOf(c);
+  const yaw = c.yaw - dx * 0.004, pitch = Math.min(PITCH_MAX, Math.max(-PITCH_MAX, c.pitch + dy * 0.004));
+  const cp = Math.cos(pitch);
+  return { ...c, yaw, pitch, target: [e[0] - c.distance * cp * Math.cos(yaw), e[1] - c.distance * cp * Math.sin(yaw), e[2] - c.distance * Math.sin(pitch)] };
+}
+
+/** The navigation keys' steps (docs/spec/navigation.md): arrows orbit 15 degrees, Shift + arrows pan 10 % of the view's height. */
+export const KEY_ORBIT_RAD = (15 * Math.PI) / 180;
+export const KEY_PAN_SHARE = 0.1;
+
+/** Two fingers (touch screen): their midpoint, their spacing. */
+export function twoFingers(a: [number, number], b: [number, number]): { mid: [number, number]; span: number } {
+  return { mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], span: Math.hypot(a[0] - b[0], a[1] - b[1]) };
+}
+
 /** The same camera (exactly): the wheel's pivot is kept only while nothing else moved it. */
 export function sameCam(a: OrbitCam & { half?: number }, b: OrbitCam & { half?: number }): boolean {
   return a.yaw === b.yaw && a.pitch === b.pitch && a.distance === b.distance && a.half === b.half &&

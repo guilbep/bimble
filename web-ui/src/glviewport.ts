@@ -97,7 +97,8 @@ import { sectionMatrices, sectionFit, isSection } from "./gl/section"; // SEC1
 import { gridLayer } from "./gl/grids"; // ---- G2: grid axes in plans ---- / ---- end G2 ----
 import { drawSettingOut, type MarkerDrawn } from "./gl/settingout"; // SETOUT: base point, survey point, north
 import { drawRefPlanes, type RefPlaneDrawn } from "./gl/refplanes"; // WAVE1B: reference planes
-import { clipPlanes, onTargetPlane, orbitAbout, ORBIT_RAD_PER_PX, sameCam, wheelFactor, zoomAt, type OrbitCam } from "./gl/nav";
+import { clipPlanes, depthAlong, dollyStep, onTargetPlane, orbitAbout, ORBIT_RAD_PER_PX, sameCam, skyPoint, wheelInput, zoomAt, zoomRing, zoomStep, type OrbitCam } from "./gl/nav";
+import { navCount, navLog, watchNavInputs } from "./gl/navlog";
 import { frameTimer, type FrameRec } from "./gl/frametime";
 import { sceneTarget } from "./gl/target";
 import { hizBuilder } from "./gl/hiz";
@@ -708,12 +709,20 @@ interface GlStats {
   /** Navigation (ticket NAV1): pivot picks made (a test hook: the wheel keeps its pivot without
    *  picking again), the wheel's last pivot and the current drag's pivot (world mm; null: none) and
    *  what they came from, double-click fits. */
-  nav: { picks: number; zoomPivot: number[] | null; zoomFrom: "hit" | "plane" | null; orbitPivot: number[] | null;
+  nav: { picks: number; zoomPivot: number[] | null; zoomFrom: "hit" | "plane" | "sky" | "kept" | null; orbitPivot: number[] | null;
     orbitFrom: "hit" | "selection" | "target" | null; fits: number;
     /** VIS2: where the last pivot came from: "readout" (the pointer's readout made on this picture: no read on the input's
      *  path), "readout read now" (none made yet: the one-pixel read at the input, the GPU idle), "gpu busy" (the plane, the
      *  selection or the target at once). */
-    pivotPick?: string | null };
+    pivotPick?: string | null;
+    /** WEBNAV: zoom events, those clamped or rate-limited, dolly steps, the last event's device (1 wheel, 3 touchpad, 4 pinch,
+     *  5 keys, 6 touch screen) and log of its factor; pans by scroll; walk mode (null: off); the touch gesture's state. */
+    zooms?: number; clamped?: number; dollies?: number; lastKind?: number; lastLf?: number; scrollPans?: number;
+    walk?: { speed: number; held: number; moved: number } | null; keys?: number;
+    touch?: { pointers: number; mode: "none" | "one" | "two"; taps: number; doubleTaps: number; longPresses: number; cancels: number; reanchors: number };
+    fitSel?: number };
+  /** WEBNAV test hook: `steps` notches of device `kind` about canvas (x, y), through the spec's zoom step. */
+  zoomNotches?: (steps: number, kind: number, x: number, y: number) => void;
   /** Test hooks (NAV1): the eye (world mm, 3D), an element's box (world mm) by GlobalId (the open model). */
   navEye?: () => number[] | null;
   elementBox?: (id: string) => { min: number[]; max: number[] } | null;
@@ -918,6 +927,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     nav: { picks: 0, zoomPivot: null, zoomFrom: null, orbitPivot: null, orbitFrom: null, fits: 0 }, pointerQueries: 0 };
   window.__bbGl = stats;
   if (!(canvas instanceof HTMLCanvasElement)) return () => undefined;
+  watchNavInputs(canvas); // WEBNAV: the diagnostics' inputs (gl/navlog.ts)
   const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
   if (!gl) {
     stats.error = "WebGL2 is not available";
@@ -4117,8 +4127,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   const toWorld = (p: V3): number[] => { const o = mesh?.origin ?? [0, 0, 0]; return [p[0] + o[0], p[1] + o[1], p[2] + o[2]]; };
   /** The wheel's last pivot (lib.rs zoom_pivot): the pointer (canvas px), the camera after that zoom, the pivot (scene mm). */
   let zoomPivot: { x: number; y: number; cam: OrbitCam & { half: number }; p: V3 } | null = null;
-  /** lib.rs wheel_pivot in 3D: the geometry under the cursor, else the plane through the orbit target. */
-  const wheelPivot = (x: number, y: number): V3 => {
+  /** The geometry under canvas (x, y), never waiting on the GPU (ADR 0078 decision 74): the pointer's readout made on this
+   *  picture, else a read while the GPU is idle, else none. */
+  const geometryAt = (x: number, y: number): V3 | null => {
     stats.nav.picks++;
     // (VIS2: from the last picture's element attachment, whatever its camera, that element alone, as the readout: the scan
     // of every element ran when that picture was not this camera's complete one, 100 to 600 ms of a wheel step or a press
@@ -4131,17 +4142,32 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // and wheeled in one frame): the read as above)
     const hv = hoverHit(x, y), idle = hv === undefined && gpuIdle(), h = hv !== undefined ? hv : idle ? pickHit(x, y, true) : null;
     stats.nav.pivotPick = hv !== undefined ? "readout" : idle ? "readout read now" : "gpu busy";
-    stats.nav.zoomFrom = h ? "hit" : "plane";
-    if (h) return h.point;
-    const r = rayAt(x, y);
-    return onTargetPlane(camNow(), [r[0] ?? 0, r[1] ?? 0, r[2] ?? 0], [r[3] ?? 0, r[4] ?? 0, r[5] ?? 0]);
+    return h ? h.point : null;
   };
-  /** The centre of the selection's box (lib.rs: ClipBox::around the selected element), or null. */
-  const selectionCentre = (): V3 | null => {
+  /** The unit view direction (eye to target). */
+  const fwdNow = (): V3 => norm(sub(target, eye()));
+  /** WEBNAV: the last pivot's depth along the view (nav_zoom's zoom_depth): a zoom over the sky goes there, never to infinity. */
+  let zoomDepth = 0;
+  /** lib.rs wheel_pivot in 3D (WEBNAV: nav_zoom's order): the geometry under the cursor, else the last pivot's depth along the
+   *  cursor's ray (perspective), else the plane through the orbit target. */
+  const wheelPivot = (x: number, y: number): V3 => {
+    const g = geometryAt(x, y), r = rayAt(x, y);
+    const o: V3 = [r[0] ?? 0, r[1] ?? 0, r[2] ?? 0], d: V3 = [r[3] ?? 0, r[4] ?? 0, r[5] ?? 0];
+    if (g) {
+      stats.nav.zoomFrom = "hit";
+      zoomDepth = depthAlong(g, eye(), fwdNow());
+      return g;
+    }
+    const sky = !ortho3d() ? skyPoint(o, d, fwdNow(), zoomDepth) : null;
+    stats.nav.zoomFrom = sky ? "sky" : "plane";
+    return sky ?? onTargetPlane(camNow(), o, d);
+  };
+  /** The selection's box (scene mm; lib.rs: ClipBox::around the selected element), or null. */
+  const selectionBox = (): { lo: V3; hi: V3 } | null => {
     const m = mesh;
     if (!m) return null;
-    const linked = state.value.linked ?? null;
-    const sel = new Set(linked ? [] : state.value.selection);
+    const sn = selNow(), linked = sn.linked;
+    const sel = new Set(linked ? [] : sn.selection);
     const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity];
     for (let el = 0; el < m.ids.length; el++) {
       const k = m.model?.[el] ?? 0, id = m.ids[el] ?? "";
@@ -4152,28 +4178,108 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
         hi[a] = Math.max(hi[a]!, boxes[6 * el + 3 + a] ?? 0);
       }
     }
-    return lo[0] <= hi[0] ? scale(add(lo, hi), 0.5) : null;
+    return lo[0] <= hi[0] ? { lo, hi } : null;
   };
+  /** The centre of the selection's box, or null. */
+  const selectionCentre = (): V3 | null => { const b = selectionBox(); return b ? scale(add(b.lo, b.hi), 0.5) : null; };
   /** lib.rs orbit_pivot_at: the geometry under the press, else the selection's centre, else null (the target). */
   const orbitPivotAt = (x: number, y: number): V3 | null => {
-    stats.nav.picks++;
-    const hv = hoverHit(x, y), idle = hv === undefined && gpuIdle(), h = hv !== undefined ? hv : idle ? pickHit(x, y, true) : null; // (VIS2: as wheelPivot)
-    stats.nav.pivotPick = hv !== undefined ? "readout" : idle ? "readout read now" : "gpu busy";
-    const p = h ? h.point : selectionCentre();
+    const h = geometryAt(x, y);
+    const p = h ?? selectionCentre();
     stats.nav.orbitFrom = h ? "hit" : p ? "selection" : "target";
     stats.nav.orbitPivot = p ? toWorld(p) : null;
     return p;
   };
-  /** lib.rs handle_view_input, the wheel in 3D: zoom about the pivot, kept while the pointer and the
-   *  camera are those of the last zoom (zooming about a point leaves it under the cursor). */
-  const zoom3d = (e: WheelEvent) => {
-    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    const z = zoomPivot;
-    const p = !mesh ? null : z && z.x === x && z.y === y && sameCam(z.cam, camNow()) ? z.p : wheelPivot(x, y);
-    setCam(zoomAt(camNow(), wheelFactor(e), p ?? target));
-    zoomPivot = p ? { x, y, cam: camNow(), p } : null;
-    stats.nav.zoomPivot = p ? toWorld(p) : null;
+  // ---- WEBNAV (docs/spec/navigation.md, the native app's nav_zoom_step / nav_zoom): every zoom is notches through the clamps
+  // (12 % of the distance an event, x3 a second each way), about the point under the pointer, a dolly through near a surface;
+  // the step makes a target the camera eases to over `zoom_smooth_ms` (0: at once, the default until the spec says) ----
+  const navSetting = <T,>(key: "zoom_speed" | "wheel_mode", dflt: T): T => (userSettings.value?.values[key] as T | undefined) ?? dflt;
+  const zoomSpeed = () => navSetting("zoom_speed", 1);
+  const ring = zoomRing();
+  /** WEBNAV: the session's zoom lines (each second of zooming, by device: the spec's session log; Copy diagnostics). */
+  let zsec: { t0: number; n: number; sum: number; clamped: number; kind: number } = { t0: 0, n: 0, sum: 0, clamped: 0, kind: 0 };
+  const KIND = ["", "a mouse wheel", "a mouse wheel (high-resolution)", "a touchpad", "a pinch", "keys", "a touch screen"];
+  const zoomLog = (kind: number, lf: number, clamped: number, now: number) => {
+    if (now - zsec.t0 > 1000 || kind !== zsec.kind) {
+      if (zsec.n) navLog("zoom", `${KIND[zsec.kind] ?? "?"}, ${zsec.n} events in ${Math.min(1000, now - zsec.t0).toFixed(0)} ms: x${Math.exp(zsec.sum).toFixed(3)} (${zsec.clamped} clamped or rate-limited), zoom_speed ${zoomSpeed().toFixed(2)}`);
+      zsec = { t0: now, n: 0, sum: 0, clamped: 0, kind };
+    }
+    zsec.n++, zsec.sum += lf, zsec.clamped += clamped ? 1 : 0;
   };
+  /** A zoom by `factor` (< 1 in) about canvas (x, y), at once: a plan about the pointer; 3D about the pivot (nav_zoom). */
+  const zoomNow = (factor: number, x: number, y: number) => {
+    if (plan) { // about the pointer: the plan point under it stays put
+      const a = rayAt(x, y);
+      half = Math.min(1e7, Math.max(10, half * factor));
+      const b = rayAt(x, y);
+      target = [target[0] + (a[0] ?? 0) - (b[0] ?? 0), target[1] + (a[1] ?? 0) - (b[1] ?? 0), target[2] + (isSection(plan) ? (a[2] ?? 0) - (b[2] ?? 0) : 0)]; // SEC1: a section's screen holds z
+      dirty = true;
+      return;
+    }
+    const z = zoomPivot, c = camNow();
+    const kept = !!mesh && !!z && z.x === x && z.y === y && sameCam(z.cam, c);
+    const p = !mesh ? null : kept ? z!.p : wheelPivot(x, y);
+    if (kept) stats.nav.zoomFrom = "kept";
+    turn = null;
+    const st = p ? dollyStep(Math.hypot(...sub(p, eye())), factor, zoomSpeed(), !ortho3d()) : 0;
+    if (st > 0) { // within 400 mm of the surface: through it, along the cursor's ray (the pivot read again next step)
+      const r = rayAt(x, y);
+      target = add(target, scale([r[3] ?? 0, r[4] ?? 0, r[5] ?? 0], st));
+      zoomPivot = null;
+      stats.nav.dollies = (stats.nav.dollies ?? 0) + 1;
+    } else {
+      setCam(zoomAt(c, factor, p ?? target));
+      zoomPivot = p ? { x, y, cam: camNow(), p } : null;
+    }
+    stats.nav.zoomPivot = p ? toWorld(p) : null;
+    dirty = true;
+  };
+  /** The smoothing's pending zoom (log of the factor still to apply, about canvas (x, y)). */
+  let easing: { lf: number; x: number; y: number; at: number } | null = null;
+  const smoothMs = () => { try { return Number(localStorage.getItem("bimble.zoom_smooth_ms") ?? 0) || 0; } catch { return 0; } };
+  const easeStep = (now: number) => {
+    const e = easing;
+    if (!e) return;
+    const tau = smoothMs();
+    const k = tau > 0 ? 1 - Math.exp(-(now - e.at) / (tau / 3)) : 1;
+    const part = Math.abs(e.lf) < 1e-4 ? e.lf : e.lf * Math.min(1, k);
+    e.lf -= part, e.at = now;
+    zoomNow(Math.exp(part), e.x, e.y);
+    if (Math.abs(e.lf) < 1e-6) easing = null;
+  };
+  /** `steps` notches (> 0 in; fractions for a touchpad) from device `kind` about canvas (x, y): the spec's zoom step. */
+  const zoomNotches = (steps: number, kind: number, x: number, y: number) => {
+    const now = performance.now();
+    const { lf, clamped } = zoomStep(ring, steps, now, zoomSpeed());
+    stats.nav.zooms = (stats.nav.zooms ?? 0) + 1;
+    if (clamped) stats.nav.clamped = (stats.nav.clamped ?? 0) + 1;
+    stats.nav.lastKind = kind, stats.nav.lastLf = lf;
+    zoomLog(kind, lf, clamped, now);
+    if (lf === 0) return;
+    if (smoothMs() <= 0) { zoomNow(Math.exp(lf), x, y); return; }
+    if (easing && (easing.x !== x || easing.y !== y)) { zoomNow(Math.exp(easing.lf), easing.x, easing.y); easing = null; } // (another point: the rest at once)
+    easing = easing ? { ...easing, lf: easing.lf + lf } : { lf, x, y, at: now };
+    dirty = true;
+  };
+  /** A pan of the picture by (dx, dy) CSS px (as a drag), the grabbed point at `depth` mm along the view following the
+   *  pointer exactly (perspective); a plan or an orthographic view: its scale. */
+  const panBy = (dx: number, dy: number, depth = distance) => {
+    const { e: ey, up } = matrices();
+    const f = norm(sub(target, ey)), s = norm(cross(f, up)), u = cross(s, f);
+    const k = plan ? (2 * half) / Math.max(1, canvas.clientHeight) : (2 * (ortho3d() ? distance : depth) * Math.tan(FOV_Y / 2)) / Math.max(1, canvas.clientHeight);
+    const sr = plan && mirror() ? scale(s, -1) : s;
+    target = add(target, add(scale(sr, -dx * k), scale(u, dy * k)));
+    zoomPivot = null;
+    dirty = true;
+  };
+  /** The grabbed point's depth along the view for a pan pressed at canvas (x, y): the geometry there, else the target's. */
+  const grabDepth = (x: number, y: number): number => {
+    if (plan || ortho3d()) return distance;
+    const g = geometryAt(x, y);
+    const d = g ? depthAlong(g, eye(), fwdNow()) : 0;
+    return d > 1 ? d : distance;
+  };
+  // ---- end WEBNAV zoom ----
   stats.navEye = () => (mesh && !plan ? toWorld(eye()) : null);
   stats.elementBox = (id) => {
     const m = mesh, el = m ? m.ids.findIndex((x, k) => x === id && !(m.model?.[k] ?? 0)) : -1;
@@ -4220,7 +4326,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // ---- end BUG1 ----
 
   /** A press held on the canvas; `orbit`: the pivot of an orbit drag (NAV1), picked when it starts (null: the target). */
-  let drag: { pan: boolean; box: boolean; annot?: string; x: number; y: number; x0: number; y0: number; moved: boolean; orbit?: V3 | null } | null = null;
+  let drag: { pan: boolean; box: boolean; annot?: string; x: number; y: number; x0: number; y0: number; moved: boolean; orbit?: V3 | null;
+    /** WEBNAV: the pan's grabbed depth (mm along the view) */
+    depth?: number } | null = null;
   /** One call of the C core's box tool for the pointer at client (x, y). */
   const boxAt = (name: "box_press" | "box_move" | "box_release", cx: number, cy: number) => {
     const r = canvas.getBoundingClientRect();
@@ -4279,12 +4387,11 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX) drag.moved = true;
     if (!drag.moved || (dx === 0 && dy === 0)) return;
     turn = null; // the hand takes over from a view-cube turn
+    easing = null; // (WEBNAV: and from a zoom still easing)
     if (drag.pan || plan) { // a plan has no orbit: any drag pans
-      const { e: ey, up } = matrices();
-      const f = norm(sub(target, ey)), s = norm(cross(f, up)), u = cross(s, f);
-      const k = plan ? (2 * half) / Math.max(1, canvas.clientHeight) : (2 * distance * Math.tan(FOV_Y / 2)) / Math.max(1, canvas.clientHeight);
-      const sr = plan && mirror() ? scale(s, -1) : s;
-      target = add(target, add(scale(sr, -dx * k), scale(u, dy * k)));
+      // WEBNAV (the app's nav_drag): the grabbed point stays under the pointer (its depth along the view, read at the press)
+      if (drag.depth === undefined) { const r = canvas.getBoundingClientRect(); drag.depth = grabDepth(drag.x0 - r.left, drag.y0 - r.top); }
+      panBy(dx, dy, drag.depth);
     } else { // ---- navigation (NAV1): orbit about the pivot picked where the drag started ----
       if (drag.orbit === undefined) {
         const r = canvas.getBoundingClientRect();
@@ -4511,16 +4618,36 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     pointer.value = w && c ? { world_mm: w, text: c.text } : null;
   };
   // ---- end KEY1 ----
+  // ---- WEBNAV: the wheel and the touchpad (desk_wheel): every scroll zooms (wheel_mode zoom, the default), Shift + scroll pans,
+  // Ctrl + wheel (Chromium's pinch) and Safari's gesture events zoom about the pointer ----
+  let lastPadAt = -Infinity;
   const wheel = (e: WheelEvent) => {
-    if (plan) { // about the pointer: the plan point under it stays put
-      const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-      const a = rayAt(x, y);
-      half = Math.min(1e7, Math.max(10, half * wheelFactor(e)));
-      const b = rayAt(x, y);
-      target = [target[0] + (a[0] ?? 0) - (b[0] ?? 0), target[1] + (a[1] ?? 0) - (b[1] ?? 0), target[2] + (isSection(plan) ? (a[2] ?? 0) - (b[2] ?? 0) : 0)]; // SEC1: a section's screen holds z
-    } else zoom3d(e); // NAV1: about the geometry under the cursor
-    dirty = true;
+    const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, now = performance.now();
+    const w = wheelInput(e, navSetting("wheel_mode", "zoom"), now, lastPadAt);
+    if (w.kind === 3) lastPadAt = now;
+    navCount(`wheel kind ${w.kind}${w.pan ? " pan" : ""} mode ${e.deltaMode}`);
+    if (w.pan) {
+      easing = null;
+      panBy(w.pan[0], w.pan[1], grabDepth(x, y));
+      stats.nav.scrollPans = (stats.nav.scrollPans ?? 0) + 1;
+      return;
+    }
+    if (w.steps) zoomNotches(w.steps, w.kind, x, y);
   };
+  stats.zoomNotches = (steps, kind, x, y) => zoomNotches(steps, kind, x, y); // (a test hook: the spec's tables)
+  // Safari (macOS): a touchpad's pinch comes as gesture events (scale since the gesture's start), not as Ctrl + wheel
+  let gScale = 1;
+  const gestureXY = (e: Event): [number, number] => { const r = canvas.getBoundingClientRect(), g = e as unknown as { clientX?: number; clientY?: number }; return [(g.clientX ?? r.left + r.width / 2) - r.left, (g.clientY ?? r.top + r.height / 2) - r.top]; };
+  canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); gScale = 1; navCount("gesturestart"); }, { passive: false });
+  canvas.addEventListener("gesturechange", (e) => {
+    e.preventDefault();
+    const sc = (e as unknown as { scale?: number }).scale ?? 1;
+    if (!(sc > 0.01 && sc < 100)) return;
+    const [x, y] = gestureXY(e);
+    zoomNotches(Math.log(sc / gScale) / 0.1, 4, x, y);
+    gScale = sc;
+  }, { passive: false });
+  canvas.addEventListener("gestureend", (e) => e.preventDefault(), { passive: false });
   canvas.addEventListener("wheel", (e) => { e.preventDefault(); wheel(e); }, { passive: false });
   // NAV1, lib.rs handle_view_input: a double-click fits all (a plan: the plan), except while a tool takes the clicks.
   canvas.addEventListener("dblclick", (e) => {
@@ -4908,6 +5035,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       if (k.done) turn = null;
       dirty = true;
     }
+    easeStep(performance.now()); // WEBNAV: a zoom easing to its target (zoom_smooth_ms)
     cube.update(yaw, pitch, mesh !== null, plan !== null);
     stats.camera = { mode: plan ? "plan" : "3d", view: viewId, look: plan?.look ?? null, half, yaw, pitch, target: [...target], distance, turning: turn !== null };
     const rev = meshKey();

@@ -582,6 +582,42 @@ int main(void) {
         free(f);
         cc_session_free(s);
     }
+    /* ---- WEBNAV: wheel_mode and zoom_speed (docs/spec/navigation.md), shared by the lab and the app, written once set ---- */
+    {
+        reset_dir();
+        cc_session *s = session_on_file();
+        free(ask(s, "action", "set_settings", "{\"moving_fps\":60}", &st));
+        size_t n = 0;
+        char *f = read_all(FILE_, &n);
+        check_true("wheel_mode, zoom_speed: a file written before they are set has neither", st == CC_OK && f && !strstr(f, "wheel_mode") && !strstr(f, "zoom_speed"));
+        free(f);
+        char *q = ask(s, "query", "settings", "", &st);
+        check_true("wheel_mode zoom and zoom_speed 1 by default, last in values, and they apply",
+                   q && strstr(q, "\"user_name\":\"\",\"wheel_mode\":\"zoom\",\"zoom_speed\":1.0}") && strstr(q, "\"wheel_mode\":true,\"zoom_speed\":true}"));
+        free(q);
+        free(ask(s, "action", "set_settings", "{\"zoom_speed\":2.5,\"wheel_mode\":\"auto\"}", &st));
+        f = read_all(FILE_, &n);
+        check_true("wheel_mode, zoom_speed: set, written in their sorted place", st == CC_OK && f && strstr(f, "\"wheel_mode\":\"auto\",\"zoom_speed\":2.5}"));
+        cc_settings r;
+        check_true("wheel_mode, zoom_speed: read back by the host's parse", f && !cc_settings_parse(f, n, &r) && !strcmp(r.wheel_mode, "auto") && r.zoom_speed == 2.5);
+        free(f);
+        char *e = ask(s, "action", "set_settings", "{\"zoom_speed\":5}", &st);
+        check_true("zoom_speed: over 4 refused", st != CC_OK && e && strstr(e, "`zoom_speed`: a factor from 0.25 to 4"));
+        free(e);
+        e = ask(s, "action", "set_settings", "{\"zoom_speed\":0.1}", &st);
+        check_true("zoom_speed: under 0.25 refused", st != CC_OK && e && strstr(e, "`zoom_speed`"));
+        free(e);
+        e = ask(s, "action", "set_settings", "{\"wheel_mode\":\"scroll\"}", &st);
+        check_true("wheel_mode: another name refused", st != CC_OK && e && strstr(e, "`wheel_mode`: zoom, pan or auto"));
+        free(e);
+        check_true("wheel_mode, zoom_speed: a file's value out of range clamped, an unknown mode the default",
+                   !cc_settings_parse("{\"zoom_speed\":9,\"wheel_mode\":\"x\"}", 33, &r) && r.zoom_speed == 4 && !strcmp(r.wheel_mode, "zoom"));
+        free(ask(s, "action", "set_settings", "{\"zoom_speed\":1,\"wheel_mode\":\"zoom\"}", &st));
+        f = read_all(FILE_, &n);
+        check_true("wheel_mode, zoom_speed: back to the defaults, written (the file had them)", st == CC_OK && f && strstr(f, "\"wheel_mode\":\"zoom\",\"zoom_speed\":1.0}"));
+        free(f);
+        cc_session_free(s);
+    }
     /* ---- GPU2: open_app (`bimble-ccore open` in an app window), a lab field as renderer: written only once set ---- */
     {
         reset_dir();

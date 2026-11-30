@@ -175,6 +175,20 @@ const close = () => { currentDialog.value = null; };
         <button v-if="!isDefaultLook" class="btn s" type="button" style="align-self:flex-start" data-bb="settings-default-look" @click="set({ theme: 'grey', ui_font: 'roboto', text_size: TEXT_SIZE })">{{ tx('settings.defaultLook') }}</button>
       </section>
 
+      <!-- WEBNAV (docs/spec/navigation.md): the navigation's settings, shared with the native app -->
+      <section v-if="s?.applies.zoom_speed" data-bb="settings-navigation">
+        <h3 class="eyebrow">{{ tx('settings.navigation') }}</h3>
+        <label class="row"><span>{{ tx('settings.zoomSpeed') }}</span>
+          <select class="inp" :value="v.zoom_speed ?? 1" data-bb="settings-zoom-speed" data-setting="zoom_speed" @change="set({ zoom_speed: Number(($event.target as HTMLSelectElement).value) })">
+            <option v-for="z in [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]" :key="z" :value="z">×{{ z }}</option>
+          </select></label>
+        <div class="row" role="radiogroup" :aria-label="tx('settings.wheelMode')" data-setting="wheel_mode"><span>{{ tx('settings.wheelMode') }}</span>
+          <span style="display:flex;flex-direction:column;gap:4px">
+            <label v-for="m in (['zoom', 'pan', 'auto'] as const)" :key="m" class="radio"><input type="radio" name="bb-wheel" :checked="(v.wheel_mode ?? 'zoom') === m" :data-bb="`settings-wheel-${m}`" @change="set({ wheel_mode: m })"><span>{{ tx(`settings.wheelMode.${m}`) }}</span></label>
+          </span></div>
+        <p class="note" data-bb="settings-nav-note">{{ tx('settings.navNote') }}</p>
+      </section>
+
       <p class="note" data-bb="settings-kept">{{ tx('settings.kept') }}</p>
       <p class="note mono" data-bb="settings-file">{{ s?.file ? tx('settings.file', { file: s.file }) : tx('settings.browser') }}</p>
     </template>

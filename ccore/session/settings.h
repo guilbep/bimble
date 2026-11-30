@@ -89,6 +89,12 @@ typedef struct {
     /* VIS2 (28 Nov): a click's pick from the element attachment's copy, read back while idle (the page's memory: 4 MB at
      * 1280 x 800, 33 MB at 4K): true; false, the pick as before (a pixel read, the ray, or the scan). Written once set off. */
     int pick_copy;
+    /* WEBNAV (docs/spec/navigation.md, the owner's rules of 30 Nov 2026), shared by the lab and the native app: what a scroll
+     * does, "zoom" (every scroll zooms: the default) | "pan" (a fractional, touchpad scroll pans) | "auto" (a touchpad pans,
+     * a wheel zooms: NUI3's rule); the zoom's speed, x0.25 to x4 (1). Not Rust's: as `renderer`, written once set (sorted
+     * after user_name: wheel_mode, zoom_speed). */
+    char wheel_mode[6];
+    double zoom_speed;
 } cc_settings;
 #define CC_LINK_GPU_MB_DEFAULT 768u
 

@@ -30,6 +30,7 @@ void cc_settings_default(cc_settings *s) { /* settings.rs:43-58 */
     s->link_gpu_mb = CC_LINK_GPU_MB_DEFAULT; /* SIZE3 */
     strcpy(s->link_detail, "standard"); /* TESS1 */
     s->link_chord_mm = 2.0, s->link_max_deg = 18.0;
+    strcpy(s->wheel_mode, "zoom"), s->zoom_speed = 1.0; /* WEBNAV */
 }
 
 #ifndef CC_VIEW_ONLY /* the viewer-only wasm has no settings (the 400 KB budget): the stubs at the end */
@@ -48,6 +49,10 @@ static const char *const EDGE_MODES[] = {"screen", "lines", "none"}; /* VIS1: th
 #define NRENDERERS (sizeof RENDERERS / sizeof RENDERERS[0])
 static const char *const LINK_DETAILS[] = {"exact", "standard", "light", "custom"}; /* TESS1: cc_ifc_detail's order */
 #define NLINK_DETAILS (sizeof LINK_DETAILS / sizeof LINK_DETAILS[0])
+static const char *const WHEEL_MODES[] = {"zoom", "pan", "auto"}; /* WEBNAV: docs/spec/navigation.md, the default first */
+#define NWHEEL_MODES (sizeof WHEEL_MODES / sizeof WHEEL_MODES[0])
+#define ZOOM_SPEED_MIN 0.25
+#define ZOOM_SPEED_MAX 4.0
 #define TEXT_MIN 10.0f /* ui_theme.rs TEXT_SIZES */
 #define TEXT_MAX 16.0f
 
@@ -250,6 +255,9 @@ void cc_settings_of(const JrVal *v, cc_settings *s) { /* settings.rs:70-125 from
     if ((f = field(v, "open_app")) && f->type == JR_BOOL) s->open_app = f->b; /* GPU2 */
     if ((f = field(v, "session_log")) && f->type == JR_BOOL) s->session_log = f->b; /* VIS2 */
     if ((f = field(v, "pick_copy")) && f->type == JR_BOOL) s->pick_copy = f->b; /* VIS2 */
+    if ((k = known(WHEEL_MODES, NWHEEL_MODES, field(v, "wheel_mode"))) >= 0) strcpy(s->wheel_mode, WHEEL_MODES[k]); /* WEBNAV */
+    if ((f = field(v, "zoom_speed")) && f->type == JR_NUM && finite(f->num))
+        s->zoom_speed = f->num < ZOOM_SPEED_MIN ? ZOOM_SPEED_MIN : f->num > ZOOM_SPEED_MAX ? ZOOM_SPEED_MAX : f->num;
 }
 
 int cc_settings_parse(const char *text, size_t n, cc_settings *s) {
@@ -357,12 +365,19 @@ int cc_settings_set(cc_settings *s, const JrVal *body, Buf *why) {
         } else if (jr_key_is(m, "open_app")) { /* GPU2 */
             if (v->type != JR_BOOL) buf_puts(why, "`open_app`: true or false");
             else t.open_app = v->b;
+        } else if (jr_key_is(m, "wheel_mode")) { /* WEBNAV */
+            int k = known(WHEEL_MODES, NWHEEL_MODES, v);
+            if (k < 0) buf_puts(why, "`wheel_mode`: zoom, pan or auto");
+            else strcpy(t.wheel_mode, WHEEL_MODES[k]);
+        } else if (jr_key_is(m, "zoom_speed")) { /* WEBNAV */
+            if (v->type != JR_NUM || !finite(v->num) || v->num < ZOOM_SPEED_MIN || v->num > ZOOM_SPEED_MAX) buf_puts(why, "`zoom_speed`: a factor from 0.25 to 4");
+            else t.zoom_speed = v->num;
         } else if (jr_key_is(m, "recent")) buf_puts(why, "`recent` changes by opening a file, or with the action recent_remove");
         else {
             buf_puts(why, "unknown field `");
             buf_append(why, m->key, m->key_n < 64 ? m->key_n : 64);
             buf_puts(why, "`, expected one of `coordinates`, `cull_back`, `draw_visible`, `edge_mode`, `gpu_cull`, `link_chord_mm`, `link_detail`, `link_gpu_mb`, `link_max_deg`, `memory_share`, `moving_fps`, `moving_proxies`, `open_app`, `pick_copy`, `refill_offscreen`, `renderer`, `session_log`, `shell_mode`, `still_px`, `text_size`, "
-                          "`theme`, `ui_font`, `user_email`, `user_name`");
+                          "`theme`, `ui_font`, `user_email`, `user_name`, `wheel_mode`, `zoom_speed`");
         }
     }
     if (why->len != start || why->oom) return -1;
@@ -416,6 +431,7 @@ static void values(JsonW *w, const cc_settings *s, char *const *recent, size_t n
         for (size_t i = 0; i < nrecent; i++) jw_str(w, recent[i]);
         jw_arr_end(w);
     }
+    if (with_renderer) jw_key(w, "wheel_mode"), jw_str(w, s->wheel_mode), jw_key(w, "zoom_speed"), jw_f64(w, s->zoom_speed); /* WEBNAV: after user_name */
     jw_obj_end(w);
 }
 
@@ -464,6 +480,7 @@ typedef struct {
     int has_open_app; /* GPU2: the text has an "open_app" member */
     int has_session_log; /* VIS2: the text has a "session_log" member */
     int has_pick_copy; /* VIS2: the text has a "pick_copy" member */
+    int has_wheel_mode, has_zoom_speed; /* WEBNAV */
     char *text;
     size_t n;
 } Now;
@@ -506,6 +523,8 @@ static int now_read(cc_session *s, Now *c) {
         c->has_open_app = v->type == JR_OBJ && field(v, "open_app") != NULL;
         c->has_session_log = v->type == JR_OBJ && field(v, "session_log") != NULL; /* VIS2 */
         c->has_pick_copy = v->type == JR_OBJ && field(v, "pick_copy") != NULL; /* VIS2 */
+        c->has_wheel_mode = v->type == JR_OBJ && field(v, "wheel_mode") != NULL; /* WEBNAV */
+        c->has_zoom_speed = v->type == JR_OBJ && field(v, "zoom_speed") != NULL;
         if (!u->in_mem && v->type != JR_OBJ) snprintf(u->note, sizeof u->note, "the settings are not a JSON object: the defaults");
         else if (!u->in_mem) u->note[0] = 0;
     } else if (c->text && c->n && !u->in_mem) /* settings.rs: broken JSON reads as the defaults */
@@ -575,6 +594,7 @@ int cc_settings_query(cc_session *s, Buf *out) {
         if (k == 6) jw_key(&w, "renderer"), jw_bool(&w, 1), jw_key(&w, "session_log"), jw_bool(&w, files), jw_key(&w, "shell_mode"), jw_bool(&w, 1), jw_key(&w, "still_px"), jw_bool(&w, 1); /* SHELL1; VIS2: the log with a host */
         jw_key(&w, FIELDS[k]), jw_bool(&w, k == 1 ? webgpu : APPLIES[k] < 0 ? files : APPLIES[k]);
     }
+    jw_key(&w, "wheel_mode"), jw_bool(&w, 1), jw_key(&w, "zoom_speed"), jw_bool(&w, 1); /* WEBNAV: the lab's 3D navigation */
     jw_obj_end(&w);
     jw_key(&w, "file");
     if (s->settings_file) jw_str(&w, s->settings_file);
@@ -633,7 +653,7 @@ int cc_settings_text_query(cc_session *s, Buf *out) {
  * members kept (a text with no "recent" gets the session's list, as Rust writes it). */
 static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
     Buf vals[NFIELDS];
-    cc_settings_member m[NFIELDS + 15]; /* the lab fields: GPU1, SIZE3, TESS1, GPU2, VIS1, SHELL1 */
+    cc_settings_member m[NFIELDS + 17]; /* the lab fields: GPU1, SIZE3, TESS1, GPU2, VIS1, SHELL1, VIS2, WEBNAV */
     char ej[16], sj[32]; /* VIS1: edge_mode's and still_px's JSON */
     snprintf(ej, sizeof ej, "\"%s\"", v->edge_mode);
     { Buf b; buf_init(&b); JsonW jw; jw_init(&jw, &b, 0); jw_f64(&jw, v->still_px); jw_finish(&jw); snprintf(sj, sizeof sj, "%.*s", (int)b.len, b.p ? b.p : "0"); buf_free(&b); }
@@ -689,6 +709,14 @@ static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
         if (jw_finish(&w) != JW_OK) rc = -1;
         m[nm++] = (cc_settings_member){FIELDS[k], vals[k].p, vals[k].len};
     }
+    /* WEBNAV: wheel_mode and zoom_speed, each once set from its default or already in the text (sorted: after user_name) */
+    char wj[16];
+    snprintf(wj, sizeof wj, "\"%s\"", v->wheel_mode);
+    Buf zjb;
+    buf_init(&zjb);
+    { JsonW jw; jw_init(&jw, &zjb, 0), jw_f64(&jw, v->zoom_speed), jw_finish(&jw); }
+    if (strcmp(v->wheel_mode, "zoom") || c->has_wheel_mode) m[nm++] = (cc_settings_member){"wheel_mode", wj, strlen(wj)};
+    if (v->zoom_speed != 1.0 || c->has_zoom_speed) m[nm++] = (cc_settings_member){"zoom_speed", zjb.p, zjb.len};
     struct cc_user_settings *u = s->user_settings;
     if (!rc && s->settings_file && !u->in_mem) {
         if (cc_settings_write(s->pf, s->settings_file, m, nm)) {
@@ -708,6 +736,7 @@ static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
     }
     for (size_t k = 0; k < NFIELDS; k++) buf_free(&vals[k]);
     buf_free(&cjb), buf_free(&mjb); /* TESS1 */
+    buf_free(&zjb); /* WEBNAV */
     return rc;
 }
 
