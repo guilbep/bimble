@@ -156,3 +156,18 @@ Measured with a scratch script (not committed); the files were deleted after.
   action.
 - The desktop app needs to open a URL without CORS: the host's own HTTP client (TLS, redirects ≤ 5,
   a timeout, the same limits).
+
+## Amendment (30 Nov 2026, ticket VIS2): the opening card first in `<head>`, the slow machine calibrated
+
+GitHub's `ccore-lab` failed `lab_open_url` once: "the CPU throttled 10x: the opening card from the navigation's start: page
+216.4 ms". Two changes (Claude, on the orchestrator's choice of both):
+
+- `index.html`'s card script is the first element of `<head>`, before any stylesheet: the build puts its stylesheet in
+  `<head>`, and a classic script after a stylesheet waits for it. The card hangs from `<html>` (no `<body>` yet), styled
+  inline as before; `main.ts` removes it once the app is mounted (ShellNotice's card replaces it, the same words).
+- `lab_open_url` throttles to an absolute slowdown, as `lab_inputs_links`: this host calibrated first (a fixed loop in the
+  page, median of 5; the reference machine's 25.0 ms), then the CPU throttled by what is left of 4, 6 and 10 times the
+  reference. A runner already 3 times slower was throttled 10x, 30 times the reference.
+
+Mains, this machine (1.44-1.48x the reference), 10 times the reference (throttled 6.7-6.9x): the card's page part 55.0 ms
+with the card in `<head>`, 71.1 ms with it at the end of `<body>`; 4x and 6x: 27.8 and 40.3 ms against 32.7 and 42.9 ms.

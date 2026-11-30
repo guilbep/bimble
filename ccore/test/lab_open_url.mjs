@@ -266,15 +266,23 @@ async function main() {
   const v1 = verdict(first, gpu);
   check(`#open=samples/frame.ifc: the opening card from the navigation's start: ${v1.line}`, v1.pageOk && v1.presOk);
   // the same on a slow machine (GitHub's runner: SwiftShader on 2-4 slow cores measured 217.8 ms before the card was
-  // drawn by index.html's inline script): the CPU throttled 4x, 6x and 10x (Emulation.setCPUThrottlingRate), so the rule cannot
-  // pass only on a fast machine
-  for (const rate of [4, 6, 10]) { // (10x: the code before measured 162-184 ms at 6x, so 10x is the case that fails on it)
+  // drawn by index.html's inline script): machines 4, 6 and 10 times slower than the reference one (Emulation.setCPU-
+  // ThrottlingRate), so the rule cannot pass only on a fast machine. VIS2: an absolute slowdown, as lab_inputs_links: this host
+  // calibrated first (a fixed loop in the page, median of 5; the reference machine's 25.0 ms), the CPU throttled by what is
+  // left of the factor (a runner already 3 times slower is throttled 3.3x for 10x, not 10x: 30 times the reference)
+  const loopMs = [];
+  for (let i = 0; i < 5; i++) loopMs.push(await evalJs(`(() => { const a = new Float64Array(1 << 16); let s = 0; const t0 = performance.now(); for (let r = 0; r < 300; r++) for (let i = 0; i < a.length; i++) { a[i] = a[i] * 1.0000001 + i; s += a[i]; } return s > -1 ? performance.now() - t0 : 0; })()`));
+  loopMs.sort((a, b) => a - b);
+  const slower = Math.max(0.1, loopMs[2] / 25.0);
+  console.log(`  calibration: the loop ${loopMs[2].toFixed(1)} ms here, 25 ms on the reference machine: this host is ${slower.toFixed(2)}x as slow`);
+  for (const target of [4, 6, 10]) { // (10x: the code before measured 162-184 ms at 6x, so 10x is the case that fails on it)
+    const rate = Math.max(1, Math.round((target / slower) * 100) / 100);
     await S("Emulation.setCPUThrottlingRate", { rate });
     await S("Network.setCacheDisabled", { cacheDisabled: true }); // (a fresh runner: the bundle fetched and compiled again)
     try {
       await go(`${A}/?c=sample#open=samples/frame.ifc`);
       const v = verdict(await readTimes(evalJs, 20000), gpu);
-      check(`#open=samples/frame.ifc, the CPU throttled ${rate}x: the opening card from the navigation's start: ${v.line}`, v.pageOk && v.presOk);
+      check(`#open=samples/frame.ifc, ${target}x slower than the reference machine (throttled ${rate}x): the opening card from the navigation's start: ${v.line}`, v.pageOk && v.presOk);
       await ready();
     } finally { await S("Emulation.setCPUThrottlingRate", { rate: 1 }); await S("Network.setCacheDisabled", { cacheDisabled: false }); }
   }
