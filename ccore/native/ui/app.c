@@ -707,10 +707,12 @@ static void frame(App *a) {
         sw_w = a->swap_w ? a->swap_w : a->pw, sw_h = a->swap_h ? a->swap_h : a->ph;
     }
     if (app_target(a, sw_w, sw_h) != 0) { SDL_SubmitGPUCommandBuffer(cmd); a->quit = 1; return; }
+    feel_jit(a); /* NAVFEEL2 nav_jit: GPU-bound while moving, the input is read when the frame on the GPU is about to end */
     if (feel_late()) { /* NAVFEEL: the input that came during the wait, then the camera's moves sampled now (late latching) */
         app_pump(a);
         if (a->screen_kind == SCR_MAIN) anim_tick(a), nav_walk_tick(a), feel_tick(a);
     }
+    a->t_late = app_now();
     app_fence_peek(a);
     double t_acq = app_now();
     a->st_acquire = t_acq - t_logic;

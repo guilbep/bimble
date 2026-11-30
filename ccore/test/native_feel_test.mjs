@@ -59,7 +59,7 @@ function scene() {
   return { dir, kind: "17 copies of the IFC fixtures" };
 }
 
-function run(name, script, extra = [], file = null) {
+function run(name, script, extra = [], file = null, control = false) {
   const out = join(tmp, name);
   mkdirSync(out, { recursive: true });
   const sp = join(tmp, `${name}.txt`);
@@ -79,7 +79,7 @@ function run(name, script, extra = [], file = null) {
   } catch { /* none */ }
   const gestures = err.split("\n").filter((l) => l.startsWith("feel: gesture: ")).map((l) => l.slice(15));
   const cams = Object.fromEntries(err.split("\n").filter((l) => l.startsWith("drive: cam ")).map((l) => { const p = l.split(" "); return [p[2], p.slice(3).map(Number)]; }));
-  for (const l of err.split("\n")) if (/^drive: FAIL /.test(l)) check(`${name}: ${l.slice(12)}`, false);
+  if (!control) for (const l of err.split("\n")) if (/^drive: FAIL /.test(l)) check(`${name}: ${l.slice(12)}`, false); // (a control run's are read by the caller)
   return { code: r.status, signal: r.signal, err, out, rows, gestures, cams, adapter, software };
 }
 
@@ -206,6 +206,31 @@ try {
   const moved = (r) => (r.cams.rel && r.cams.after ? Math.abs(r.cams.after[3] - r.cams.rel[3]) + Math.abs(r.cams.after[4] - r.cams.rel[4]) : NaN);
   check(`inertia off (the default): the camera does not move after the release`, moved(i0) === 0, `${moved(i0)} rad`);
   check(`inertia on (nav_inertia_ms 200): the camera goes on after the release`, moved(i1) > 0.01, `${moved(i1)} rad`);
+
+  // ---- NAVFEEL2: the instrument tells a hitch from a pause; the cube's drag keeps what the press was on ----
+  // an orbit whose hand rests 300 ms after each 400 ms (the button held): the rests are pauses, not hitches nor vblanks missed
+  // (NAVFEEL's line counted each rest's resume as vblanks missed)
+  const rests = run("rests", `${open}\nfeel_drag orbit 0.5 0.5 300 60 2400 125 400 300\nwait_gen\nwait 600\nquit`, ["--display-hz", "120", "--display-mailbox"]);
+  const gl = rests.gestures.find((l) => l.startsWith("orbit")) ?? "";
+  const hm = /(\d+) hitches \((\d+) vblanks missed\), (\d+) pauses \(longest (\d+) ms\)/.exec(gl);
+  check(`rests: the gesture line splits hitches from pauses`, !!hm, gl.slice(0, 200));
+  if (hm) {
+    check(`rests: every rest of 300 ms is a pause (${hm[3]}, the longest ${hm[4]} ms)`, Number(hm[3]) >= 3 && Number(hm[4]) >= 250);
+    // (NAVFEEL's rule counted the vblanks between a rest's end and its frame: 5 on this fixture timeline at 10 ms of latency; more
+    // with more latency, as on the owner's project)
+    if (!rests.software) check(`rests: the rests count as no vblank missed (${hm[2]} in ${hm[1]} hitches, at most 3 on a scene that holds 120 Hz)`, Number(hm[2]) <= 3, gl.slice(0, 200));
+    else console.log(`SKIP rests: hitches on a software rasteriser (${rests.adapter}): ${hm[1]} (${hm[2]} vblanks)`);
+  }
+  // a drag pressed on the cube's front face and pulled 100 px down, out of the cube: it orbits all the way (pitch +0.8 rad,
+  // yaw kept) with cube_drag_mode press, the default; with "pointer" (the lab's, viewcube.rs `show`) the part beyond the
+  // cube's outline turned the yaw instead
+  const pull = `${open}\nfeel_drag cube 0 -1 0 0 100 1000 125\nwait_gen\nwait 400\nexpect_cam_delta 0 0.8 1e-6\nquit`;
+  const cp = run("cube-press", pull, ["--display-hz", "120", "--display-mailbox"]);
+  check(`cube drag (press): pulled out of the cube, it orbits all the way (pitch +0.8 rad, yaw kept)`, cp.code === 0 && /drive: ok the drag turned/.test(cp.err),
+    (cp.err.split("\n").find((l) => l.includes("the drag turned")) ?? "").slice(0, 200));
+  const cq = run("cube-pointer", pull, ["--display-hz", "120", "--display-mailbox", "--set", "cube_drag_mode=pointer"], null, true);
+  check(`cube drag (pointer, the control): the part beyond the outline turned the yaw instead`, /drive: FAIL the drag turned/.test(cq.err),
+    (cq.err.split("\n").find((l) => l.includes("the drag turned")) ?? "").slice(0, 200));
 } finally {
   done();
 }
