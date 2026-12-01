@@ -218,12 +218,15 @@ esac
 [[ $(uname -m) == aarch64 ]] && CF+=(-mno-outline-atomics)
 CF+=("$VDEF" ${KFLAGS[@]+"${KFLAGS[@]}"} ${PLATFORM_CFLAGS[@]+"${PLATFORM_CFLAGS[@]}"})
 # MACAPP (ADR 0088): macOS builds one architecture (CMAKE_OSX_ARCHITECTURES, arm64 or x86_64, default this Mac's) for
-# MACOSX_DEPLOYMENT_TARGET (default 11.0), as ccore/build.sh release; no tcc there (app and asan only)
+# MACOSX_DEPLOYMENT_TARGET; no tcc there (app and asan only). The release jobs set 11.0 and build their own SDL3 and
+# kernel for it (macapp.yml, ccore.yml). Unset (a developer's `make native`): this Mac's macOS, since the build then links
+# Homebrew's libraries and the local kernel, which are built for it (with 11.0 the linker warned for each, and the line
+# "macOS 11.0 or newer" was not true)
 MAC_ARCH=""
 if [[ $CC_OS == Darwin ]]; then
     MAC_ARCH=${CMAKE_OSX_ARCHITECTURES:-$(uname -m)}
     [[ $MAC_ARCH =~ ^(arm64|x86_64)$ ]] || { echo "FAIL native/build.sh: CMAKE_OSX_ARCHITECTURES=$MAC_ARCH: one of arm64, x86_64" >&2; exit 1; }
-    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-11.0}
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-$(sw_vers -productVersion | cut -d. -f1).0}
     CF+=(-arch "$MAC_ARCH" -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET")
     [[ $MODE == app || $MODE == asan ]] || { echo "FAIL native/build.sh $MODE: not on macOS (no tcc): app or asan" >&2; exit 2; }
 fi
