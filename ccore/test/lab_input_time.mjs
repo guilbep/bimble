@@ -86,8 +86,11 @@ try {
     const t3 = await readTimes(L.evalJs);
     const v3 = verdict(t3, gpu), nav3 = await L.evalJs("window.__bbGl.nav");
     await L.evalJs("window.__starveFinish()");
-    if (nav3.pivotPick === "readout read now") check(`a read on the wheel's path behind a busy GPU process is the page's own wait, counted: ${v3.line}`, (v3.page_ms ?? 0) > 200);
-    else console.log(`  (the pointer's readout was made before the wheel (${nav3.pivotPick}): the read-on-the-path case not checked this run)`);
+    // (WEBNAV, ADR 0078 decision 74: the wheel's pivot never waits on the GPU. With no readout for the moved pointer it is the
+    // one-pixel read only while the GPU is idle ("readout read now"), else no read at all ("gpu busy"). Before, that read
+    // waited behind the busy GPU process: 1.1 s measured on main, counted in the page's part. Either way: within 200 ms)
+    check(`a wheel with no readout for its pointer, the GPU process busy: no wait on the wheel's path (${nav3.pivotPick}): ${v3.line}`,
+      v3.pageOk && (nav3.pivotPick === "gpu busy" || nav3.pivotPick === "readout read now"));
   } else console.log("skipped: the busy GPU process case (a CPU rasteriser's: LAB_GPU=software); the other canvas's work takes milliseconds on a hardware GPU");
   // 2. the page busy 250 ms in its own wheel listener: counted
   await settle();
