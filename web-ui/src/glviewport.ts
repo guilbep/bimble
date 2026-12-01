@@ -4844,6 +4844,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (e.button !== 0 || placingNow() || annotatingNow() || measuringNow()) return;
     const r = canvas.getBoundingClientRect();
     if (plan && annotationAt(e.clientX - r.left, e.clientY - r.top)) return;
+    endEase(), stopInertia(); // (a zoom still easing would undo the fit at its end: ended first, as Fit all does)
     turn = null;
     if (plan) fitPlan();
     else fit();

@@ -25,7 +25,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { port, vitePort } from "./ports.mjs";
+import { port, vitePort, CHROMIUM } from "./ports.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = resolve(CCORE, "../web-ui");
@@ -119,7 +119,7 @@ async function main() {
     if (vite.exitCode !== null) throw new Error(vite.out);
     return (await fetch(`http://localhost:${VITE}/`)).ok;
   });
-  const chrome = start("chromium", "/usr/bin/chromium", [
+  const chrome = start("chromium", CHROMIUM, [
     "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--remote-debugging-port=0",
     `--user-data-dir=${join(tmp, "chromium")}`, "--no-first-run", "--no-default-browser-check", "about:blank",
   ]);
@@ -265,7 +265,9 @@ async function main() {
   const em = await emptySpot();
   await mouse("mouseMoved", ...em);
   const n5 = await nav();
-  for (let k = 0; k < N; k++) await wheel(em, -100);
+  await wheel(em, -100);
+  const from6 = (await nav()).zoomFrom; // (read after the first notch, as over the column: a later notch keeps the pivot, "kept")
+  for (let k = 1; k < N; k++) await wheel(em, -100);
   await settle();
   const n6 = await nav(), c3 = await camera(), q = n6.zoomPivot, eq = await eyeW();
   // The target in world mm: the eye minus the view direction times the distance.
@@ -276,18 +278,24 @@ async function main() {
   // before, the plane through the target facing the viewer. Here the column was the last pivot: its depth)
   const qDepth = q ? -dot(sub(q, eq), dir) : NaN;
   check("wheel over empty space: the pivot at the last pivot's depth along the cursor's ray (the sky: never infinity), in front of the eye",
-    (n6.zoomFrom === "sky" && qDepth > 1 && Number.isFinite(qDepth)) || (n6.zoomFrom === "plane" && q && Math.abs(dot(sub(q, tW), dir)) < 1),
-    `pivot ${f2(q)} (${n6.zoomFrom}), ${qDepth.toFixed(0)} mm along the view, the target plane at ${c3.distance.toFixed(0)}`);
+    (from6 === "sky" && qDepth > 1 && Number.isFinite(qDepth)) || (from6 === "plane" && q && Math.abs(dot(sub(q, tW), dir)) < 1),
+    `pivot ${f2(q)} (${from6}), ${qDepth.toFixed(0)} mm along the view, the target plane at ${c3.distance.toFixed(0)}`);
   check(`after ${N} notches, that point still under the cursor (2 px), picked once`, px(sq, em) <= 2 && n6.picks === n5.picks + 1, `at ${f2(sq)}, cursor ${f2(em)}, picks ${n5.picks} -> ${n6.picks}`);
   for (let k = 0; k < N; k++) await wheel(em, 100);
 
   // ---- the zoom's clamps (WEBNAV, docs/spec/navigation.md; before: the distance went to the 10 mm limit in 20 events): 20 events
   // of 10 notches within a second zoom at most 12 % each and x3 in all (the rate) ----
+  // (sent at once, not one after the other's answer: "under a second" must not depend on the machine's frame time; the
+  // camera is read once the eased zoom has arrived)
+  await sleep(1100); // (the rate's second starts empty: the notches above are older than its window)
   const nz0 = await nav(), cz0 = await camera();
-  for (let k = 0; k < 20; k++) await wheel(em, -1000);
+  const tz0 = Date.now();
+  await Promise.all(Array.from({ length: 20 }, () => mouse("mouseWheel", ...em, { deltaX: 0, deltaY: -1000 })));
+  const tz = Date.now() - tz0;
+  await settle();
   const cz = await camera(), nz = await nav();
   check("the zoom's clamps: 20 events of 10 notches in under a second: each at most 12 % (x0.88), x1/3 in all (the rate limit), all clamped",
-    Math.abs(cz.distance / cz0.distance - 1 / 3) < 0.02 && nz.clamped - (nz0.clamped ?? 0) === 20, `distance x${(cz.distance / cz0.distance).toFixed(4)}, clamped ${(nz0.clamped ?? 0)} -> ${nz.clamped}`);
+    Math.abs(cz.distance / cz0.distance - 1 / 3) < 0.02 && nz.zooms - (nz0.zooms ?? 0) >= 9 && nz.clamped - (nz0.clamped ?? 0) === nz.zooms - (nz0.zooms ?? 0), `distance x${(cz.distance / cz0.distance).toFixed(4)}, clamped ${(nz0.clamped ?? 0)} -> ${nz.clamped} of ${nz.zooms - (nz0.zooms ?? 0)} events handled (the browser may join events), sent in ${tz} ms`);
 
   // ---- a double-click fits all ----
   const fitR = JSON.parse(await evalJs("JSON.stringify(document.querySelector('[data-bb=\"view-fit\"]')?.getBoundingClientRect() ?? null)"));
@@ -312,6 +320,21 @@ async function main() {
   check("a double-click fits all (as Fit all; the angles kept)", (await nav()).fits === nf0 + 1 && fitOk && cdbl.yaw === cpre.yaw && cdbl.pitch === cpre.pitch &&
     cdbl.distance > 2 * cpre.distance && JSON.stringify(cdbl.target) === JSON.stringify(cam0.target),
     `distance ${cpre.distance} -> ${cdbl.distance}, target ${f2(cdbl.target)} (first view ${f2(cam0.target)})`);
+
+  // ---- a double-click while a wheel notch still eases: the fit is not undone by the ease's end (the dblclick ends it first) ----
+  await mouse("mouseMoved", ...em2);
+  await mouse("mouseWheel", ...em2, { deltaX: 0, deltaY: -100 });
+  const easingAtDbl = await evalJs("window.__bbGl.nav.easing");
+  await mouse("mousePressed", ...em2, { clickCount: 1 });
+  await mouse("mouseReleased", ...em2, { clickCount: 1 });
+  await mouse("mousePressed", ...em2, { clickCount: 2 });
+  await mouse("mouseReleased", ...em2, { clickCount: 2 });
+  await settle();
+  await sleep(300); // (longer than an ease: what it would undo is undone by now)
+  const cde = await camera();
+  check("a double-click while a notch still eases: the fit stays (the ease ended first)",
+    Math.abs(cde.distance - cdbl.distance) < 1e-6 * cdbl.distance && JSON.stringify(cde.target) === JSON.stringify(cdbl.target),
+    `distance ${cde.distance} (the fit's ${cdbl.distance}), easing at the double-click: ${easingAtDbl}`);
 
   // ---- an orbit drag from the column ----
   const co = await columnCorner();
