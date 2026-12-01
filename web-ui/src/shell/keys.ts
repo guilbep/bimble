@@ -44,9 +44,6 @@ export interface KeyRow {
   typing?: boolean;
   /** Ctrl S: the browser's default prevented even when there is nothing to do. */
   swallow?: boolean;
-  /** The products that implement the row: absent, both; "app", the native app only (the lab neither lists nor runs it: never
-   *  a listed key that does nothing). */
-  only?: "app";
 }
 
 /** NAVCUBE (the owner, 30 Nov: "arrow key +/- key should work also"; a walk mode): the navigation's key effects, the same in the
@@ -74,26 +71,23 @@ export const KEYS: readonly KeyRow[] = [
   { keys: "Ctrl K", key: "k", ctrl: true, action: null, effect: "palette", context: "anywhere", rust: "lib.rs:1059", typing: true },
   // NAVCUBE: arrows orbit by 15 deg, Shift + arrows pan by 10 % of the view, + - Page Up / Down zoom one notch about the view's
   // centre, Home the Home view, G walk mode (docs/spec/navigation.md)
-  { keys: "Left", key: "arrowleft", action: null, effect: "orbit_left", context: "3d", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Right", key: "arrowright", action: null, effect: "orbit_right", context: "3d", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Up", key: "arrowup", action: null, effect: "orbit_up", context: "3d", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Down", key: "arrowdown", action: null, effect: "orbit_down", context: "3d", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Shift Left", key: "arrowleft", shift: true, action: null, effect: "pan_left", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Shift Right", key: "arrowright", shift: true, action: null, effect: "pan_right", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Shift Up", key: "arrowup", shift: true, action: null, effect: "pan_up", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Shift Down", key: "arrowdown", shift: true, action: null, effect: "pan_down", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "+", key: "+", action: null, effect: "zoom_in", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Shift +", key: "+", shift: true, action: null, effect: "zoom_in", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "=", key: "=", action: null, effect: "zoom_in", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "-", key: "-", action: null, effect: "zoom_out", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Page Up", key: "pageup", action: null, effect: "zoom_in", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Page Down", key: "pagedown", action: null, effect: "zoom_out", context: "view", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "Home", key: "home", action: null, effect: "home_view", context: "3d", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
-  { keys: "G", key: "g", action: null, effect: "walk", context: "3d", only: "app", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Left", key: "arrowleft", action: null, effect: "orbit_left", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Right", key: "arrowright", action: null, effect: "orbit_right", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Up", key: "arrowup", action: null, effect: "orbit_up", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Down", key: "arrowdown", action: null, effect: "orbit_down", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Left", key: "arrowleft", shift: true, action: null, effect: "pan_left", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Right", key: "arrowright", shift: true, action: null, effect: "pan_right", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Up", key: "arrowup", shift: true, action: null, effect: "pan_up", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift Down", key: "arrowdown", shift: true, action: null, effect: "pan_down", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "+", key: "+", action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Shift +", key: "+", shift: true, action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "=", key: "=", action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "-", key: "-", action: null, effect: "zoom_out", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Page Up", key: "pageup", action: null, effect: "zoom_in", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Page Down", key: "pagedown", action: null, effect: "zoom_out", context: "view", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "Home", key: "home", action: null, effect: "home_view", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
+  { keys: "G", key: "g", action: null, effect: "walk", context: "3d", rust: "none: NAVCUBE (docs/spec/navigation.md)" },
 ];
-
-/** The rows the lab implements (WEBNAV's fallback: the navigation's rows are the app's until the lab's handler ships). */
-export const LAB_KEYS: readonly KeyRow[] = KEYS.filter((r) => r.only !== "app");
 
 /** Escape's layers, first that applies wins (lib.rs:3031-3050, then the lab's own screens):
  *  the open dialog; the small screen's sheet; the shell's question or error (cancel, back); the
@@ -117,7 +111,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 export const label = (r: KeyRow): string => (isMac ? r.keys.replace(/^Ctrl /, "⌘ ") : r.keys);
 /** The shortcut shown for an action (the first row that runs it: Ctrl Y for redo, as Action::keys), or "". */
 export function shortcutFor(action: string | null | undefined): string {
-  const r = action ? LAB_KEYS.find((k) => k.action === action || (k.effect === action)) : undefined;
+  const r = action ? KEYS.find((k) => k.action === action || (k.effect === action)) : undefined;
   return r ? label(r) : "";
 }
 
@@ -169,8 +163,8 @@ function run(r: KeyRow, typing: boolean): boolean {
     return true;
   }
   if (r.effect === "delete") return deleteSelected();
-  // NAVCUBE: the navigation's keys go to the viewport (its hook: the lab's ticket implements it; until then not handled)
-  if (r.effect) return (viewportKeys as { nav?: (e: NavEffect) => boolean }).nav?.(r.effect) ?? false;
+  // NAVCUBE: the navigation's keys go to the viewport (WEBNAV: glviewport.ts implements the hook)
+  if (r.effect) return viewportKeys.nav?.(r.effect) ?? false;
   const a = r.action!;
   if (!enabled(a)) return false;
   if (a === "new" && !can({ do: "new" })) return false;
@@ -187,9 +181,9 @@ function run(r: KeyRow, typing: boolean): boolean {
 export function rowOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): KeyRow | null {
   if (e.altKey) return null;
   const ctrl = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
-  return LAB_KEYS.find((r) => r.key === key && !!r.ctrl === ctrl && !!r.shift === e.shiftKey) ??
+  return KEYS.find((r) => r.key === key && !!r.ctrl === ctrl && !!r.shift === e.shiftKey) ??
     // Escape and Delete with Shift: still themselves (egui's key_pressed ignores modifiers).
-    (!ctrl && (key === "escape" || key === "delete") ? LAB_KEYS.find((r) => r.key === key) ?? null : null);
+    (!ctrl && (key === "escape" || key === "delete") ? KEYS.find((r) => r.key === key) ?? null : null);
 }
 
 const typingIn = (t: EventTarget | null): boolean => {
@@ -211,6 +205,13 @@ function onKey(e: KeyboardEvent): void {
     return;
   }
   // ---- end SLAB1 ----
+  // WEBNAV walk mode: W A S D Q E held, G and Escape leave, the other letters suspended (docs/spec/navigation.md); never while
+  // typing in a field or with a dialog open
+  if (backend !== "rust" && !typingIn(e.target) && !currentDialog.value && inView() && viewportKeys.walking?.() && viewportKeys.walkKey?.(e, true)) {
+    keyStats.handled[`walk ${e.key.toLowerCase()}`] = (keyStats.handled[`walk ${e.key.toLowerCase()}`] ?? 0) + 1;
+    e.preventDefault();
+    return;
+  }
   const r = rowOf(e);
   if (!r) return;
   const typing = typingIn(e.target);
@@ -234,5 +235,7 @@ export function installKeys(): void {
   if (installed) return;
   installed = true;
   window.addEventListener("keydown", onKey, true);
-  (window as unknown as { __bbKeys: unknown }).__bbKeys = { KEYS: LAB_KEYS, ESCAPE: ESCAPE.map((l) => l.id), stats: keyStats, shortcutFor };
+  // WEBNAV walk mode: a held key let go (and Shift / Ctrl let go: the speed's modifiers)
+  window.addEventListener("keyup", (e) => { if (viewportKeys.walking?.()) viewportKeys.walkKey?.(e, false); }, true);
+  (window as unknown as { __bbKeys: unknown }).__bbKeys = { KEYS, ESCAPE: ESCAPE.map((l) => l.id), stats: keyStats, shortcutFor };
 }

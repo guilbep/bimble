@@ -202,7 +202,7 @@ async function main() {
 
   // One Chromium; its own short TMPDIR (its singleton socket's path must fit: test/lib/chromium.mjs chromiumEnv, removed on exit).
   const chrome = spawn(CHROMIUM, ["--headless=new", ...gpuFlags(), "--remote-debugging-port=0", "--lang=en-US",
-    `--user-data-dir=${join(tmp, "chromium")}`, "--no-first-run", "--no-default-browser-check", "about:blank"],
+    `--user-data-dir=${join(tmp, "chromium")}`, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "about:blank"],
   { stdio: ["ignore", "pipe", "pipe"], detached: true, env: chromiumEnv({ ...process.env, HOME: tmp }) });
   chrome.out = "";
   chrome.stdout.on("data", (d) => (chrome.out += d));

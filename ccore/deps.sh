@@ -108,6 +108,11 @@ kernel_setup() {
     [[ $CC_OS == Darwin || $CC_OS == Windows || -f $d/lib/libmanifoldc.so ]] || return 0
     local abs cxx=-lstdc++
     abs=$(cd "$d" && pwd)
+    # (macOS: a kernel imported before deps.sh made the .dylib has none; tcc needs it, so it is made here, once)
+    if [[ $CC_OS == Darwin && ! -f $d/lib/libmanifoldc.dylib ]]; then
+        clang++ -dynamiclib -o "$d/lib/libmanifoldc.dylib" -install_name @rpath/libmanifoldc.dylib \
+            -Wl,-force_load,"$d/lib/libmanifoldc.a" "$d/lib/libmanifold.a" "$d/lib/libClipper2.a" || true
+    fi
     [[ $CC_OS == Darwin || $CC_OS == Windows ]] && cxx=-lc++ # WIN1: MSYS2 CLANG64's C++ library is libc++
     KFLAGS=(-DCC_HAVE_MANIFOLD -isystem "$abs/include") HAVE_KERNEL=1
     KLINK_CLANG=("$abs/lib/libmanifoldc.a" "$abs/lib/libmanifold.a" "$abs/lib/libClipper2.a" "$cxx" -lm)

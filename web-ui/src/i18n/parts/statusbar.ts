@@ -1,7 +1,9 @@
 // Copy for the statusbar band. Keys are added here only (one file per component ticket).
 export const fr = {
-  "status.hint": "Glisser : orbite · Clic droit + glisser : panoramique · Molette : zoom · Poignées : zone de coupe",
+  "status.hint": "Glisser : orbite · Clic droit + glisser : panoramique · Molette : zoom · Maj + molette : panoramique · G : marche · Poignées : zone de coupe",
   "status.hintPlan": "Glisser : panoramique · Molette : zoom",
+  "status.glLost": "La 3D a perdu la carte graphique (onglet en arrière-plan, mémoire) : elle se redessine dès qu'elle revient…",
+  "status.walk": "Marche · {speed} m/s — W A S D : avancer, Q E : descendre, monter · Molette : vitesse · Échap ou G : quitter · raccourcis lettres suspendus",
   "status.hintShiftScroll": "Maj + molette : panoramique", // NAVCUBE (docs/spec/navigation.md)
   "status.hintWalk": "{key} : marcher",
   "status.selectedOne": "1 sélectionné",
@@ -23,8 +25,10 @@ export const fr = {
   "status.linksSimplifiedTip": "Ces liens sont dessinés par leurs simplifications. Augmentez « Mémoire graphique des liens » dans Réglages pour les voir en détail.",
 } as const;
 export const en: Record<keyof typeof fr, string> = {
-  "status.hint": "Drag: orbit · Right-drag: pan · Scroll: zoom · Handles: section box",
+  "status.hint": "Drag: orbit · Right-drag: pan · Scroll: zoom · Shift + scroll: pan · G: walk · Handles: section box",
   "status.hintPlan": "Drag: pan · Scroll: zoom",
+  "status.glLost": "The 3D view lost the graphics card (a background tab, memory): it redraws as soon as it is back…",
+  "status.walk": "Walk · {speed} m/s — W A S D: move, Q E: down, up · Scroll: speed · Esc or G: leave · letter shortcuts suspended",
   "status.hintShiftScroll": "Shift + scroll: pan", // NAVCUBE (docs/spec/navigation.md)
   "status.hintWalk": "{key}: walk",
   "status.selectedOne": "1 selected",

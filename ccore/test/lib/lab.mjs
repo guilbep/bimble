@@ -100,7 +100,7 @@ export async function lab({ name, model, query = "", chromiumFlags = [], width =
     if (L.chrome) { L.cdp?.close(); await kill([L.chrome]); }
     L.errors = [], L.console = [];
     const chrome = start("chromium", CHROMIUM, ["--headless=new", ...gpuFlags(mode), "--remote-debugging-port=0",
-      `--user-data-dir=${join(tmp, `chromium-${procs.length}`)}`, "--no-first-run", "--no-default-browser-check", ...flags, "about:blank"], { env: { ...process.env, HOME: tmp } });
+      `--user-data-dir=${join(tmp, `chromium-${procs.length}`)}`, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", ...flags, "about:blank"], { env: { ...process.env, HOME: tmp } });
     L.chrome = chrome;
     const wsUrl = await waitFor("DevTools line", 60000, () => chrome.out.match(/DevTools listening on (ws:\/\/\S+)/)?.[1]);
     const cdp = await cdpConnect(wsUrl);

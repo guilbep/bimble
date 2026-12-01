@@ -130,6 +130,26 @@ function inside(poly: [P2, P2, P2, P2], x: number, y: number): boolean {
   return true;
 }
 
+/** WEBNAV (a touch screen): the face under a point, if any: the face's whole square (its edge and corner cells included),
+ *  so a finger's target is a face (45 px or more at the cube's size), never a 8 px edge or corner band. */
+export function faceHit(yaw: number, pitch: number, cx: number, cy: number, r: number, x: number, y: number): Dir | null {
+  const [right, up, back] = cameraAxes(yaw, pitch);
+  const toScreen = (p: V3): P2 => [cx + dot(p, right) * r, cy - dot(p, up) * r];
+  let best: Dir | null = null, depth = -Infinity;
+  for (let axis = 0; axis < 3; axis++) {
+    for (const side of [-1, 1]) {
+      const n: V3 = [0, 0, 0];
+      n[axis] = side;
+      const d = dot(n, back);
+      if (d <= 1e-4 || d <= depth) continue;
+      const ua = (axis + 1) % 3, wa = (axis + 2) % 3;
+      const corner = (u: number, w: number): P2 => { const p: V3 = [...n]; p[ua] = u; p[wa] = w; return toScreen(p); };
+      if (inside([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], x, y)) best = [...n] as Dir, depth = d;
+    }
+  }
+  return best;
+}
+
 /** The cube direction under a point, if any (nearest cell wins). */
 export function hit(cs: Cell[], x: number, y: number): Dir | null {
   for (let i = cs.length - 1; i >= 0; i--) if (inside(cs[i]!.poly, x, y)) return cs[i]!.dir;
@@ -166,6 +186,9 @@ export interface CubeHost {
   /** Home: the default view turned by project north, then fit all. */
   home(): void;
   fitAll(): void;
+  /** WEBNAV: fit the selection (Rust's and the app's "Fit sel."), walk mode on or off (G). */
+  fitSel(): void;
+  walk(): void;
   /** A wheel event over the cube: the viewport zooms as if it were over it. */
   wheel(e: WheelEvent): void;
 }
@@ -180,20 +203,28 @@ export interface CubeStats {
   lastLook: Dir | null;
   orbits: number;
   turns: number;
+  /** WEBNAV: the cube's size now (CSS px: 120, 150 on a touch screen), taps on it by a finger (faces only). */
+  size?: number;
+  touchLooks?: number;
 }
 
 export interface ViewCube {
   /** The camera now (world yaw, pitch) and whether the cube is shown (3D) or not (a plan, no model). */
-  update(yaw: number, pitch: number, show: boolean, flat: boolean): void;
+  update(yaw: number, pitch: number, show: boolean, flat: boolean, more?: { selection: boolean; walking: boolean }): void;
   stats: CubeStats;
   /** Test hooks: where a target's cell (its centroid) or a compass letter is, client px, or null. */
   cellAt(d: Dir): [number, number] | null;
   letterAt(t: "N" | "E" | "S" | "W"): [number, number] | null;
   /** The target under client (x, y), or null. */
   hitAt(x: number, y: number): Dir | null;
+  /** WEBNAV: removed from the page (the viewport rebuilt after a lost WebGL context). */
+  destroy(): void;
 }
 
-const SIZE = 120; // CSS px, lib.rs `navigation`
+const SIZE0 = 120; // CSS px, lib.rs `navigation`
+/** WEBNAV: on a touch screen (a coarse pointer) the cube is 150 px and its buttons 44 px high (Apple's 44 pt targets). */
+const coarse = (): boolean => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const SIZE = coarse() ? 150 : SIZE0;
 const MARGIN = 8;
 const CLICK_PX = 4;
 const css = (name: string, fallback: string) => {
@@ -203,11 +234,14 @@ const css = (name: string, fallback: string) => {
 
 /** The cube, its compass and the Home and Fit all buttons, over `canvas` (in its positioned parent). */
 export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
-  const stats: CubeStats = { shown: false, hover: null, looks: 0, lastLook: null, orbits: 0, turns: 0 };
+  const stats: CubeStats = { shown: false, hover: null, looks: 0, lastLook: null, orbits: 0, turns: 0, size: SIZE, touchLooks: 0 };
   const box = document.createElement("div");
   box.dataset.bb = "view-nav";
   box.style.cssText = `position:absolute;top:${MARGIN}px;right:${MARGIN}px;width:${SIZE}px;display:flex;flex-direction:column;` +
-    "align-items:center;gap:4px;z-index:1;pointer-events:none";
+    "align-items:center;gap:4px;z-index:1;pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none";
+  // (WEBNAV: the buttons in a row of two on a touch screen, 44 px high)
+  const row = document.createElement("div");
+  row.style.cssText = `display:flex;flex-wrap:wrap;justify-content:center;gap:4px;width:${SIZE}px;pointer-events:none`;
   const cv = document.createElement("canvas");
   cv.dataset.bb = "viewcube";
   cv.setAttribute("role", "img");
@@ -219,18 +253,25 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
     b.dataset.bb = key;
     b.textContent = text;
     b.title = tip;
-    b.style.cssText = "pointer-events:auto;width:64px;height:22px;padding:0;border:1px solid var(--bb-stone, #5C574D);" +
+    const big = SIZE > SIZE0;
+    b.style.cssText = `pointer-events:auto;width:${big ? 72 : 64}px;height:${big ? 44 : 22}px;padding:0;border:1px solid var(--bb-stone, #5C574D);` +
       "border-radius:var(--bb-radius-sm, 8px);background:var(--bb-sheet, #fff);color:var(--bb-ink, #141414);" +
-      "font:13px var(--bb-font-text, sans-serif);cursor:pointer";
-    box.append(b);
+      `font:${big ? 15 : 13}px var(--bb-font-text, sans-serif);cursor:pointer;touch-action:manipulation`;
+    row.append(b);
     return b;
   };
-  box.append(cv);
+  box.append(cv, row);
   // Labels as Rust's navigation bar (lib.rs `navigation`, English there too).
   const homeBtn = button("view-home", "Home", "Default 3D view of everything visible");
   const fitBtn = button("view-fit", "Fit all", "Zoom to everything visible");
+  // WEBNAV: Rust's and the app's "Fit sel." while something is selected, and walk mode (G)
+  const selBtn = button("view-fit-sel", "Fit sel.", "Zoom to the selection");
+  const walkBtn = button("view-walk", "Walk", "Walk mode (G): W A S D Q E move, a drag looks, the wheel sets the speed; Esc or G leaves");
   homeBtn.addEventListener("click", () => host.home());
   fitBtn.addEventListener("click", () => host.fitAll());
+  selBtn.addEventListener("click", () => host.fitSel());
+  walkBtn.addEventListener("click", () => host.walk());
+  walkBtn.setAttribute("aria-pressed", "false");
   (canvas.parentElement ?? document.body).append(box);
   const ctx = cv.getContext("2d");
   const accent = css("--bb-ink", "#141414"); // CONTROL_ACCENT: ink
@@ -339,7 +380,7 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
   cv.addEventListener("pointermove", (e) => {
     const p = local(e);
     if (!drag) { setHover(hitLocal(p)); return; }
-    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX) drag.moved = true;
+    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > (e.pointerType === "touch" ? 10 : CLICK_PX)) drag.moved = true; // (WEBNAV: a finger's tap)
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved || (dx === 0 && dy === 0)) return;
     drag.x = e.clientX;
@@ -354,7 +395,10 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
     drag = null;
     if (cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
     if (!d || d.moved || e.type !== "pointerup") return;
-    const dir = hitLocal(local(e));
+    // WEBNAV: a finger's tap takes the face under it (its edge and corner cells too: a face is the finger's target)
+    const lp = local(e), g = geom();
+    const dir = e.pointerType === "touch" && shown ? faceHit(yaw, pitch, g.cx, g.cy, g.r, lp[0], lp[1]) ?? hitLocal(lp) : hitLocal(lp);
+    if (e.pointerType === "touch" && dir) stats.touchLooks = (stats.touchLooks ?? 0) + 1;
     if (!dir) return;
     stats.looks++;
     stats.lastLook = dir;
@@ -373,11 +417,11 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
   };
   return {
     stats,
-    update(worldYaw, worldPitch, show, flat) {
+    update(worldYaw, worldPitch, show, flat, more) {
       // Rust hides the navigation when the view is smaller than it (lib.rs `navigation`).
       const fits = canvas.clientWidth >= SIZE + 2 * MARGIN && canvas.clientHeight >= SIZE + 2 * MARGIN;
       const cube = show && !flat && fits;
-      const k = `${worldYaw}|${worldPitch}|${cube}|${show && fits}|${window.devicePixelRatio}|${projectNorth()}`;
+      const k = `${worldYaw}|${worldPitch}|${cube}|${show && fits}|${window.devicePixelRatio}|${projectNorth()}|${more?.selection}|${more?.walking}`;
       if (k === key) return;
       key = k;
       yaw = worldYaw - projectNorth();
@@ -387,6 +431,10 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
       box.style.display = show && fits ? "flex" : "none";
       cv.style.display = cube ? "block" : "none";
       homeBtn.style.display = cube ? "" : "none";
+      selBtn.style.display = cube && more?.selection ? "" : "none"; // WEBNAV
+      walkBtn.style.display = cube ? "" : "none";
+      walkBtn.setAttribute("aria-pressed", more?.walking ? "true" : "false");
+      walkBtn.style.background = more?.walking ? "var(--bb-sunk, #E8E3D8)" : "var(--bb-sheet, #fff)";
       if (!cube) { drag = null; stats.hover = null; cv.style.cursor = ""; }
       draw();
     },
@@ -404,6 +452,7 @@ export function viewCube(canvas: HTMLCanvasElement, host: CubeHost): ViewCube {
       const wp: V3 = [d[0] * RING_R, d[1] * RING_R, RING_Z];
       return toClient([cx + dot(wp, right) * r, cy - dot(wp, up) * r]);
     },
+    destroy() { box.remove(); },
     hitAt(x, y) {
       const r = cv.getBoundingClientRect();
       return hitLocal([x - r.left, y - r.top]);
