@@ -4604,10 +4604,16 @@ export function glViewport(base: string | MeshSource, token = "", resume: Viewpo
       pendingBox = e;
       return;
     }
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    let dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX;
     drag.y = e.clientY;
-    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > clickPx) drag.moved = true;
+    const far = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0);
+    if (far > clickPx && !drag.moved) {
+      drag.moved = true;
+      // WEBNAV: a finger's drag starts past its tap distance (docs/spec/navigation.md "Touch screen"): the move that crosses it
+      // counts only for what is past it (the mouse keeps its rule: the whole crossing move)
+      if (drag.touch) dx = (e.clientX - drag.x0) * (1 - clickPx / far), dy = (e.clientY - drag.y0) * (1 - clickPx / far);
+    }
     if (!drag.moved || (dx === 0 && dy === 0)) return;
     turn = null; // the hand takes over from a view-cube turn
     endEase(); stopInertia(); // (WEBNAV: and from a zoom still easing: ended exactly)

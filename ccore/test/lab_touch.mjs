@@ -32,7 +32,7 @@ async function main() {
   try {
     const J = async (e) => JSON.parse(await ev(`JSON.stringify(${e})`));
     const B = (body) => ev(`(async () => { const b = await import('/src/bimble.ts'); ${body} })()`);
-    await waitFor("the model", 20000, () => B("return b.state.value.file === 'frame.bimble';"));
+    await waitFor("the model", 20000, () => B("return b.state.value.file === 'frame.json';"));
     const T = (type, pts = []) => L.S("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })) });
     const cam = () => J("window.__bbGl.camera");
     const nav = () => J("window.__bbGl.nav");
@@ -66,18 +66,21 @@ async function main() {
     await settle();
     let c1 = await cam();
     const dyaw = c0.yaw - c1.yaw;
-    check("one finger: a 120 px drag orbits (0.008 rad/px after the 10 px tap distance: 0.88 to 0.96 rad), no pointercancel",
-      dyaw > 0.85 && dyaw < 0.97 && (await ev("window.__bbGl.nav.touch ? window.__bbGl.nav.touch.cancels : 0")) === cancels0, `yaw by ${dyaw.toFixed(3)} rad`);
+    check("one finger: a 120 px drag orbits (0.008 rad/px after the 10 px tap distance: 0.88 rad), no pointercancel",
+      Math.abs(dyaw - 0.88) < 1e-6 && (await ev("window.__bbGl.nav.touch ? window.__bbGl.nav.touch.cancels : 0")) === cancels0, `yaw by ${dyaw.toFixed(3)} rad`);
     check(`one finger: the orbit's first frame: ${tOrbit.line}`, tOrbit.pageOk && tOrbit.presOk);
     check("the page did not move (scrollY 0, visualViewport scale 1)", still(await pageStill()), JSON.stringify(await pageStill()));
 
     // ---- a tap selects; a 12 px drag does not ----
     const cols = await B("return b.query('elements', { class: 'IfcColumn' }).map((e) => e.id);");
+    // (a phone: the selection's sheet covers the canvas from about 57 % of the screen down once an element is selected; a second
+    // tap there lands on the sheet, not on the model. The target is above it: docs/spec/navigation-touch-checklist.md)
+    const SHEET_TOP = 0.57 * 852;
     let target = null;
     for (const id of cols) {
       const bx = await J(`window.__bbGl.elementBox(${JSON.stringify(id)})`);
       const mid = bx && await toScreen(bx.min.map((v, k) => (v + bx.max[k]) / 2));
-      if (!mid || mid[0] < vp.left + 30 || mid[0] > vp.right - 170 || mid[1] < vp.top + 30 || mid[1] > vp.bottom - 30) continue;
+      if (!mid || mid[0] < vp.left + 30 || mid[0] > vp.right - 170 || mid[1] < vp.top + 30 || mid[1] > SHEET_TOP - 40) continue; // (above the selection's sheet)
       if ((await ev(`window.__bbGl.pickAt(${mid[0]}, ${mid[1]})`)) === id) { target = { id, at: mid, box: bx }; break; }
     }
     if (!target) { // (turn back to the first view to find one)
@@ -112,7 +115,7 @@ async function main() {
       const cf = await cam(), nf = await nav();
       const r = 0.5 * Math.hypot(...target.box.max.map((v, k) => v - target.box.min[k]));
       check("a double tap fits the tapped element (the camera's distance from its size: within 10 x its radius)", nf.fits === fits0 + 1 && cf.distance < 10 * r && cf.distance > r,
-        `fits ${fits0} -> ${nf.fits}, distance ${cf.distance.toFixed(0)} mm, element radius ${r.toFixed(0)} mm`);
+        `fits ${fits0} -> ${nf.fits}, distance ${cf.distance.toFixed(0)} mm, element radius ${r.toFixed(0)} mm, touch ${JSON.stringify(nf.touch)}`);
       await ev("document.querySelector('[data-bb=\"view-fit\"]') && document.querySelector('[data-bb=\"view-fit\"]').click()");
       await settle(300);
     }
@@ -141,6 +144,7 @@ async function main() {
       const mid = [C[0], C[1] + 40], h0 = 60;
       c0 = await cam();
       await ev(watchSource({ kind: "pointerdown", page: `window.__bbGl.camera.distance !== ${c0.distance} && window.__bbGl.frames > ${await frames()}` }));
+      await ev("window.__bbTouchIds = []; document.getElementById('bimble').addEventListener('pointerdown', (e) => window.__bbTouchIds.push(e.pointerId), true); 1");
       await T("touchStart", [[mid[0] - h0, mid[1], 1]]);
       await T("touchStart", [[mid[0] - h0, mid[1], 1], [mid[0] + h0, mid[1], 2]]);
       n0 = await nav();
@@ -168,10 +172,13 @@ async function main() {
       check("two fingers: a pan by (40, 24) px moves the grabbed point with the fingers (2 px)", Math.max(...pd) <= 2, `off by ${pd.map((v) => v.toFixed(2)).join(" ")}`);
       // ---- a finger lifted: no jump ----
       const cl = await cam(), at2 = [mid[0] + h1 + 40, mid[1] + 24];
-      await T("touchMove", [[at2[0], at2[1], 2]]); // (finger 1 left out: lifted)
+      // (finger 1 lifted: CDP keeps a touch point that a touchMove does not list, so the page gets that finger's pointerup
+      // directly, with its real pointer id; CDP's point 1 then stays where it was and the page ignores it)
+      await ev(`(() => { const c = document.getElementById('bimble'), id = window.__bbTouchIds[0]; c.dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: 'touch', clientX: ${mid[0] - h1 + 40}, clientY: ${mid[1] + 24}, bubbles: true })); })()`);
+      await T("touchMove", [[mid[0] - h1 + 40, mid[1] + 24, 1], [at2[0], at2[1], 2]]);
       await sleep(50);
       const c3 = await cam();
-      await T("touchMove", [[at2[0] + 1, at2[1], 2]]);
+      await T("touchMove", [[mid[0] - h1 + 40, mid[1] + 24, 1], [at2[0] + 1, at2[1], 2]]);
       await sleep(50);
       const c4 = await cam(), nt = await nav();
       check("a finger lifted mid-gesture: the view does not jump (the same camera; the next 1 px move orbits 0.008 rad)",
@@ -196,8 +203,8 @@ async function main() {
       await T("touchEnd");
       await sleep(200);
       const ca = await cam();
-      check("a touchcancel mid-gesture: no finger, no gesture, nothing selected; the next drag orbits as usual (60 px past the tap distance: 0.40 to 0.48 rad)",
-        nt.mode === "none" && nt.pointers === 0 && s.length === 0 && Math.abs(cb.yaw - ca.yaw) > 0.4 && Math.abs(cb.yaw - ca.yaw) < 0.48,
+      check("a touchcancel mid-gesture: no finger, no gesture, nothing selected; the next drag orbits as usual (60 px, the 10 px tap distance taken off: 0.40 rad)",
+        nt.mode === "none" && nt.pointers === 0 && s.length === 0 && Math.abs(Math.abs(cb.yaw - ca.yaw) - 0.4) < 1e-6,
         `mode ${nt.mode}, pointers ${nt.pointers}, cancels ${nt.cancels}, yaw by ${(cb.yaw - ca.yaw).toFixed(3)}`);
     }
 
