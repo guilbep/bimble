@@ -12,18 +12,24 @@
 #include "render.h"
 #include "render_int.h"
 
-/* SPIR-V, compiled by glslc at build time (native/build.sh), embedded. */
+/* SPIR-V, compiled by glslc (native/build.sh shaders, committed), embedded; on macOS also its MSL (MACAPP: SDL_shadercross). */
 static const uint32_t SPV_FACE_WORLD[] =
 #include "face_world.vert.h"
     ;
 static const uint32_t SPV_FACE_INST[] =
 #include "face_inst.vert.h"
     ;
+static const uint32_t SPV_FACE_INST_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.h"
+    ;
 static const uint32_t SPV_EDGE_WORLD[] =
 #include "edge_world.vert.h"
     ;
 static const uint32_t SPV_EDGE_INST[] =
 #include "edge_inst.vert.h"
+    ;
+static const uint32_t SPV_EDGE_INST_BA[] = /* WINAPP: the indices from attributes */
+#include "edge_inst_ba.vert.h"
     ;
 static const uint32_t SPV_FACE_ID_FRAG[] =
 #include "face_id.frag.h"
@@ -40,6 +46,85 @@ static const uint32_t SPV_SCREEN[] =
 static const uint32_t SPV_SCREEN_EDGES[] =
 #include "screen_edges.frag.h"
     ;
+static const uint32_t SPV_SCREEN_EDGES_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "screen_edges_ids.frag.h"
+    ;
+#ifdef __APPLE__
+static const char MSL_FACE_WORLD[] =
+#include "face_world.vert.msl.h"
+    ;
+static const char MSL_FACE_INST[] =
+#include "face_inst.vert.msl.h"
+    ;
+static const char MSL_FACE_INST_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.msl.h"
+    ;
+static const char MSL_EDGE_WORLD[] =
+#include "edge_world.vert.msl.h"
+    ;
+static const char MSL_EDGE_INST[] =
+#include "edge_inst.vert.msl.h"
+    ;
+static const char MSL_EDGE_INST_BA[] = /* WINAPP: the indices from attributes */
+#include "edge_inst_ba.vert.msl.h"
+    ;
+static const char MSL_FACE_ID_FRAG[] =
+#include "face_id.frag.msl.h"
+    ;
+static const char MSL_CULL[] =
+#include "cull.comp.msl.h"
+    ;
+static const char MSL_RESET[] =
+#include "reset.comp.msl.h"
+    ;
+static const char MSL_SCREEN[] =
+#include "screen.vert.msl.h"
+    ;
+static const char MSL_SCREEN_EDGES[] =
+#include "screen_edges.frag.msl.h"
+    ;
+static const char MSL_SCREEN_EDGES_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "screen_edges_ids.frag.msl.h"
+    ;
+#endif
+#ifdef _WIN32 /* WINAPP (ADR 0089): the DXIL of the same SPIR-V, for Direct3D 12 (render_int.h NV_SHADER) */
+static const unsigned char DXIL_FACE_WORLD[] =
+#include "face_world.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST[] =
+#include "face_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.dxil.h"
+    ;
+static const unsigned char DXIL_EDGE_WORLD[] =
+#include "edge_world.vert.dxil.h"
+    ;
+static const unsigned char DXIL_EDGE_INST[] =
+#include "edge_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_EDGE_INST_BA[] = /* WINAPP: the indices from attributes */
+#include "edge_inst_ba.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_ID_FRAG[] =
+#include "face_id.frag.dxil.h"
+    ;
+static const unsigned char DXIL_CULL[] =
+#include "cull.comp.dxil.h"
+    ;
+static const unsigned char DXIL_RESET[] =
+#include "reset.comp.dxil.h"
+    ;
+static const unsigned char DXIL_SCREEN[] =
+#include "screen.vert.dxil.h"
+    ;
+static const unsigned char DXIL_SCREEN_EDGES[] =
+#include "screen_edges.frag.dxil.h"
+    ;
+static const unsigned char DXIL_SCREEN_EDGES_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "screen_edges_ids.frag.dxil.h"
+    ;
+#endif
 
 const char *const NV_EDGES_NAME[3] = {"none", "lines", "screen"};
 static const float EDGE_SRGB[3] = {26 / 255.f, 26 / 255.f, 28 / 255.f};
@@ -149,11 +234,9 @@ void nv_cam_fit_box(nv_camera *c, const double lo[3], const double hi[3]) {
 }
 
 /* ---- GPU objects ---- */
-static SDL_GPUShader *shader(SDL_GPUDevice *dev, const uint32_t *code, size_t bytes, SDL_GPUShaderStage st, uint32_t samplers,
-                             uint32_t storage, uint32_t uniforms) {
-    SDL_GPUShaderCreateInfo ci = {.code_size = bytes, .code = (const Uint8 *)code, .entrypoint = "main",
-                                  .format = SDL_GPU_SHADERFORMAT_SPIRV, .stage = st, .num_samplers = samplers,
-                                  .num_storage_buffers = storage, .num_uniform_buffers = uniforms};
+static SDL_GPUShader *shader(SDL_GPUDevice *dev, nv_shader_code c, SDL_GPUShaderStage st, uint32_t samplers, uint32_t storage, uint32_t uniforms) {
+    SDL_GPUShaderCreateInfo ci = {.stage = st, .num_samplers = samplers, .num_storage_buffers = storage, .num_uniform_buffers = uniforms};
+    ci.format = nv_shader_pick(dev, c, &ci.code, &ci.code_size, &ci.entrypoint);
     return SDL_CreateGPUShader(dev, &ci);
 }
 
@@ -168,11 +251,15 @@ static SDL_GPUGraphicsPipeline *pipeline(R *r, SDL_GPUShader *vs, SDL_GPUShader 
         {.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM},
         {.format = SDL_GPU_TEXTUREFORMAT_R32_UINT},
     };
+    /* WINAPP: base_attr: an instanced pipeline also reads the copy from the Visible list bound at slot 1, per instance */
+    int ba = r->base_attr && !world && depth;
+    SDL_GPUVertexBufferDescription vbs[2] = {vb, {.slot = 1, .pitch = 4, .input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE}};
+    if (ba) va[1] = (SDL_GPUVertexAttribute){.location = 1, .buffer_slot = 1, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
     SDL_GPUGraphicsPipelineCreateInfo ci = {
         .vertex_shader = vs,
         .fragment_shader = fs,
-        .vertex_input_state = {.vertex_buffer_descriptions = &vb, .num_vertex_buffers = depth ? 1 : 0,
-                               .vertex_attributes = va, .num_vertex_attributes = depth ? (world ? 2 : 1) : 0},
+        .vertex_input_state = {.vertex_buffer_descriptions = vbs, .num_vertex_buffers = depth ? (ba ? 2 : 1) : 0,
+                               .vertex_attributes = va, .num_vertex_attributes = depth ? (world || ba ? 2 : 1) : 0},
         .primitive_type = lines ? SDL_GPU_PRIMITIVETYPE_LINELIST : SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
         .rasterizer_state = {.fill_mode = SDL_GPU_FILLMODE_FILL, .cull_mode = SDL_GPU_CULLMODE_NONE,
                              .front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE,
@@ -234,6 +321,7 @@ static int targets(R *r, uint32_t w, uint32_t h) {
                                    .width = w, .height = h, .layer_count_or_depth = 1, .num_levels = 1};
     r->color = SDL_CreateGPUTexture(r->dev, &ci);
     ci.format = SDL_GPU_TEXTUREFORMAT_R32_UINT;
+    if (r->ids_storage) ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
     r->ids = SDL_CreateGPUTexture(r->dev, &ci);
     ci.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     ci.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -246,13 +334,18 @@ static int targets(R *r, uint32_t w, uint32_t h) {
 
 static int make_pipelines(R *r) {
     SDL_GPUDevice *d = r->dev;
-    SDL_GPUShader *fw = shader(d, SPV_FACE_WORLD, sizeof SPV_FACE_WORLD, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-    SDL_GPUShader *fi = shader(d, SPV_FACE_INST, sizeof SPV_FACE_INST, SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *ew = shader(d, SPV_EDGE_WORLD, sizeof SPV_EDGE_WORLD, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-    SDL_GPUShader *ei = shader(d, SPV_EDGE_INST, sizeof SPV_EDGE_INST, SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *ff = shader(d, SPV_FACE_ID_FRAG, sizeof SPV_FACE_ID_FRAG, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
-    SDL_GPUShader *sv = shader(d, SPV_SCREEN, sizeof SPV_SCREEN, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0);
-    SDL_GPUShader *sf = shader(d, SPV_SCREEN_EDGES, sizeof SPV_SCREEN_EDGES, SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1);
+    SDL_GPUShader *fw = shader(d, NV_SHADER(FACE_WORLD), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+    SDL_GPUShader *fi = shader(d, r->base_attr ? NV_SHADER(FACE_INST_BA) : NV_SHADER(FACE_INST), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *ew = shader(d, NV_SHADER(EDGE_WORLD), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+    SDL_GPUShader *ei = shader(d, r->base_attr ? NV_SHADER(EDGE_INST_BA) : NV_SHADER(EDGE_INST), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *ff = shader(d, NV_SHADER(FACE_ID_FRAG), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
+    SDL_GPUShader *sv = shader(d, NV_SHADER(SCREEN), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0);
+    SDL_GPUShader *sf = NULL;
+    if (r->ids_storage) { /* WINAPP: depth sampled, the ids a read-only storage texture */
+        SDL_GPUShaderCreateInfo ci = {.stage = SDL_GPU_SHADERSTAGE_FRAGMENT, .num_samplers = 1, .num_storage_textures = 1, .num_uniform_buffers = 1};
+        ci.format = nv_shader_pick(d, NV_SHADER(SCREEN_EDGES_IDS), &ci.code, &ci.code_size, &ci.entrypoint);
+        sf = SDL_CreateGPUShader(d, &ci);
+    } else sf = shader(d, NV_SHADER(SCREEN_EDGES), SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1);
     r->face_w = pipeline(r, fw, ff, 1, 0, 1, 1);
     r->face_i = pipeline(r, fi, ff, 0, 0, 1, 1);
     r->edge_w = pipeline(r, ew, ff, 1, 1, 1, 1);
@@ -260,14 +353,13 @@ static int make_pipelines(R *r) {
     r->screen = pipeline(r, sv, sf, 0, 0, 0, 0);
     SDL_GPUShader *all[] = {fw, fi, ew, ei, ff, sv, sf};
     for (size_t k = 0; k < 7; k++) if (all[k]) SDL_ReleaseGPUShader(d, all[k]);
-    SDL_GPUComputePipelineCreateInfo cc = {.code_size = sizeof SPV_CULL, .code = (const Uint8 *)SPV_CULL, .entrypoint = "main",
-                                           .format = SDL_GPU_SHADERFORMAT_SPIRV, .num_readonly_storage_buffers = 2,
-                                           .num_readwrite_storage_buffers = 4, .num_uniform_buffers = 1,
+    SDL_GPUComputePipelineCreateInfo cc = {.num_readonly_storage_buffers = 2, .num_readwrite_storage_buffers = 4, .num_uniform_buffers = 1,
                                            .threadcount_x = 64, .threadcount_y = 1, .threadcount_z = 1};
+    cc.format = nv_shader_pick(d, NV_SHADER(CULL), &cc.code, &cc.code_size, &cc.entrypoint);
     r->cull = SDL_CreateGPUComputePipeline(d, &cc);
-    SDL_GPUComputePipelineCreateInfo rc = {.code_size = sizeof SPV_RESET, .code = (const Uint8 *)SPV_RESET, .entrypoint = "main",
-                                           .format = SDL_GPU_SHADERFORMAT_SPIRV, .num_readwrite_storage_buffers = 3,
-                                           .num_uniform_buffers = 1, .threadcount_x = 64, .threadcount_y = 1, .threadcount_z = 1};
+    SDL_GPUComputePipelineCreateInfo rc = {.num_readwrite_storage_buffers = 3, .num_uniform_buffers = 1, .threadcount_x = 64,
+                                           .threadcount_y = 1, .threadcount_z = 1};
+    rc.format = nv_shader_pick(d, NV_SHADER(RESET), &rc.code, &rc.code_size, &rc.entrypoint);
     r->reset = SDL_CreateGPUComputePipeline(d, &rc);
     SDL_GPUSamplerCreateInfo si = {.min_filter = SDL_GPU_FILTER_NEAREST, .mag_filter = SDL_GPU_FILTER_NEAREST,
                                    .mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST,
@@ -284,6 +376,23 @@ static int make_pipelines(R *r) {
 #define USE_CR SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
 #define USE_CW SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
 #define USE_IND SDL_GPU_BUFFERUSAGE_INDIRECT
+
+int nv_iota(R *r, uint32_t need) {
+    if (r->iota && r->iota_cap >= need) return 0;
+    uint32_t c = 1u << 16;
+    while (c < need && c < (1u << 28)) c <<= 1;
+    if (c < need) return -1;
+    uint32_t *v = malloc((size_t)c * 4);
+    if (!v) return -1;
+    for (uint32_t i = 0; i < c; i++) v[i] = i;
+    uint64_t acc = 0;
+    SDL_GPUBuffer *b = buffer(r->dev, USE_V, v, (size_t)c * 4, &acc);
+    free(v);
+    if (!b) return -1;
+    if (r->iota) SDL_ReleaseGPUBuffer(r->dev, r->iota), r->gpu_bytes -= (uint64_t)r->iota_cap * 4;
+    r->iota = b, r->iota_cap = c, r->gpu_bytes += acc;
+    return 0;
+}
 
 static void part_release(SDL_GPUDevice *d, P *p) {
     SDL_GPUBuffer *bufs[] = {p->wv, p->wi, p->we, p->sv, p->si, p->se, p->plc, p->visible, p->items, p->hidden,
@@ -316,7 +425,7 @@ nv_part *nv_part_upload(SDL_GPUDevice *dev, nv_scene *sc, char *err, size_t errn
     B(si, USE_I, s->si.p, s->si.n * 4);
     B(se, USE_V, s->se.p, s->se.n * 12);
     B(plc, USE_S, s->plc.p, s->plc.n * sizeof(nv_plc));
-    B(visible, USE_S | USE_CW, NULL, s->plc.n * 4);
+    B(visible, USE_S | USE_CW | USE_V, NULL, s->plc.n * 4); /* WINAPP: also a vertex buffer (base_attr) */
     { /* the draw commands: one per merged element, then one per shape; the cull sets the counts */
         SDL_GPUIndexedIndirectDrawCommand *fc = calloc(p->ncmd + 1, sizeof *fc);
         SDL_GPUIndirectDrawCommand *ec = calloc(p->ncmd + 1, sizeof *ec);
@@ -666,8 +775,8 @@ void nv_render_record(R *r, SDL_GPUCommandBuffer *cmd, const nv_camera *cam, int
                 SDL_GPUBuffer *st3[3] = {r->colour, p->plc, p->visible};
                 SDL_BindGPUGraphicsPipeline(rp, edges ? r->edge_i : r->face_i);
                 SDL_BindGPUVertexStorageBuffers(rp, 0, st3, 3);
-                SDL_GPUBufferBinding sb = {.buffer = edges ? p->se : p->sv, .offset = 0};
-                SDL_BindGPUVertexBuffers(rp, 0, &sb, 1);
+                SDL_GPUBufferBinding sb[2] = {{.buffer = edges ? p->se : p->sv, .offset = 0}, {.buffer = p->visible, .offset = 0}};
+                SDL_BindGPUVertexBuffers(rp, 0, sb, r->base_attr ? 2 : 1); /* WINAPP: the copies per instance */
                 if (edges) SDL_DrawGPUPrimitivesIndirect(rp, p->ecmd, p->nw * (Uint32)sizeof(SDL_GPUIndirectDrawCommand), p->nshape);
                 else {
                     SDL_GPUBufferBinding ib = {.buffer = p->si, .offset = 0};
@@ -704,7 +813,8 @@ void nv_render_record(R *r, SDL_GPUCommandBuffer *cmd, const nv_camera *cam, int
         SDL_GPURenderPass *sp = SDL_BeginGPURenderPass(cmd, &c2, 1, NULL);
         SDL_BindGPUGraphicsPipeline(sp, r->screen);
         SDL_GPUTextureSamplerBinding tb[2] = {{.texture = r->ids, .sampler = r->nearest}, {.texture = r->depth, .sampler = r->nearest}};
-        SDL_BindGPUFragmentSamplers(sp, 0, tb, 2);
+        if (r->ids_storage) SDL_BindGPUFragmentSamplers(sp, 0, tb + 1, 1), SDL_BindGPUFragmentStorageTextures(sp, 0, &r->ids, 1); /* WINAPP */
+        else SDL_BindGPUFragmentSamplers(sp, 0, tb, 2);
         float eu[8] = {EDGE_SRGB[0], EDGE_SRGB[1], EDGE_SRGB[2], 1, r->crease, 0, 0, 0};
         SDL_PushGPUFragmentUniformData(cmd, 0, eu, sizeof eu);
         SDL_DrawGPUPrimitives(sp, 3, 1, 0, 0);
@@ -742,6 +852,31 @@ void nv_render_record(R *r, SDL_GPUCommandBuffer *cmd, const nv_camera *cam, int
     }
 }
 
+/* NUI4: a pick from the id target as the last 3D frame left it (the camera unchanged): one pixel copied in the frame's
+ * command buffer, no 3D frame drawn again (a pick was a full-detail frame: 100-265 ms on the owner's project). 1 recorded. */
+static SDL_GPUTransferBuffer *qpick_tb;
+static SDL_GPUDevice *qpick_dev;
+int nv_render_pick_now(R *r, SDL_GPUCommandBuffer *cmd, int x, int y) {
+    if (!r->ids || x < 0 || y < 0 || (uint32_t)x >= r->W || (uint32_t)y >= r->H) return 0;
+    if (!qpick_tb) {
+        SDL_GPUTransferBufferCreateInfo ci = {.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = 16};
+        qpick_tb = SDL_CreateGPUTransferBuffer(r->dev, &ci), qpick_dev = r->dev;
+        if (!qpick_tb) return 0;
+    }
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src = {.texture = r->ids, .x = (Uint32)x, .y = (Uint32)y, .w = 1, .h = 1, .d = 1};
+    SDL_GPUTextureTransferInfo dst = {.transfer_buffer = qpick_tb, .offset = 0};
+    SDL_DownloadFromGPUTexture(cp, &src, &dst);
+    SDL_EndGPUCopyPass(cp);
+    return 1;
+}
+uint32_t nv_render_pick_read(R *r) { /* after that frame's fence */
+    if (!qpick_tb) return 0;
+    uint32_t *m = SDL_MapGPUTransferBuffer(r->dev, qpick_tb, false), v = m ? m[0] : 0;
+    if (m) SDL_UnmapGPUTransferBuffer(r->dev, qpick_tb);
+    return v;
+}
+
 void nv_render_collect(R *r, uint32_t *picked) {
     if (picked) *picked = 0;
     r->tris = 0;
@@ -768,13 +903,23 @@ void nv_render_collect(R *r, uint32_t *picked) {
 SDL_GPUDevice *nv_gpu_device(const char **name, const char **driver) {
     SDL_PropertiesID p = SDL_CreateProperties();
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+#ifdef __APPLE__
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true); /* MACAPP: Metal takes the committed MSL */
+#endif
+#ifdef _WIN32
+    /* WINAPP (ADR 0089): Direct3D 12 takes the committed DXIL; SDL tries Direct3D 12 before Vulkan (SDL_GPU_DRIVER=vulkan:
+     * the SPIR-V on a Vulkan driver instead) */
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
+#endif
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, true);
     SDL_GPUDevice *dev = SDL_CreateGPUDeviceWithProperties(p);
     SDL_DestroyProperties(p);
     if (!dev) return NULL;
     SDL_PropertiesID dp = SDL_GetGPUDeviceProperties(dev);
     if (name) *name = SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_NAME_STRING, "?");
-    if (driver) *driver = SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "?");
+    if (driver) *driver = SDL_GetStringProperty(dp, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, NULL);
+    if (driver && !*driver) *driver = SDL_GetGPUDeviceDriver(dev); /* WINAPP: Direct3D 12 gives no driver info: "direct3d12" */
+    if (driver && !*driver) *driver = "?";
     return dev;
 }
 
@@ -782,6 +927,14 @@ nv_render *nv_render_new(SDL_GPUDevice *dev, const nv_render_opts *o, char *err,
     R *r = calloc(1, sizeof *r);
     if (!r) { snprintf(err, errn, "out of memory"); return NULL; }
     r->dev = dev;
+    /* WINAPP: Direct3D 12 cannot sample R32_UINT (SDL refuses the usage): the ids are read as a storage texture there */
+    r->ids_storage = !SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R32_UINT, SDL_GPU_TEXTURETYPE_2D,
+                                                   SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) ||
+                     (getenv("BIMBLE_IDS_STORAGE") && !strcmp(getenv("BIMBLE_IDS_STORAGE"), "1")); /* that path on any device (tests) */
+    /* WINAPP: Direct3D 12's SV_InstanceID and SV_VertexID leave out a draw's first instance and vertex offset (SDL's
+     * documentation: not portable): there the instanced and proxy shaders take them from attributes; BIMBLE_BASE_ATTR=1
+     * takes that path on any device (tests) */
+    r->base_attr = !strcmp(SDL_GetGPUDeviceDriver(dev), "direct3d12") || (getenv("BIMBLE_BASE_ATTR") && !strcmp(getenv("BIMBLE_BASE_ATTR"), "1"));
     r->edges = o->edges, r->hlod = o->hlod;
     r->cut_px = o->cut_px, r->hlod_px = o->hlod_px > 0 ? o->hlod_px : 1;
     r->crease = o->crease > 0 ? o->crease : 0.0005f; /* a crease where 1/depth bends more than this share a pixel */
@@ -800,11 +953,13 @@ void nv_render_free(R *r) {
     if (!r) return;
     SDL_GPUDevice *d = r->dev;
     SDL_WaitForGPUIdle(d);
+    if (qpick_tb && qpick_dev == d) SDL_ReleaseGPUTransferBuffer(d, qpick_tb), qpick_tb = NULL;
     nv_tiles_release(r);
     for (uint32_t k = 0; k < r->nparts; k++) part_release(d, r->parts[k]);
     free(r->parts);
     if (r->colour) SDL_ReleaseGPUBuffer(d, r->colour);
     if (r->color) SDL_ReleaseGPUTexture(d, r->color), SDL_ReleaseGPUTexture(d, r->ids), SDL_ReleaseGPUTexture(d, r->depth);
+    if (r->iota) SDL_ReleaseGPUBuffer(d, r->iota), r->iota = NULL; /* WINAPP */
     SDL_GPUGraphicsPipeline *gp[] = {r->face_w, r->face_i, r->edge_w, r->edge_i, r->screen};
     for (size_t k = 0; k < 5; k++) if (gp[k]) SDL_ReleaseGPUGraphicsPipeline(d, gp[k]);
     if (r->cull) SDL_ReleaseGPUComputePipeline(d, r->cull);

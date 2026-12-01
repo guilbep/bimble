@@ -33,11 +33,17 @@
 static const uint32_t SPV_PROXY[] =
 #include "face_proxy.vert.h"
     ;
+static const uint32_t SPV_PROXY_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_ba.vert.h"
+    ;
 static const uint32_t SPV_FACE_WORLD2[] =
 #include "face_world.vert.h"
     ;
 static const uint32_t SPV_FACE_INST2[] =
 #include "face_inst.vert.h"
+    ;
+static const uint32_t SPV_FACE_INST2_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.h"
     ;
 static const uint32_t SPV_FACE_ID_FRAG2[] =
 #include "face_id.frag.h"
@@ -48,8 +54,14 @@ static const uint32_t SPV_FACE_WORLD_C[] =
 static const uint32_t SPV_FACE_INST_C[] =
 #include "face_inst_clip.vert.h"
     ;
+static const uint32_t SPV_FACE_INST_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_clip_ba.vert.h"
+    ;
 static const uint32_t SPV_PROXY_C[] =
 #include "face_proxy_clip.vert.h"
+    ;
+static const uint32_t SPV_PROXY_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_clip_ba.vert.h"
     ;
 static const uint32_t SPV_FACE_ND[] =
 #include "face_id_nodiscard.frag.h"
@@ -69,9 +81,130 @@ static const uint32_t SPV_TTEST[] =
 static const uint32_t SPV_SEEN[] =
 #include "seen.comp.h"
     ;
+static const uint32_t SPV_SEEN_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "seen_ids.comp.h"
+    ;
 static const uint32_t SPV_GATE[] =
 #include "gate.comp.h"
     ;
+#ifdef __APPLE__ /* MACAPP: the MSL of the same SPIR-V (render_int.h NV_SHADER) */
+static const char MSL_PROXY[] =
+#include "face_proxy.vert.msl.h"
+    ;
+static const char MSL_PROXY_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_ba.vert.msl.h"
+    ;
+static const char MSL_FACE_WORLD2[] =
+#include "face_world.vert.msl.h"
+    ;
+static const char MSL_FACE_INST2[] =
+#include "face_inst.vert.msl.h"
+    ;
+static const char MSL_FACE_INST2_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.msl.h"
+    ;
+static const char MSL_FACE_ID_FRAG2[] =
+#include "face_id.frag.msl.h"
+    ;
+static const char MSL_FACE_WORLD_C[] =
+#include "face_world_clip.vert.msl.h"
+    ;
+static const char MSL_FACE_INST_C[] =
+#include "face_inst_clip.vert.msl.h"
+    ;
+static const char MSL_FACE_INST_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_clip_ba.vert.msl.h"
+    ;
+static const char MSL_PROXY_C[] =
+#include "face_proxy_clip.vert.msl.h"
+    ;
+static const char MSL_PROXY_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_clip_ba.vert.msl.h"
+    ;
+static const char MSL_FACE_ND[] =
+#include "face_id_nodiscard.frag.msl.h"
+    ;
+static const char MSL_HIZ0[] =
+#include "hiz0.comp.msl.h"
+    ;
+static const char MSL_HIZN[] =
+#include "hizn.comp.msl.h"
+    ;
+static const char MSL_HIZN2[] =
+#include "hizn2.comp.msl.h"
+    ;
+static const char MSL_TTEST[] =
+#include "ttest.comp.msl.h"
+    ;
+static const char MSL_SEEN[] =
+#include "seen.comp.msl.h"
+    ;
+static const char MSL_SEEN_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "seen_ids.comp.msl.h"
+    ;
+static const char MSL_GATE[] =
+#include "gate.comp.msl.h"
+    ;
+#endif
+#ifdef _WIN32 /* WINAPP (ADR 0089): the DXIL of the same SPIR-V, for Direct3D 12 (render_int.h NV_SHADER) */
+static const unsigned char DXIL_PROXY[] =
+#include "face_proxy.vert.dxil.h"
+    ;
+static const unsigned char DXIL_PROXY_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_ba.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_WORLD2[] =
+#include "face_world.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST2[] =
+#include "face_inst.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST2_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_ba.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_ID_FRAG2[] =
+#include "face_id.frag.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_WORLD_C[] =
+#include "face_world_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST_C[] =
+#include "face_inst_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_INST_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_inst_clip_ba.vert.dxil.h"
+    ;
+static const unsigned char DXIL_PROXY_C[] =
+#include "face_proxy_clip.vert.dxil.h"
+    ;
+static const unsigned char DXIL_PROXY_C_BA[] = /* WINAPP: the indices from attributes */
+#include "face_proxy_clip_ba.vert.dxil.h"
+    ;
+static const unsigned char DXIL_FACE_ND[] =
+#include "face_id_nodiscard.frag.dxil.h"
+    ;
+static const unsigned char DXIL_HIZ0[] =
+#include "hiz0.comp.dxil.h"
+    ;
+static const unsigned char DXIL_HIZN[] =
+#include "hizn.comp.dxil.h"
+    ;
+static const unsigned char DXIL_HIZN2[] =
+#include "hizn2.comp.dxil.h"
+    ;
+static const unsigned char DXIL_TTEST[] =
+#include "ttest.comp.dxil.h"
+    ;
+static const unsigned char DXIL_SEEN[] =
+#include "seen.comp.dxil.h"
+    ;
+static const unsigned char DXIL_SEEN_IDS[] = /* WINAPP: the ids as a storage texture */
+#include "seen_ids.comp.dxil.h"
+    ;
+static const unsigned char DXIL_GATE[] =
+#include "gate.comp.dxil.h"
+    ;
+#endif
 
 typedef struct nv_render R;
 static uint32_t *seen_cpu; /* per element: the last frame that showed it (seen.comp, read back) */
@@ -775,6 +908,7 @@ static struct Snap {
     int read_vis, seen_planned;
     uint64_t frame, tris1;
     uint32_t tiles1, ngates, nmap, cg, cm, nseen; /* nseen: the elements the frame's seen read-back holds */
+    uint32_t standins;
     uint32_t **tel, ntel, ctel; /* NUI3: per test, the element's cold field */
     uint64_t *gate_tris;
     uint32_t *gate_tiles;
@@ -822,10 +956,9 @@ void nv_render_tiles_squeeze(R *r) { r->tl.squeeze = 1, r->tl.noroom_frame = r->
 nv_tiles_opts nv_render_get_tiles_opts(const R *r) { return r->tl.o; }
 
 /* ---- pipelines ---- */
-static SDL_GPUShader *shader(SDL_GPUDevice *dev, const uint32_t *code, size_t bytes, SDL_GPUShaderStage st, uint32_t samplers, uint32_t storage,
-                             uint32_t uniforms) {
-    SDL_GPUShaderCreateInfo ci = {.code_size = bytes, .code = (const Uint8 *)code, .entrypoint = "main", .format = SDL_GPU_SHADERFORMAT_SPIRV,
-                                  .stage = st, .num_samplers = samplers, .num_storage_buffers = storage, .num_uniform_buffers = uniforms};
+static SDL_GPUShader *shader(SDL_GPUDevice *dev, nv_shader_code c, SDL_GPUShaderStage st, uint32_t samplers, uint32_t storage, uint32_t uniforms) {
+    SDL_GPUShaderCreateInfo ci = {.stage = st, .num_samplers = samplers, .num_storage_buffers = storage, .num_uniform_buffers = uniforms};
+    ci.format = nv_shader_pick(dev, c, &ci.code, &ci.code_size, &ci.entrypoint);
     return SDL_CreateGPUShader(dev, &ci);
 }
 static SDL_GPUGraphicsPipeline *gpipe(R *r, SDL_GPUShader *vs, SDL_GPUShader *fs, int pitch, int nattr, SDL_GPUCullMode cull) {
@@ -836,10 +969,23 @@ static SDL_GPUGraphicsPipeline *gpipe(R *r, SDL_GPUShader *vs, SDL_GPUShader *fs
         {.location = 1, .buffer_slot = 0, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 12},
     };
     SDL_GPUColorTargetDescription ct[2] = {{.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM}, {.format = SDL_GPU_TEXTUREFORMAT_R32_UINT}};
+    /* WINAPP: base_attr: the instanced pipeline reads its copy per instance at slot 1 (the instance list); the proxies their
+     * vertex and instance indices from the identity buffer (r->iota) at slots 0 (per vertex) and 1 (per instance) */
+    SDL_GPUVertexBufferDescription vbs[2] = {vb, {.slot = 1, .pitch = 4, .input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE}};
+    int nb = nattr ? 1 : 0;
+    if (r->base_attr && nattr == 1) {
+        va[1] = (SDL_GPUVertexAttribute){.location = 1, .buffer_slot = 1, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
+        nb = 2, nattr = 2;
+    } else if (r->base_attr && nattr == 0) {
+        vbs[0] = (SDL_GPUVertexBufferDescription){.slot = 0, .pitch = 4, .input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX};
+        va[0] = (SDL_GPUVertexAttribute){.location = 0, .buffer_slot = 0, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
+        va[1] = (SDL_GPUVertexAttribute){.location = 1, .buffer_slot = 1, .format = SDL_GPU_VERTEXELEMENTFORMAT_UINT, .offset = 0};
+        nb = 2, nattr = 2;
+    }
     SDL_GPUGraphicsPipelineCreateInfo ci = {
         .vertex_shader = vs,
         .fragment_shader = fs,
-        .vertex_input_state = {.vertex_buffer_descriptions = &vb, .num_vertex_buffers = nattr ? 1 : 0, .vertex_attributes = va, .num_vertex_attributes = (Uint32)nattr},
+        .vertex_input_state = {.vertex_buffer_descriptions = vbs, .num_vertex_buffers = (Uint32)nb, .vertex_attributes = va, .num_vertex_attributes = (Uint32)nattr},
         .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
         .rasterizer_state = {.fill_mode = SDL_GPU_FILLMODE_FILL, .cull_mode = cull, .front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE,
                              .enable_depth_bias = true, .depth_bias_constant_factor = -1.0f, .depth_bias_slope_factor = -1.5f},
@@ -848,29 +994,29 @@ static SDL_GPUGraphicsPipeline *gpipe(R *r, SDL_GPUShader *vs, SDL_GPUShader *fs
     };
     return SDL_CreateGPUGraphicsPipeline(r->dev, &ci);
 }
-static SDL_GPUComputePipeline *cpipe(R *r, const uint32_t *code, size_t bytes, int samplers, int ro_tex, int ro_buf, int rw_tex, int rw_buf, int tx, int ty) {
-    SDL_GPUComputePipelineCreateInfo ci = {.code_size = bytes, .code = (const Uint8 *)code, .entrypoint = "main", .format = SDL_GPU_SHADERFORMAT_SPIRV,
-                                           .num_samplers = (Uint32)samplers, .num_readonly_storage_textures = (Uint32)ro_tex,
+static SDL_GPUComputePipeline *cpipe(R *r, nv_shader_code c, int samplers, int ro_tex, int ro_buf, int rw_tex, int rw_buf, int tx, int ty) {
+    SDL_GPUComputePipelineCreateInfo ci = {.num_samplers = (Uint32)samplers, .num_readonly_storage_textures = (Uint32)ro_tex,
                                            .num_readonly_storage_buffers = (Uint32)ro_buf, .num_readwrite_storage_textures = (Uint32)rw_tex,
                                            .num_readwrite_storage_buffers = (Uint32)rw_buf, .num_uniform_buffers = 1,
                                            .threadcount_x = (Uint32)tx, .threadcount_y = (Uint32)ty, .threadcount_z = 1};
+    ci.format = nv_shader_pick(r->dev, c, &ci.code, &ci.code_size, &ci.entrypoint);
     return SDL_CreateGPUComputePipeline(r->dev, &ci);
 }
 
 void nv_tiles_init(R *r) {
     nv_tiles_r *T = &r->tl;
     SDL_GPUDevice *d = r->dev;
-    SDL_GPUShader *fw = shader(d, SPV_FACE_WORLD2, sizeof SPV_FACE_WORLD2, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-    SDL_GPUShader *fi = shader(d, SPV_FACE_INST2, sizeof SPV_FACE_INST2, SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *fp = shader(d, SPV_PROXY, sizeof SPV_PROXY, SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *ff = shader(d, SPV_FACE_ID_FRAG2, sizeof SPV_FACE_ID_FRAG2, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
+    SDL_GPUShader *fw = shader(d, NV_SHADER(FACE_WORLD2), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+    SDL_GPUShader *fi = shader(d, (r->base_attr ? NV_SHADER(FACE_INST2_BA) : NV_SHADER(FACE_INST2)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *fp = shader(d, (r->base_attr ? NV_SHADER(PROXY_BA) : NV_SHADER(PROXY)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *ff = shader(d, NV_SHADER(FACE_ID_FRAG2), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
     T->face_w_back = gpipe(r, fw, ff, 16, 2, SDL_GPU_CULLMODE_BACK);
     T->face_i_back = gpipe(r, fi, ff, 12, 1, SDL_GPU_CULLMODE_BACK);
     T->proxy = gpipe(r, fp, ff, 0, 0, SDL_GPU_CULLMODE_NONE);
-    SDL_GPUShader *cw = shader(d, SPV_FACE_WORLD_C, sizeof SPV_FACE_WORLD_C, SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
-    SDL_GPUShader *ci = shader(d, SPV_FACE_INST_C, sizeof SPV_FACE_INST_C, SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *cp2 = shader(d, SPV_PROXY_C, sizeof SPV_PROXY_C, SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
-    SDL_GPUShader *fn = shader(d, SPV_FACE_ND, sizeof SPV_FACE_ND, SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
+    SDL_GPUShader *cw = shader(d, NV_SHADER(FACE_WORLD_C), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+    SDL_GPUShader *ci = shader(d, (r->base_attr ? NV_SHADER(FACE_INST_C_BA) : NV_SHADER(FACE_INST_C)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *cp2 = shader(d, (r->base_attr ? NV_SHADER(PROXY_C_BA) : NV_SHADER(PROXY_C)), SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 1);
+    SDL_GPUShader *fn = shader(d, NV_SHADER(FACE_ND), SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 1);
     T->c_face_w = gpipe(r, cw, fn, 16, 2, SDL_GPU_CULLMODE_NONE), T->c_face_w_back = gpipe(r, cw, fn, 16, 2, SDL_GPU_CULLMODE_BACK);
     T->c_face_i = gpipe(r, ci, fn, 12, 1, SDL_GPU_CULLMODE_NONE), T->c_face_i_back = gpipe(r, ci, fn, 12, 1, SDL_GPU_CULLMODE_BACK);
     T->c_proxy = gpipe(r, cp2, fn, 0, 0, SDL_GPU_CULLMODE_NONE);
@@ -878,12 +1024,12 @@ void nv_tiles_init(R *r) {
         fprintf(stderr, "bimble: the clip-distance pipelines were refused (%s): the section box by discard\n", SDL_GetError());
     SDL_GPUShader *all[] = {fw, fi, fp, ff, cw, ci, cp2, fn};
     for (int k = 0; k < 8; k++) if (all[k]) SDL_ReleaseGPUShader(d, all[k]);
-    T->hiz0 = cpipe(r, SPV_HIZ0, sizeof SPV_HIZ0, 1, 0, 0, 1, 0, 8, 8);
-    T->hizn = cpipe(r, SPV_HIZN, sizeof SPV_HIZN, 0, 0, 0, 1, 0, 8, 8);
-    T->hizn2 = cpipe(r, SPV_HIZN2, sizeof SPV_HIZN2, 0, 0, 0, 1, 0, 8, 8);
-    T->test = cpipe(r, SPV_TTEST, sizeof SPV_TTEST, 1, 0, 1, 0, 2, 64, 1); /* NUI3: the pyramid by a sampler; the tests' answers */
-    T->gate = cpipe(r, SPV_GATE, sizeof SPV_GATE, 0, 0, 3, 0, 1, 64, 1);
-    T->seen = cpipe(r, SPV_SEEN, sizeof SPV_SEEN, 1, 0, 0, 0, 1, 8, 8);
+    T->hiz0 = cpipe(r, NV_SHADER(HIZ0), 1, 0, 0, 1, 0, 8, 8);
+    T->hizn = cpipe(r, NV_SHADER(HIZN), 0, 0, 0, 1, 0, 8, 8);
+    T->hizn2 = cpipe(r, NV_SHADER(HIZN2), 0, 0, 0, 1, 0, 8, 8);
+    T->test = cpipe(r, NV_SHADER(TTEST), 1, 0, 1, 0, 2, 64, 1); /* NUI3: the pyramid by a sampler; the tests' answers */
+    T->gate = cpipe(r, NV_SHADER(GATE), 0, 0, 3, 0, 1, 64, 1);
+    T->seen = r->ids_storage ? cpipe(r, NV_SHADER(SEEN_IDS), 0, 1, 0, 0, 1, 8, 8) : cpipe(r, NV_SHADER(SEEN), 1, 0, 0, 0, 1, 8, 8); /* WINAPP */
     if (!T->face_w_back || !T->face_i_back || !T->proxy || !T->hiz0 || !T->hizn || !T->test || !T->gate)
         fprintf(stderr, "bimble: a tile pipeline was refused (%s): tiles draw without it\n", SDL_GetError());
     T->o = (nv_tiles_opts){.occlusion = 1, .error_px = 1, .lod = 1};
@@ -972,7 +1118,7 @@ static struct {
     uint64_t *gate_tris;
     uint32_t *gate_tiles, cgates;
     uint64_t tris1;
-    uint32_t tiles1, tiles_cold;
+    uint32_t tiles1, tiles_cold, tiles_boxed, standins; /* NUI4: tiles_boxed, outside the section box; standins, ancestors drawn for tiles not loaded */
     uint32_t **tel, ctel; /* NUI3: per test, the element's cold field (NULL: a tile's test) */
     int oom;
 } F;
@@ -1183,6 +1329,8 @@ void nv_tiles_seen_step(uint32_t s) { seen_step = s < 1 ? 1 : s > 4 ? 4 : s; }
 static int tile_gate = 1; /* NUI3 occlusion_tiles: a loaded leaf hidden last frame tested by its box alone */
 void nv_tiles_tile_gate(int on) { tile_gate = on != 0; }
 static uint32_t CLN = 2; /* occlusion_group: elements a group (the A/B: 1, 2, 4, 8, 16, 32, 64) */
+static uint32_t gap_fill; /* NUI4 pass1_gap: triangles at most of an element joining the pass-1 run before it (0 off) */
+void nv_tiles_pass1_gap(uint32_t t) { gap_fill = t; }
 void nv_tiles_group_size(uint32_t n) { CLN = n < 1 ? 1 : n > 256 ? 256 : n; }
 static void emit_leaf_elems(nv_tiles_r *T, nv_gtile *g, uint64_t fr, const Cut *cut) {
     int back = T->o.cull_back && !T->o.reference, pgi = g->page;
@@ -1213,6 +1361,13 @@ static void emit_leaf_elems(nv_tiles_r *T, nv_gtile *g, uint64_t fr, const Cut *
                     if (pn) add_cmd(1, pgi, kind, pn, 1, g->off[B_I] + p0, (int32_t)g->off[B_V], 0, 0), F.tris1 += pn / 3;
                     p0 = e->first, pn = e->n;
                 }
+                continue;
+            }
+            if (gap_fill && pn && p0 + pn == e->first && e->n / 3 <= gap_fill) { /* NUI4 (pass1_gap): a small element right after a
+                                                                                    * run seen last frame joins it, untested: one
+                                                                                    * command fewer, never a loss (drawn) */
+                grec_add(cur_slot, g, i, i + 1, -1, 1, 0);
+                pn += e->n;
                 continue;
             }
             if (!gn) gate = new_gate(), gt = 0;
@@ -1406,14 +1561,34 @@ static int buf_room(R *r, SDL_GPUBuffer **b, uint32_t *cap, uint32_t need, SDL_G
     return 0;
 }
 
+/* NUI4 (section_cull, on): a tile wholly outside the section box is neither drawn (it was drawn and clipped away: the box
+ * cut nothing from the frame's cost) nor loaded; exact (an axis-aligned box against an axis-aligned box) */
+static int box_cull = 1;
+void nv_tiles_section_cull(int on) { box_cull = on != 0; }
+static int clip_out(const R *r, const float *b) {
+    if (r->clip_min[3] < 0.5f) return 0;
+    for (int q = 0; q < 3; q++)
+        if (b[q] > r->clip_max[q] || b[3 + q] < r->clip_min[q]) return 1;
+    return 0;
+}
+
 /* Before the render pass: the walk, the commands, their upload. Returns 1 when tiles draw this frame. */
 int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const double eye[3], const float pl[5][4], double kpx, int ortho, float cut_px) {
     nv_tiles_r *T = &r->tl;
-    F.ncmd = F.ninst = F.ntest = 0, F.ngates = 0, F.tris1 = 0, F.tiles1 = 0, F.tiles_cold = 0, F.oom = 0;
+    F.ncmd = F.ninst = F.ntest = 0, F.ngates = 0, F.tris1 = 0, F.tiles1 = 0, F.tiles_cold = 0, F.tiles_boxed = 0, F.standins = 0, F.oom = 0;
     for (int ps = 0; ps < 2; ps++)
         for (int q = 0; q < NPAGE; q++)
             for (int k = 0; k < NKIND; k++) bk[ps][q][k].n = 0;
     T->ntests = 0, T->read_vis = 0, T->read_vis_planned = 0, T->nmap = 0, T->seen_planned = 0;
+    if (r->base_attr) { /* WINAPP: the identity buffer covers every page's proxy vertices and table rows (instance = row << 3 | category) */
+        uint32_t need = 0;
+        for (int q = 0; q < npg; q++) {
+            uint32_t a = pg[q].cap[B_P] * 2, b = pg[q].cap[B_TT] * 8;
+            if (a > need) need = a;
+            if (b > need) need = b;
+        }
+        if (need) nv_iota(r, need);
+    }
     if (!T->nsets) return 0;
     int ref = T->o.reference, occl = T->o.occlusion && !ref && T->test && T->gate && T->hiz0 && T->hiz;
     cold_now = cold_on == 2 || (cold_on == 1 && !T->o.tri_budget); /* NUI3: moving frames (a budget) keep their small groups */
@@ -1453,6 +1628,7 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
         T->ms_walk += nv_now_ms() - tw;
         for (uint32_t k = 0; k < ts->nsel; k++) {
             uint32_t t = ts->sel[k];
+            if (box_cull && clip_out(r, &ts->sbox[6ull * t])) { F.tiles_boxed++; continue; } /* NUI4: wholly outside the section box */
             if (!ref) ts->used[t] = fr;
             nv_gtile *g = ts->g[t];
             uint32_t own = 0;
@@ -1506,6 +1682,7 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
                 a = x.parent;
                 if (ts->g[a] && ts->g[a]->kind == 2) break;
             }
+            F.standins++; /* NUI4: a tile shown by an ancestor (or not at all): the frame is not the complete one */
             if (a == CC_TILES_NONE || !ts->g[a]) continue;
             if (ts->standin_at[a] != fr + (ref ? 1ull << 62 : 0)) { /* its first use this frame: its own gate (or drawn at once) */
                 ts->standin_at[a] = fr + (ref ? 1ull << 62 : 0);
@@ -1579,7 +1756,7 @@ int nv_tiles_prepare(R *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const 
     if (buf_room(r, &T->cmd_a, &T->cap_cmd, bc + 20, IND | CR) || buf_room(r, &T->gidx, &T->cap_gates, bg + 4, CR) ||
         buf_room(r, &T->gates, &T->cap_tests, bga + 4, CR | CW) || buf_room(r, &T->tests, &T->cap_inst, bt + 48, CR)) return 0;
     static uint32_t cap_b, cap_vis, cap_in;
-    if (buf_room(r, &T->cmd_b, &cap_b, bc + 20, IND | CW) || buf_room(r, &T->inst, &cap_in, bi + 4, USE_S)) return 0;
+    if (buf_room(r, &T->cmd_b, &cap_b, bc + 20, IND | CW) || buf_room(r, &T->inst, &cap_in, bi + 4, USE_S | USE_V)) return 0;
     if (buf_room(r, &tres, &tres_cap, F.ntest * 4 + 4, CR | CW)) return 0; /* NUI3: the tests' answers */
     (void)cap_vis;
     uint32_t total = bc + bg + bga + bt + bi + 80;
@@ -1638,6 +1815,12 @@ void nv_tiles_draw(R *r, SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, int p
                     SDL_BindGPUGraphicsPipeline(rp, P_P);
                     SDL_GPUBuffer *st[3] = {r->colour, pp->b[B_P], pp->b[B_TT]};
                     SDL_BindGPUVertexStorageBuffers(rp, 0, st, 3);
+                    if (r->base_attr) { /* WINAPP: the vertex and instance indices from the identity buffer */
+                        uint32_t nv = pp->cap[B_P] * 2, nt = pp->cap[B_TT] * 8;
+                        if (nv_iota(r, nv > nt ? nv : nt) || !r->iota) continue; /* (a page made this frame: grown now) */
+                        SDL_GPUBufferBinding io[2] = {{.buffer = r->iota, .offset = 0}, {.buffer = r->iota, .offset = 0}};
+                        SDL_BindGPUVertexBuffers(rp, 0, io, 2);
+                    }
                 } else if (k == K_MERGED || k == K_MERGED_BACK) {
                     SDL_BindGPUGraphicsPipeline(rp, k == K_MERGED_BACK && P_WB ? P_WB : P_W);
                     SDL_GPUBuffer *st[1] = {r->colour};
@@ -1648,8 +1831,8 @@ void nv_tiles_draw(R *r, SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *rp, int p
                     SDL_BindGPUGraphicsPipeline(rp, k == K_SHAPES_BACK && P_IB ? P_IB : P_I);
                     SDL_GPUBuffer *st[3] = {r->colour, pp->b[B_PL], T->inst};
                     SDL_BindGPUVertexStorageBuffers(rp, 0, st, 3);
-                    SDL_GPUBufferBinding vb = {.buffer = pp->b[B_SV], .offset = 0};
-                    SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
+                    SDL_GPUBufferBinding vb[2] = {{.buffer = pp->b[B_SV], .offset = 0}, {.buffer = T->inst, .offset = 0}};
+                    SDL_BindGPUVertexBuffers(rp, 0, vb, r->base_attr ? 2 : 1); /* WINAPP: the copies per instance */
                 }
                 SDL_BindGPUIndexBuffer(rp, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
                 SDL_DrawGPUIndexedPrimitivesIndirect(rp, cb, b->at * (Uint32)sizeof(Cmd), b->n);
@@ -1760,7 +1943,8 @@ void nv_tiles_seen(R *r, SDL_GPUCommandBuffer *cmd) {
     SDL_GPUComputePass *p = SDL_BeginGPUComputePass(cmd, NULL, 0, &bw, 1);
     SDL_BindGPUComputePipeline(p, T->seen);
     SDL_GPUTextureSamplerBinding sb = {.texture = r->ids, .sampler = r->nearest};
-    SDL_BindGPUComputeSamplers(p, 0, &sb, 1);
+    if (r->ids_storage) SDL_BindGPUComputeStorageTextures(p, 0, &r->ids, 1); /* WINAPP: a read-only storage texture */
+    else SDL_BindGPUComputeSamplers(p, 0, &sb, 1);
     SDL_PushGPUComputeUniformData(cmd, 0, u, sizeof u);
     SDL_DispatchGPUCompute(p, ((r->W + seen_step - 1) / seen_step + 7) / 8, ((r->H + seen_step - 1) / seen_step + 7) / 8, 1);
     SDL_EndGPUComputePass(p);
@@ -1808,6 +1992,7 @@ void nv_tiles_snapshot(R *r, int slot) {
     nv_tiles_r *T = &r->tl;
     struct Snap *p = &snp[slot];
     p->read_vis = T->read_vis, p->seen_planned = T->seen_planned, p->frame = T->frame, p->tris1 = F.tris1, p->tiles1 = F.tiles1;
+    p->standins = F.standins;
     p->nseen = r->ncolour; /* NUI3: the colour table may grow before this frame is collected (a link added): its read-back holds this many */
     p->ngates = 0, p->nmap = 0;
     if (F.ngates > p->cg) {
@@ -1836,11 +2021,14 @@ void nv_tiles_snapshot(R *r, int slot) {
 }
 
 static struct Snap *last_collected;
+static uint32_t standins_done;
+uint32_t nv_tiles_standins_done(void) { return standins_done; } /* NUI4: the last frame collected: tiles stood in for */
 /* After slot's fence: the tiles seen (pass 1 next, loaded if missing), the triangles drawn; tiles released since freed. */
 uint64_t nv_tiles_collect(R *r, int slot) {
     nv_tiles_r *T = &r->tl;
     struct Snap *p = &snp[slot];
     last_collected = p, lastc = p->frame;
+    standins_done = p->standins;
     uint64_t tris = p->tris1;
     uint32_t tiles = p->tiles1;
     if (p->read_vis && T->downs[slot]) {

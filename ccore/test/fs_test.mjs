@@ -23,15 +23,17 @@
 // Prints "N passed, M failed"; exits non-zero on a failure. Kills what it starts.
 import { spawn } from "node:child_process";
 import net from "node:net";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { port } from "./ports.mjs";
 
+const J = process.platform === "win32" ? (...a) => join(...a).replace(/\\/g, "/") : join;
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const G = join(CCORE, "golden");
-const BIN = process.env.HOST_BIN ?? join(CCORE, "out/tcc/bimble-ccore");
+const G = J(CCORE, "golden");
+const BIN = process.env.HOST_BIN ?? J(CCORE, "out/tcc/bimble-ccore");
 const TOKEN = "fs1-test-token";
 const PORT = port("fs_test"), PORT2 = port("fs_test2");
 let passed = 0, failed = 0;
@@ -41,14 +43,17 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tmp = mkdtempSync(join(tmpdir(), "ccore-fs1-"));
-const home = join(tmp, "home"), extra = join(tmp, "extra"), outside = join(tmp, "outside"), conf = join(tmp, "config");
+// WINAPP: on Windows the host names paths with '/' (platform.h real_path): the test's own paths are made the same way
+// (and resolved, so a short 8.3 name in TEMP does not differ from the host's final path); J is path.join with '/'.
+const WIN = process.platform === "win32";
+const tmp = WIN ? realpathSync.native(mkdtempSync(J(tmpdir(), "ccore-fs1-"))).replace(/\\/g, "/") : mkdtempSync(J(tmpdir(), "ccore-fs1-"));
+const home = J(tmp, "home"), extra = J(tmp, "extra"), outside = J(tmp, "outside"), conf = J(tmp, "config");
 for (const d of [home, extra, outside]) mkdirSync(d);
 const hosts = [];
 
 async function startHost(p, flags = [], env = {}) {
   const h = spawn(BIN, [...flags, String(p)], {
-    env: { ...process.env, HOME: home, USERPROFILE: home, BIMBLE_CONFIG_DIR: conf, BIMBLE_TOKEN: TOKEN, CCORE_SEED: "1", ...env },
+    env: { ...process.env, HOME: home, USERPROFILE: home, BIMBLE_CONFIG_DIR: conf, BIMBLE_TOKEN: TOKEN, CCORE_SEED: "1", BIMBLE_TEST_QUIT: "1", ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
   h.log = "";
@@ -71,8 +76,9 @@ async function startHost(p, flags = [], env = {}) {
   };
   const ls = (dir, ext) => call("query", "fs_list", JSON.stringify(ext ? { dir, ext } : { dir }));
   const act = (name, body) => call("action", name, body === undefined ? "" : JSON.stringify(body));
-  const stop = async () => {
-    h.kill("SIGTERM");
+  const stop = async () => { // WINAPP: on Windows the clean stop is POST /quit (no SIGTERM there)
+    if (WIN) await fetch(`http://127.0.0.1:${p}/quit?t=${TOKEN}`, { method: "POST" }).catch(() => {});
+    else h.kill("SIGTERM");
     for (let i = 0; i < 200 && h.exitCode === null && h.signalCode === null; i++) await sleep(10);
   };
   return { h, call, q, ls, act, stop };
@@ -94,15 +100,15 @@ const NETWORK = "fs_list: dir: network and device paths are not listed (\\\\serv
 try {
   // The tree: files, a folder, a hidden file, a 255-byte name, a non-UTF-8 name (Linux only),
   // a link inside the roots and one leaving them, an unreadable folder, a big folder.
-  writeFileSync(join(home, "b.ifc"), "ISO-10303-21;");
-  copyFileSync(join(G, "frame.json"), join(home, "a.bimble.json"));
-  copyFileSync(join(G, "frame.json"), join(home, "frame.json"));
-  writeFileSync(join(home, "C.PDF"), "%PDF");
-  writeFileSync(join(home, ".hidden"), "x");
-  mkdirSync(join(home, "sub"));
-  writeFileSync(join(home, "sub", "in.dxf"), "0\nEOF\n");
+  writeFileSync(J(home, "b.ifc"), "ISO-10303-21;");
+  copyFileSync(J(G, "frame.json"), J(home, "a.bimble.json"));
+  copyFileSync(J(G, "frame.json"), J(home, "frame.json"));
+  writeFileSync(J(home, "C.PDF"), "%PDF");
+  writeFileSync(J(home, ".hidden"), "x");
+  mkdirSync(J(home, "sub"));
+  writeFileSync(J(home, "sub", "in.dxf"), "0\nEOF\n");
   const long = "L".repeat(251) + ".ifc"; // 255 bytes: the longest name Linux allows
-  writeFileSync(join(home, long), "x");
+  writeFileSync(J(home, long), "x");
   let nonUtf8 = false;
   if (process.platform === "linux") {
     try {
@@ -110,22 +116,25 @@ try {
       nonUtf8 = true;
     } catch { /* a file system that refuses it */ }
   }
-  writeFileSync(join(outside, "secret.ifc"), "x");
-  symlinkSync(join(home, "sub"), join(home, "inlink"));
-  symlinkSync(outside, join(home, "outlink"));
-  symlinkSync(join(outside, "secret.ifc"), join(home, "outfile.ifc"));
+  writeFileSync(J(outside, "secret.ifc"), "x");
+  symlinkSync(J(home, "sub"), J(home, "inlink"));
+  symlinkSync(outside, J(home, "outlink"));
+  symlinkSync(J(outside, "secret.ifc"), J(home, "outfile.ifc"));
   // FIXSES: a link whose text leads outside the roots, through a link outside that leads back in
   // (home/via.ifc -> <tmp>/back/in.ifc, <tmp>/back -> home): the outside link must not be read
   // while listing (on Windows it could be a network path), so via.ifc is "outside", not a file.
-  writeFileSync(join(home, "in.ifc"), "x");
-  symlinkSync(home, join(tmp, "back"));
-  symlinkSync(join(tmp, "back", "in.ifc"), join(home, "via.ifc"));
-  symlinkSync("in.ifc", join(home, "rel.ifc")); // a relative link inside: followed
-  mkdirSync(join(home, "locked"));
-  chmodSync(join(home, "locked"), 0o000);
-  const big = join(extra, "big");
+  writeFileSync(J(home, "in.ifc"), "x");
+  symlinkSync(home, J(tmp, "back"));
+  symlinkSync(J(tmp, "back", "in.ifc"), J(home, "via.ifc"));
+  symlinkSync("in.ifc", J(home, "rel.ifc")); // a relative link inside: followed
+  mkdirSync(J(home, "locked"));
+  // WINAPP: on Windows a mode does not lock a folder: a deny entry for Everyone (S-1-1-0) on listing it (it binds an
+  // administrator too); taken off again at the end
+  if (WIN) execFileSync("icacls", [J(home, "locked").replace(/\//g, "\\"), "/deny", "*S-1-1-0:(RD)"], { stdio: "ignore" });
+  else chmodSync(J(home, "locked"), 0o000);
+  const big = J(extra, "big");
   mkdirSync(big);
-  for (let i = 0; i < 10000; i++) writeFileSync(join(big, `f${String(i).padStart(5, "0")}.ifc`), "");
+  for (let i = 0; i < 10000; i++) writeFileSync(J(big, `f${String(i).padStart(5, "0")}.ifc`), "");
 
   const H = await startHost(PORT, ["--root", extra]);
   const roots = await H.q("fs_roots");
@@ -142,12 +151,16 @@ try {
   check("fs_list: a file's kind and size", by["b.ifc"]?.kind === "file" && by["b.ifc"].size === 13 && by["b.ifc"].mtime > 1e9, JSON.stringify(by["b.ifc"]));
   check("fs_list: a folder", by.sub?.kind === "dir", JSON.stringify(by.sub));
   check("fs_list: the 255-byte name", by[long]?.kind === "file");
-  check("fs_list: a link inside the roots is a link to a dir", by.inlink?.kind === "link" && by.inlink.target === "dir" && !by.inlink.outside, JSON.stringify(by.inlink));
+  // WINAPP: on Windows a symbolic link or a junction is never followed while listing (fs.c link_may_follow, audit B7):
+  // listed as a link, "outside", no target, even one that stays inside the roots
+  if (WIN) check("fs_list (Windows): a link inside the roots is listed, not followed (outside, no target)", by.inlink?.kind === "link" && by.inlink.target === null && by.inlink.outside === true, JSON.stringify(by.inlink));
+  else check("fs_list: a link inside the roots is a link to a dir", by.inlink?.kind === "link" && by.inlink.target === "dir" && !by.inlink.outside, JSON.stringify(by.inlink));
   check("fs_list: a link leaving the roots: outside, no target", by.outlink?.kind === "link" && by.outlink.target === null && by.outlink.outside === true, JSON.stringify(by.outlink));
   check("fs_list: a file link leaving the roots: outside", by["outfile.ifc"]?.outside === true && by["outfile.ifc"].target === null, JSON.stringify(by["outfile.ifc"]));
   check("fs_list: a link through a path outside the roots (that leads back in): outside, not followed",
     by["via.ifc"]?.kind === "link" && by["via.ifc"].outside === true && by["via.ifc"].target === null, JSON.stringify(by["via.ifc"]));
-  check("fs_list: a relative link inside the roots: a link to a file", by["rel.ifc"]?.kind === "link" && by["rel.ifc"].target === "file" &&
+  if (WIN) check("fs_list (Windows): a relative link inside the roots: listed, not followed", by["rel.ifc"]?.kind === "link" && by["rel.ifc"].target === null && by["rel.ifc"].outside === true, JSON.stringify(by["rel.ifc"]));
+  else check("fs_list: a relative link inside the roots: a link to a file", by["rel.ifc"]?.kind === "link" && by["rel.ifc"].target === "file" &&
     !by["rel.ifc"].outside, JSON.stringify(by["rel.ifc"]));
   if (nonUtf8) check("fs_list: a non-UTF-8 name skipped and counted", l0.skipped === 1 && !names.some((n) => n.startsWith("bad-")), `skipped ${l0.skipped}`);
   check("fs_list: names and metadata only (no bytes)", !r0.text.includes("ISO-10303") && !r0.text.includes("%PDF"));
@@ -155,35 +168,36 @@ try {
   const l1 = JSON.parse((await H.ls(home, [".ifc", ".pdf"])).text);
   const n1 = l1.entries.map((e) => e.name);
   check("fs_list ext [.ifc, .pdf]: those files (any case) and the folders", n1.includes("b.ifc") && n1.includes("C.PDF") && n1.includes("sub") && !n1.includes("frame.json") && n1.includes(long) && n1.includes("inlink"), JSON.stringify(n1));
-  const ls2 = JSON.parse((await H.ls(join(home, "sub"))).text);
+  const ls2 = JSON.parse((await H.ls(J(home, "sub"))).text);
   check("fs_list sub: in.dxf, parent = home", ls2.entries.length === 1 && ls2.entries[0].name === "in.dxf" && ls2.parent === home, JSON.stringify(ls2));
-  const ls3 = await H.ls(join(home, "inlink"));
-  check("fs_list of a link inside: resolved, listed", ls3.status === 200 && JSON.parse(ls3.text).dir === join(home, "sub"), ls3.text);
+  const ls3 = await H.ls(J(home, "inlink"));
+  check("fs_list of a link inside: resolved, listed", ls3.status === 200 && JSON.parse(ls3.text).dir === J(home, "sub"), ls3.text);
 
   // The rule: each refusal with one text.
   const rel = await H.ls("home/sub");
   check("fs_list relative -> 400", rel.status === 400 && rel.text === "fs_list: dir: an absolute path, without NUL, at most 4096 bytes", rel.text);
   const nul = await H.call("query", "fs_list", JSON.stringify({ dir: home + "\u0000/sub" }));
   check("fs_list with a NUL -> 400", nul.status === 400 && nul.text.startsWith("fs_list: dir: an absolute path"), nul.text);
-  const up = await H.ls(join(home, "..", "outside"));
+  const up = await H.ls(J(home, "..", "outside"));
   check("fs_list .. out of a root -> 400 outside", up.status === 400 && up.text === OUTSIDE, up.text);
   const up2 = await H.ls(home + "/..");
   check("fs_list home/.. -> 400 outside", up2.status === 400 && up2.text === OUTSIDE, up2.text);
   const abs = await H.ls(outside);
   check("fs_list an absolute path outside -> 400 outside", abs.status === 400 && abs.text === OUTSIDE, abs.text);
   const etc = await H.ls("/");
-  check("fs_list / -> 400 outside", etc.status === 400 && etc.text === OUTSIDE, etc.text);
-  const lk = await H.ls(join(home, "outlink"));
+  if (WIN) check("fs_list / (Windows: no drive, not absolute) -> 400 absolute path", etc.status === 400 && etc.text.startsWith("fs_list: dir: an absolute path"), etc.text);
+  else check("fs_list / -> 400 outside", etc.status === 400 && etc.text === OUTSIDE, etc.text);
+  const lk = await H.ls(J(home, "outlink"));
   check("fs_list a link that leaves the roots -> 400 outside", lk.status === 400 && lk.text === OUTSIDE, lk.text);
   // FIXDOC: the lexical rule (host/fs_rule.h) comes before the file system: a missing folder
   // outside the roots gets the outside text, not "no such folder" (the old order said whether it
   // existed); ".." in the text is resolved before the check; "//" is not a network path on POSIX.
-  const goneOut = await H.ls(join(outside, "nothing", "deeper"));
+  const goneOut = await H.ls(J(outside, "nothing", "deeper"));
   check("fs_list a missing folder outside -> 400 outside (checked before the file system)", goneOut.status === 400 && goneOut.text === OUTSIDE, goneOut.text);
   const dots = await H.ls(home + "/sub/../../outside");
   check("fs_list home/sub/../../outside (text not normalised by the client) -> 400 outside", dots.status === 400 && dots.text === OUTSIDE, dots.text);
   const dotsIn = await H.ls(home + "/sub/./../sub");
-  check("fs_list home/sub/./../sub -> 200, resolved", dotsIn.status === 200 && JSON.parse(dotsIn.text).dir === join(home, "sub"), dotsIn.text);
+  check("fs_list home/sub/./../sub -> 200, resolved", dotsIn.status === 200 && JSON.parse(dotsIn.text).dir === J(home, "sub"), dotsIn.text);
   const above = await H.ls(process.platform === "win32" ? home.slice(0, 3) + ".." : "/../..");
   check("fs_list .. above the file system's root -> 400 absolute path", above.status === 400 && above.text.startsWith("fs_list: dir: an absolute path"), above.text);
   if (process.platform !== "win32") {
@@ -196,13 +210,65 @@ try {
     check("fs_list \\\\server\\share -> 400 network (never opened)", unc.status === 400 && unc.text === NETWORK, unc.text);
     const dev = await H.ls("\\\\.\\PhysicalDrive0");
     check("fs_list \\\\.\\device -> 400 network", dev.status === 400 && dev.text === NETWORK, dev.text);
+    // WINAPP: the audit's B5-B7 cases against the real file system of Windows, through the host
+    const ABS = "fs_list: dir: an absolute path";
+    const raw = await H.ls("\\\\?\\" + home.replace(/\//g, "\\"));
+    check("fs_list \\\\?\\<home> (the NT namespace) -> 400 network/device (never opened)", raw.status === 400 && raw.text === NETWORK, raw.text);
+    const rawUnc = await H.ls("\\\\?\\UNC\\127.0.0.1\\c$");
+    check("fs_list \\\\?\\UNC\\server\\share -> 400", rawUnc.status === 400 && rawUnc.text === NETWORK, rawUnc.text);
+    const fwdUnc = await H.ls("//127.0.0.1/c$");
+    check("fs_list //server/share (forward slashes) -> 400 network", fwdUnc.status === 400 && fwdUnc.text === NETWORK, fwdUnc.text);
+    for (const d of ["CON", "NUL", "COM1", "lpt1.txt", "AUX ", "CONOUT$"]) {
+      const r = await H.ls(J(home, d));
+      check(`fs_list <home>/${d} (a DOS device) -> 400 device (never opened)`, r.status === 400 && r.text === NETWORK, r.text);
+    }
+    writeFileSync(J(home, "b.ifc") + ":zone", "stream"); // an alternate data stream of b.ifc
+    const ads = await H.ls(J(home, "b.ifc") + ":zone");
+    check("fs_list <home>/b.ifc:zone (a stream) -> 400 absolute path", ads.status === 400 && ads.text.startsWith(ABS), ads.text);
+    const adsDir = await H.ls(J(home, "sub") + "::$INDEX_ALLOCATION");
+    check("fs_list <home>/sub::$INDEX_ALLOCATION -> 400", adsDir.status === 400 && adsDir.text.startsWith(ABS), adsDir.text);
+    for (const t of ["sub.", "sub ", "sub. .", "sub.."]) {
+      const r = await H.ls(J(home, t));
+      check(`fs_list <home>/${JSON.stringify(t)} (Windows drops trailing dots and spaces) -> 400`, r.status === 400 && r.text.startsWith(ABS), r.text);
+    }
+    const upper = await H.ls(J(home, "SUB").toUpperCase());
+    check("fs_list <HOME>/SUB (another case: the same folder) -> 200", upper.status === 200 && JSON.parse(upper.text).entries.some((e) => e.name === "in.dxf"), upper.text.slice(0, 200));
+    const bs = await H.ls(J(home, "sub").replace(/\//g, "\\"));
+    check("fs_list <home>\\sub (backslashes) -> 200", bs.status === 200, bs.text.slice(0, 200));
+    const drel = await H.ls(home.slice(0, 2) + "sub");
+    check("fs_list X:sub (relative to the drive's folder) -> 400 absolute path", drel.status === 400 && drel.text.startsWith(ABS), drel.text);
+    // a junction (no administrator needed) out of the roots: listed as a link, never followed; listing it is outside
+    symlinkSync(outside, J(home, "junc"), "junction");
+    const lj = JSON.parse((await H.ls(home)).text).entries.find((e) => e.name === "junc");
+    check("fs_list: a junction to outside the roots: a link, outside, no target", lj?.kind === "link" && lj.outside === true && lj.target === null, JSON.stringify(lj));
+    const ljl = await H.ls(J(home, "junc"));
+    check("fs_list <home>/junc (a junction to outside) -> 400 outside", ljl.status === 400 && ljl.text === OUTSIDE, ljl.text);
+    // a short 8.3 name of a folder of home's: never a way out of the roots
+    writeFileSync(J(home, "Long Folder Name.marker"), "");
+    mkdirSync(J(home, "Long Folder Name"));
+    let short = "";
+    try {
+      short = execFileSync("powershell", ["-NoProfile", "-Command", `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${J(home, "Long Folder Name").replace(/\//g, "\\")}').ShortPath`], { encoding: "utf8" }).trim();
+    } catch { /* no cmd */ }
+    const shortName = short.split("\\").pop();
+    if (!short || shortName.toLowerCase() === "long folder name") console.log("SKIP fs_list of a short 8.3 name: this volume makes no 8.3 names (fsutil 8dot3name)");
+    else {
+      const sr = await H.ls(short);
+      // its text under a root's text (the last part short): resolved, listed as the long name; else outside, unresolved
+      const okShort = (sr.status === 400 && sr.text === OUTSIDE) || (sr.status === 200 && JSON.parse(sr.text).dir === J(home, "Long Folder Name"));
+      check(`fs_list of a short name (${short}): outside, or its long name inside the roots`, okShort, `${sr.status} ${sr.text.slice(0, 200)}`);
+    }
   }
-  const gone = await H.ls(join(home, "nothing"));
+  const gone = await H.ls(J(home, "nothing"));
   check("fs_list a missing folder -> 400", gone.status === 400 && gone.text === "fs_list: no such folder", gone.text);
-  const file = await H.ls(join(home, "b.ifc"));
+  const file = await H.ls(J(home, "b.ifc"));
   check("fs_list a file -> 400 not a folder", file.status === 400 && file.text === "fs_list: not a folder", file.text);
-  if (process.getuid?.() !== 0) {
-    const lock = await H.ls(join(home, "locked"));
+  // WINAPP: on Windows the deny entry binds this account only when the system enforces it for it (an account with the
+  // backup privilege in use reads through): checked first with node's own listing; if node can list it, said
+  let lockable = process.getuid?.() !== 0;
+  if (WIN) { try { readdirSync(J(home, "locked")); lockable = false; console.log("SKIP fs_list an unreadable folder: this account lists a folder that denies it (the deny entry is not enforced for it here)"); } catch { lockable = true; } }
+  if (lockable) {
+    const lock = await H.ls(J(home, "locked"));
     check("fs_list an unreadable folder -> 400", lock.status === 400 && lock.text === "fs_list: the folder cannot be read", lock.text);
   }
   const notok = await H.call("query", "fs_list", JSON.stringify({ dir: home }), null);
@@ -226,19 +292,21 @@ try {
   for (let i = 0; i < bin.length; i++) bin[i] = (i * 2654435761) >>> 24;
   check("stage without the token -> 403", (await stage("a.bimble", "x", null)).status === 403);
   // FIXSES: DOS device names (on every system: the name would open a device on Windows).
-  for (const bad of ["a/b.ifc", "../x.ifc", ".hidden", "", "a\\b.ifc", "x".repeat(256), "CON", "nul.ifc", "Com1 .bimble", "aux..", "CONOUT$"]) {
+  for (const bad of ["a/b.ifc", "../x.ifc", ".hidden", "", "a\\b.ifc", "x".repeat(256), "CON", "nul.ifc", "Com1 .bimble", "aux..", "CONOUT$", "x.ifc:zone", "x.ifc::$DATA"]) {
     const r = await stage(bad, "x");
     check(`stage name ${JSON.stringify(bad.slice(0, 20))} -> 400`, r.status === 400 && r.text.startsWith("stage: name"), `${r.status} ${r.text}`);
   }
   const sg = await stage("big drop.bin", bin);
   const sp = sg.status === 200 ? JSON.parse(sg.text).path : "";
   check("stage 3 MB of binary -> 200 {path}, the bytes exact", sg.status === 200 && existsSync(sp) && Buffer.compare(readFileSync(sp), bin) === 0, sg.text);
-  check("stage: the host's own folder, 0700, not under the roots", sp && (statMode(dirname(sp)) & 0o777) === 0o700 && !sp.startsWith(home), sp);
+  // WINAPP: on Windows no mode bits: a new folder in the user's %TEMP% (its ACL is the user's), not under the roots
+  if (WIN) check("stage (Windows): the host's own new folder in %TEMP%, not under the roots", sp && dirname(sp).replace(/\\/g, "/").toLowerCase().startsWith(process.env.TEMP.replace(/\\/g, "/").toLowerCase() + "/bimble-ccore-drop-") && !sp.startsWith(home), `${sp} (TEMP ${process.env.TEMP})`);
+  else check("stage: the host's own folder, 0700, not under the roots", sp && (statMode(dirname(sp)) & 0o777) === 0o700 && !sp.startsWith(home), sp);
   const huge = await rawPost(PORT, `/stage?name=x.ifc&t=${TOKEN}`, (256 << 20) + 1);
   check("stage over 256 MB -> 413", huge.startsWith("HTTP/1.1 413"), huge.split("\r\n")[0]);
   const bigq = await rawPost(PORT, `/query/state?t=${TOKEN}`, (1 << 20) + 1);
   check("a call over 1 MiB is still 413", bigq.startsWith("HTTP/1.1 413"), bigq.split("\r\n")[0]);
-  const sf = await stage("dropped.json", readFileSync(join(G, "frame.json")));
+  const sf = await stage("dropped.json", readFileSync(J(G, "frame.json")));
   const dp = JSON.parse(sf.text).path;
   const od = await H.act("open", { path: dp, dropped: true });
   const sd = await H.q("state");
@@ -256,50 +324,50 @@ try {
   // A settings.json as Rust's to_json writes it (serde_json, keys sorted): a hand-written fixture.
   mkdirSync(conf);
   const RUST = '{"coordinates":"survey","gpu_cull":false,"memory_share":0.8,"moving_fps":30,"moving_proxies":true,"recent":["/m/old.ifc"],"text_size":14.5,"theme":"bimble-light","ui_font":"roboto","user_email":"","user_name":"Ana \\"A\\" é"}';
-  writeFileSync(join(conf, "settings.json"), RUST);
+  writeFileSync(J(conf, "settings.json"), RUST);
   const H2 = await startHost(PORT2, []);
   const rf0 = await H2.q("recent_files");
   check("recent_files: Rust's list read", rf0.length === 1 && rf0[0].path === "/m/old.ifc" && rf0[0].exists === false && rf0[0].name === "old.ifc" && rf0[0].folder === "/m" && rf0[0].kind === "ifc" && rf0[0].mtime === null && rf0[0].opened_unix === null, JSON.stringify(rf0));
-  const fj = join(home, "frame.json");
+  const fj = J(home, "frame.json");
   const op = await H2.act("open", { path: fj });
-  const after = readFileSync(join(conf, "settings.json"), "utf8");
+  const after = readFileSync(J(conf, "settings.json"), "utf8");
   check("open adds the file first in settings.json", op.status === 200 && JSON.parse(after).recent.join() === [fj, "/m/old.ifc"].join(), after);
   check("settings.json: every other field kept byte for byte", after === RUST.replace('"recent":["/m/old.ifc"]', `"recent":[${JSON.stringify(fj)},"/m/old.ifc"]`), after);
   const rf1 = await H2.q("recent_files");
   check("recent_files: frame.json first, exists, mtime", rf1[0].path === fj && rf1[0].exists && rf1[0].kind === "json" && rf1[0].mtime > 1e9, JSON.stringify(rf1[0]));
-  const x = join(home, "x.bimble");
+  const x = J(home, "x.bimble");
   await H2.act("save_as", { path: x });
   const rf2 = await H2.q("recent_files");
   check("save_as adds the new file first", rf2.map((f) => f.path).join() === [x, fj, "/m/old.ifc"].join() && rf2[0].schema === ".bimble" && rf2[0].kind === "bimble", JSON.stringify(rf2.map((f) => f.path)));
   await H2.act("open", { path: fj });
   check("open again: moved first, once", (await H2.q("recent_files")).map((f) => f.path).join() === [fj, x, "/m/old.ifc"].join());
   for (let i = 0; i < 14; i++) {
-    const p = join(home, `m${i}.json`);
-    copyFileSync(join(G, "frame.json"), p);
+    const p = J(home, `m${i}.json`);
+    copyFileSync(J(G, "frame.json"), p);
     await H2.act("open", { path: p, discard: true });
   }
   const rf3 = await H2.q("recent_files");
-  check("12 at most, newest first (settings.rs RECENT)", rf3.length === 12 && rf3[0].path === join(home, "m13.json") && rf3[11].path === join(home, "m2.json"), JSON.stringify(rf3.map((f) => f.name)));
-  const rm = await H2.act("recent_remove", { path: join(home, "m13.json") });
+  check("12 at most, newest first (settings.rs RECENT)", rf3.length === 12 && rf3[0].path === J(home, "m13.json") && rf3[11].path === J(home, "m2.json"), JSON.stringify(rf3.map((f) => f.name)));
+  const rm = await H2.act("recent_remove", { path: J(home, "m13.json") });
   const rf4 = await H2.q("recent_files");
-  check("recent_remove drops one", rm.status === 200 && rf4.length === 11 && rf4[0].path === join(home, "m12.json"), rm.text);
+  check("recent_remove drops one", rm.status === 200 && rf4.length === 11 && rf4[0].path === J(home, "m12.json"), rm.text);
   const rm2 = await H2.act("recent_remove", { path: "/not/there" });
   check("recent_remove of a path not in the list -> 400", rm2.status === 400, rm2.text);
-  const kept = JSON.parse(readFileSync(join(conf, "settings.json"), "utf8"));
+  const kept = JSON.parse(readFileSync(J(conf, "settings.json"), "utf8"));
   check("settings.json: other fields still there after many writes", kept.user_name === 'Ana "A" é' && kept.text_size === 14.5 && kept.recent.length === 11, JSON.stringify(kept));
   // The Rust app changes the file meanwhile: the next open reads it first.
-  writeFileSync(join(conf, "settings.json"), JSON.stringify({ ...kept, recent: ["/rust/opened.bimble"], theme: "dark" }));
+  writeFileSync(J(conf, "settings.json"), JSON.stringify({ ...kept, recent: ["/rust/opened.bimble"], theme: "dark" }));
   await H2.act("open", { path: fj, discard: true });
-  const merged = JSON.parse(readFileSync(join(conf, "settings.json"), "utf8"));
+  const merged = JSON.parse(readFileSync(J(conf, "settings.json"), "utf8"));
   check("the list is read again before a write (the Rust app's change kept)", merged.recent.join() === [fj, "/rust/opened.bimble"].join() && merged.theme === "dark", JSON.stringify(merged));
   await H2.stop();
   // A restarted host reads it back.
   const H3 = await startHost(PORT2, []);
   check("restart: the list read back", (await H3.q("recent_files")).map((f) => f.path).join() === [fj, "/rust/opened.bimble"].join());
   // Not JSON: left alone, the list in memory.
-  writeFileSync(join(conf, "settings.json"), "not json {");
+  writeFileSync(J(conf, "settings.json"), "not json {");
   await H3.act("open", { path: x, discard: true });
-  check("a settings.json that is not JSON is left alone", readFileSync(join(conf, "settings.json"), "utf8") === "not json {");
+  check("a settings.json that is not JSON is left alone", readFileSync(J(conf, "settings.json"), "utf8") === "not json {");
   check("... and the list lives in memory", (await H3.q("recent_files"))[0]?.path === x);
   check("... with a log line", H3.h.log.includes("not a JSON object"), H3.h.log.slice(-300));
   await H3.stop();
@@ -307,26 +375,29 @@ try {
   rmSync(conf, { recursive: true });
   const H4 = await startHost(PORT2, []);
   await H4.act("open", { path: fj });
-  const fresh = existsSync(join(conf, "settings.json")) ? readFileSync(join(conf, "settings.json"), "utf8") : "(missing)";
+  const fresh = existsSync(J(conf, "settings.json")) ? readFileSync(J(conf, "settings.json"), "utf8") : "(missing)";
   check("a missing settings.json is created with recent only", fresh === `{"recent":[${JSON.stringify(fj)}]}`, fresh);
   await H4.stop();
   // No config folder at all (the dev host, the other tests): in memory, nothing written.
   rmSync(conf, { recursive: true });
   const H5 = await startHost(PORT2, [], { BIMBLE_CONFIG_DIR: "" });
   await H5.act("open", { path: fj });
-  check("no BIMBLE_CONFIG_DIR (plain host): the list in memory, no file written", (await H5.q("recent_files"))[0]?.path === fj && !existsSync(conf) && !existsSync(join(home, ".config")));
+  check("no BIMBLE_CONFIG_DIR (plain host): the list in memory, no file written", (await H5.q("recent_files"))[0]?.path === fj && !existsSync(conf) && !existsSync(J(home, ".config")));
   await H5.stop();
   // --config-dir wins over the variable.
-  const conf2 = join(tmp, "config2");
+  const conf2 = J(tmp, "config2");
   const H6 = await startHost(PORT2, ["--config-dir", conf2]);
   await H6.act("open", { path: fj });
-  check("--config-dir: the settings file there", existsSync(join(conf2, "settings.json")) && !existsSync(conf));
+  check("--config-dir: the settings file there", existsSync(J(conf2, "settings.json")) && !existsSync(conf));
   await H6.stop();
 } catch (e) {
   check("no exception", false, e.stack ?? String(e));
 } finally {
   for (const h of hosts) if (h.exitCode === null) h.kill("SIGKILL");
-  try { chmodSync(join(home, "locked"), 0o700); } catch { /* gone */ }
+  try {
+    if (WIN) execFileSync("icacls", [J(home, "locked").replace(/\//g, "\\"), "/remove:d", "*S-1-1-0"], { stdio: "ignore" });
+    else chmodSync(J(home, "locked"), 0o700);
+  } catch { /* gone */ }
   rmSync(tmp, { recursive: true, force: true });
 }
 console.log(`${passed} passed, ${failed} failed`);

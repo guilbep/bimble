@@ -265,7 +265,10 @@ cc_static *cc_static_load(const char *dir, char *err, size_t errn) {
     wchar_t *wdir = cc_win_wide(dir);
     DWORD at = wdir ? GetFileAttributesW(wdir) : INVALID_FILE_ATTRIBUTES;
     if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
-        fail(err, errn, "%s: not a folder", dir);
+        /* WINAPP: the POSIX message for a folder that is not there (open(2)'s ENOENT), the same words on every system */
+        DWORD e = GetLastError();
+        if (at == INVALID_FILE_ATTRIBUTES && (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)) fail(err, errn, "%s: %s", dir, strerror(ENOENT));
+        else fail(err, errn, "%s: not a folder", dir);
         free(wdir), free(s);
         return NULL;
     }

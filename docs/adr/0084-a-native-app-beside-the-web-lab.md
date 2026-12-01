@@ -297,6 +297,175 @@ The still frame: fewer commands (an element-level list built on the GPU needs an
 in one dispatch. Back-face culling with the element-level occlusion (decision 23: a loss not yet explained). Baked
 occluders after a camera jump (not built). The section box at national coordinates (MEAS3's `base`). A session in a real window on the owner's machine (Wayland, Hyprland): the portal dialog, the clipboard, pinch events.
 
+## Amendment (28 Nov 2026, ticket NUI4): what the owner's real session showed
+
+The owner's first session in a real window: Wayland/Hyprland, display scale 2, on battery, his 17-link project. Choices
+by Claude under the owner's delegation. Numbers on his project: the ticket's report. Synthetic numbers:
+`ccore/results/native/nui4.md`.
+
+26. **The input instrument.** "Event -> app work done" was measured to the UI build of the frame AFTER the input's frame.
+    With two frames in flight, that included the next frame's swapchain acquire, which waits for the GPU. While idle, the
+    loop also slept up to 100 ms with a frame on the GPU. A still frame's time was then the idle tick's, and so was a
+    pick's answer. Each frame also logged the stages of the frame before it (MACAPP's stale columns). Now, for each
+    input, `inputs.csv` gives: event -> its frame started; where the main thread was before (a previous fence, the
+    swapchain, asleep, other work); its handler, CPU, record, fence wait and GPU. A frame in flight is polled every 2 ms.
+    The power source and profile are in every log, the report and `summary.md`. `--compare` warns across power states
+    (battery against mains: tens of percent).
+27. **What the slow inputs were.** On his project, a view-cube click was a camera JUMP followed by a full-detail still
+    frame (7-24 M triangles, 100-150 ms of GPU on battery). A pick drew the whole scene again to read one pixel. Main-thread
+    CPU was not the cause. Now:
+    - the view cube, Home, Fit all and Top are a camera move (`anim_ms` 250): its first frame is a moving frame;
+    - a pick reads the id target of the last frame when that frame is what a full frame drawn now would be (`pick_quick`:
+      a complete still frame, this camera and size, nothing changed since; otherwise the full frame, checked pick by pick
+      in `native_pick_test`);
+    - tiles arriving draw no full still frame within 200 ms of an input (`input_quiet_ms`);
+    - a section box's drag no longer resets every element's state at each move.
+28. **The fit takes a group of links** (`cc_links_fit_group`, session/m1links.c). Drawn links and the open scene whose
+    boxes chain within 5 km form groups. The group with the most triangles is fitted, or the selection's group when an
+    element is selected. Others are left out and named in the status line, with one click to fit one of them alone. Links
+    read in place are boxed by their header, so the far fit decodes nothing (it decoded every link: the RSS of 1.4 GB right
+    after his first section box). Both products get the same box.
+29. **The section box culls tiles** (`section_cull`, on): a tile wholly outside it is neither drawn nor loaded.
+30. **The cross-link shell is off in the native app** (`shell_mode` is native.json's, default off). Its key no longer
+    depends on the links' eyes: an eye turned off or on recomputed it (~27 s of a core each time). The per-link shell
+    bake is off by default for both products (ADR 0078 amendment 10): it added 73 % to re-indexing his project (55 s
+    without, 95 s with) and nothing uses it yet. One default for both products, because the caches are shared: different
+    defaults would make each product re-index the other's caches.
+31. **Settings hold what the user set.** native.json is written only for a key the user changed. Older files are migrated
+    once (`settings_version` 2: keys equal to an older build's default are dropped, and the session log says so). The
+    shared file's always-written keys (`moving_fps`, `moving_proxies`) are no choice and are not read. Settings lists what
+    the user set, with Reset to default.
+32. **The wheel by its values.** SDL 3.4 has no axis source. Whole steps and 1/120 steps (Wayland's value120: a
+    high-resolution mouse wheel) zoom; continuous amounts (a touchpad) pan, and a touchpad's stream stays one for 400 ms.
+    `wheel_mode` (auto|zoom|pan) overrides it.
+33. **Memory.** The resident memory is split into the heap and the files read in place (memory.csv, the session log, the
+    report). 10 minutes of scripted section boxes and orbits on his project: see the ticket's report.
+
+## Amendment (30 Nov 2026, ticket NAVCUBE): one view cube and one navigation for the lab and the app (decisions 34-39)
+
+The owner, after using the app: the native view cube was a reduced redrawing (6 flat faces, 34 px, pink hover, no ring,
+no drag, two round buttons), and its navigation felt worse than the Rust viewer's and the lab's. The Rust viewer's cube
+(viewcube.rs) and the lab's port of it (web-ui/src/viewcube.ts) are the standard.
+
+34. **The cube is the lab's, in C, drawn with ImGui's draw list.** `ccore/native/ui/viewcube.c` holds viewcube.ts's
+    functions one for one (orientation, label, camera axes, cells, hit, the turn), plus gl/nav.ts's (orbit about a
+    pivot, zoom about a pivot, the target plane, the wheel's factor). tools.c draws it as the lab's 2D canvas does:
+    projected quads and lines, so no shader changes (Metal and DXIL untouched). 120 px at the view's top right, 26
+    targets, the ring with N, the hover in ink (ADR 0049), project north (ADR 0045: `query north`), no cube and no Home
+    in a plan or a section (ADR 0021). Under it: Home and Fit all as the lab's buttons, and Rust's "Fit sel." while
+    something is selected (the lab has no Fit selection).
+35. **Drift is tested, not promised.** `test/native_viewcube_test.mjs` runs viewcube.ts and gl/nav.ts themselves (types
+    stripped by Node, one import stubbed) and viewcube.c on one table of inputs: the 26 orientations, the cells at 62
+    camera angles, hit-testing on an 80 x 80 grid at each, the turn, the orbit, the zoom, the plane: equal to 1e-9.
+    Cells of equal depth are compared as a set: V8's sin and cos and the C library's differ in the last bit, so their
+    order on a tie is noise; viewcube.c is built without fused multiply-add, as JavaScript computes. The pictures:
+    `tools/viewcube_ref.mjs` draws 19 cases with viewcube.ts's own code in headless Chromium (committed in
+    `results/native/viewcube/`), and the app's crop of each must match: at most 5 % of the pixels off by more than 64
+    levels and a mean difference of at most 9. Measured: 0.6 to 2.9 % and 1.1 to 5.2. The old cube: 12.9 % and 24.3.
+36. **The point under the pointer is the last frame's depth.** The pivots of the orbit, the wheel and the pinch, and
+    the pan's grabbed point, come from one pixel of the last 3D frame's depth target, copied back in a later frame (no
+    redraw, no CPU pick). That pixel is read while the pointer rests and again by the press's own frame. The answer is
+    computed with the camera of the frame that drew it. A press is never held back for it: no point read means no
+    geometry. Then the orbit turns about the selection's centre (`cc_session_selection_bounds`), else about the target.
+    The wheel then zooms about the plane through the target. Direct3D 12 copies a depth texture whole only, so on
+    Windows the whole target is read, at a press only.
+37. **The behaviours, one table.** Orbit at 0.008 rad per logical px, pitch within 1.57. A drag starts after 4 px.
+    Right, middle and Shift + left drags pan. The pan follows the grabbed point's depth, so the point stays under the
+    cursor (the lab and Rust scale it by the target's depth). The wheel's factor is nav.ts's (e^(0.001 px), a notch
+    counted as 100 px). The distance stays within 10 mm and 1e8 mm. An orthographic camera's height follows the
+    distance, so the switch keeps the framed size. A double-click fits. Top is the lab's: pitch 1.5, north up, the
+    projection kept. Turns take `anim_ms` (default 300, lib.rs TURN_SECONDS) with smoothstep. A touchpad's two-finger
+    scroll pans (decision 32) and its pinch zooms about the pointer. The keys come from keys.json alone. The lab
+    exports no mouse table, so the mouse mapping is the lab's in code, in both.
+38. **The owner's rules (Pierre, 30 Nov, after using the app), for both products.** `docs/spec/navigation.md` is the rule
+    the web lab's ticket implements. Its table:
+
+    | Device / input | Rule |
+    |---|---|
+    | Touchpad, two-finger scroll | Zooms toward the point under the cursor, as the wheel: `wheel_mode` zoom is the new default (it reverses decision 32's pan). Shift + scroll pans. `auto` keeps the old rule, and a user's own setting is kept |
+    | Every zoom (wheel, touchpad, pinch, keys) | About the point under the cursor; one notch is the lab's ×0.905 × `zoom_speed` (0.25× to 4×, Settings › Navigation) |
+    | Zoom, one event | At most 12 % of the distance to the pivot (`zoom_step_max`) |
+    | Zoom, over a second | At most ×3 each way (`zoom_rate_max`): a touchpad's kinetic stream cannot fly. Measured: a flick of 30 events of 3.7 went from ×0.0005 to ×0.333 |
+    | Zoom over nothing | The last pivot's depth, never infinity |
+    | Zoom within 400 mm of the surface | Dollies through by 100 mm steps |
+    | Session log | Each second of zoom with its device |
+    | Arrows | Orbit by 15° |
+    | Shift + arrows | Pan by 10 % of the view |
+    | `+` `=` `-` Page Up / Page Down | One notch about the view's centre |
+    | Home key | The Home view |
+    | G | Walk mode |
+    | Touch screen | One finger orbits, two fingers pan and pinch about their midpoint, tap picks, double-tap fits, long press opens the menu |
+
+    The keys are rows of the lab's key table (`web-ui/src/shell/keys.ts`, `NAV_EFFECTS`), exported to keys.json. The lab's
+    handler is a hook (`viewportKeys.nav`) that its ticket implements.
+39. **Walk mode (G, or the Walk button; Esc or G leaves) is a mode, not always on**, so W A S D never clash with the
+    single-letter shortcuts:
+    - while walking, the letter shortcuts are suspended and the status bar says so;
+    - W S move along the view's horizontal direction (`walk_fly`: along the view itself), A D strafe, Q E go down and up,
+      a drag looks from the eye, the wheel sets the speed, Shift is ×4 and Ctrl ×¼;
+    - the speed is the scene's diagonal / 60, within 0.5 m/s and 20 m/s;
+    - the move is time-based with a 150 ms linear ramp;
+    - there is no collision: walls are walked through (the near plane is 10 mm);
+    - leaving walk mode orbits about the point in front of the eye.
+
+## Amendment (30 Nov 2026, ticket NAVFEEL): a steady cadence and less latency while the view moves (decisions 40-46)
+
+The owner, after the new cube: "the view cube doesn't feel very responsive? maybe look how to properly code it by searching
+the web? acceleration? inertia?" His session on a 120 Hz panel showed an irregular 3D rate while he moved the view, many
+frames of the UI alone, and tens of milliseconds from an event to its frame (his numbers: the ticket's report). The sources
+are in `docs/research/2026-11-30-navigation-feel.md`, the synthetic numbers in `ccore/results/native/navfeel.md`. The
+choices are Claude's, under the owner's delegation. The 33 ms line and the open goal below are the orchestrator's decision.
+
+40. **What was wrong.** A timeline per frame (offscreen, a simulated 120 Hz display) showed four causes:
+    - While a drag was held, the loop drew a frame every refresh, even with no event (`busy` included the held button and
+      the moving state). With the hand resting or moving slowly, each refresh without an event was a frame of the UI alone
+      with the same 3D. The 3D count was only the refreshes that had an event.
+    - A rest of 150 ms ended the moving state with the button still held. A full-detail still frame followed, and the first
+      motion after it waited behind it.
+    - The events were read before the swapchain's wait, and FIFO kept up to two finished frames waiting for the display.
+    - The moving budget took the vsync wait for the frame's cost. It cut the detail while the limit was the display, not
+      the GPU.
+41. **A gesture holds** (`nav_cadence`, on; 0 is NUI4's loop). It runs from the first move to the release plus `nav_hold_ms`
+    (150). For a wheel, a turn or a throw, the release is its last move. While it runs, a frame is drawn only when something
+    changed, and no still frame starts in it.
+42. **The input is read after the wait** (`nav_late_input`, on). The events that came during the swapchain's wait are
+    handled just before the frame is built. The turn, the walk and the eased zoom are sampled there too.
+43. **Mailbox** (`present_mode`: mailbox when the window offers it, else vsync; vsync is the off value). The app paces the
+    frames: a frame with input starts at most every min(refresh / 2, 4 ms), a frame of time alone (a turn, an eased zoom)
+    once a refresh.
+44. **The moving budget on the GPU's own time** (`budget_window`, 6; 1 is NUI2's per-frame controller). The fence is checked
+    between the frame's stages (`app_fence_peek`), so the frame's end is no longer the next frame's wait. Every 6 moving
+    frames, the budget compares the 75th percentile of max(GPU, CPU) with its target. It cuts above 85 % and gives detail
+    back below 50 % twice in a row.
+45. **Motion** (docs/spec/navigation.md, "Motion"):
+    - Drags stay direct: the camera is the pointer's at every frame. In the ViewCube paper, the drag was the fastest mode and
+      the one users preferred.
+    - A wheel notch or a zoom key is eased toward its exact end about the same pivot (`nav_smoothing_ms`, 100; 0 is off),
+      independent of the frame rate. Any other move first ends it exactly (`feel_cam_taken`).
+    - Inertia is a setting, off (`nav_inertia_ms`, 0), as in the BIM viewers read.
+    - The cube's turn stays 300 ms. There is no acceleration.
+    - The zoom step's arithmetic is pure (`viewcube.c` `vc_zoom_step`, `vc_zoom_dolly`), so the parity table compares it
+      with the lab's.
+46. **The instruments.**
+    - Each gesture writes one line in the session log: its kind and duration; its frames (3D, UI alone, with a stale 3D);
+      the cadence (median, worst); the vblanks missed; input -> present (median, p95); the detail's changes. In a window,
+      input -> present is estimated on the vblank grid that the acquires show.
+    - The Performance report has a "navigation:" block.
+    - Offscreen, `--display-hz 120|60 [--display-images n] [--display-mailbox]` simulates the display, and `timeline.csv`
+      holds one row a frame.
+    - `test/native_feel_test.mjs` checks at every simulated rate: no frame with a stale 3D and no still frame inside a
+      gesture; every interval within one refresh of the cadence; input -> present p95 at most 33 ms (the owner's line:
+      60 fps, input -> frame under 33 ms); the cube at the pointer's orientation at every frame; the eased wheel's exact end
+      and pivot; no motion after the release with inertia off. Its control run with the off values shows the old pattern.
+
+On the synthetic 17 links (simulated 120 Hz, on mains), input -> present p95 went from 29.1 ms (3.49 refreshes, NUI4's loop
+with FIFO) to 25.4 ms with FIFO and 18.8 ms with mailbox (2.26 refreshes), with no frame of the UI alone inside a gesture.
+
+**The open goal at 120 Hz.** 120 Hz goal: input -> present p95 <= 2 refreshes (16.7 ms): measured 18.8-20.3 ms on the
+synthetic scene, needs a moving frame under ~7.7 ms (today ~8.4 ms: start -> submit 3.4 ms, GPU 5.0 ms). Without the 3D draw
+it is 15.4 ms. Cheaper moving frames are a later ticket, each a setting: lighter or no occlusion passes while moving, the 3D
+at half resolution while moving.
+
 ## Revisit when
 
 - The tile pyramid (TILE1) lands: the parts become tiles (Decision 4).

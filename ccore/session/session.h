@@ -290,6 +290,9 @@ uint32_t cc_session_rev(const cc_session *s);
 /* The scene shown: the open model's at its rev, built once per rev (calls.c) and shared by query
  * status and GET /mesh, or the read-only scene; NULL when nothing is open or the build failed. */
 const cc_scene *cc_session_scene(cc_session *s);
+/* NAVCUBE: the selection's box (the open model's selected elements, or the linked element selected), axis-aligned, mm
+ * relative to cc_session_scene's origin; 0 when nothing is selected (the native app's orbit pivot and Fit selection) */
+int cc_session_selection_bounds(cc_session *s, double lo[3], double hi[3]);
 
 /* The session file (tickets T12, T18): the state a restart of the host must keep, so the lab
  * page keeps its model edits, undo steps and selection across an edit -> rebuild -> restart loop.

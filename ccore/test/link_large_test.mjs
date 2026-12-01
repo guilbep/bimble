@@ -11,7 +11,7 @@
 // 2.5 GB of available memory. Prints "N passed, M failed"; exits non-zero on a failure.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statfsSync, writeSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { freemem, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { port } from "./ports.mjs";
@@ -38,7 +38,8 @@ process.on("exit", () => {
 
 const fs = statfsSync(tmp);
 const freeDisk = fs.bavail * fs.bsize;
-const avail = Number((readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)/) ?? [0, 0])[1]) * 1024;
+// WINAPP: /proc/meminfo is Linux's; elsewhere the system's free memory (os.freemem: Windows' available physical memory)
+const avail = existsSync("/proc/meminfo") ? Number((readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)/) ?? [0, 0])[1]) * 1024 : freemem();
 if (freeDisk < 1e9 || (avail && avail < 2.5e9)) {
   console.log(`skipped: ${(freeDisk / 1e9).toFixed(1)} GB free in ${tmpdir()} (1 GB needed), ` +
     `${(avail / 1e9).toFixed(1)} GB of memory available (2.5 GB needed)`);

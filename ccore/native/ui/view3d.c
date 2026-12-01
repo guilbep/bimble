@@ -3,7 +3,12 @@
  * link per thread at a time, the largest on screen first), placed as the session places it. Every
  * read of the session holds its lock (loader.h). */
 #define _GNU_SOURCE
+#ifdef __APPLE__
+#include "mac.h" /* MACAPP: mac_trim, malloc_trim's counterpart */
+#define malloc_trim(x) mac_trim()
+#else
 #include <malloc.h>
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +17,7 @@
 #include "links.h"
 #include "mesh.h"
 #include "xshell.h"
+#include "m1links.h"
 
 /* ---- the global element numbers: the open model's part, then each link part's, never reused while
  * the model is open (a link reloaded gets new numbers; the colour table grows by 4 bytes an element) ---- */
@@ -38,7 +44,7 @@ void scene_reset(App *a) {
     if (a->model_ts) nv_render_remove_tileset(a->r, a->model_ts), nv_tileset_unref(a->dev, a->model_ts), a->model_ts = NULL;
     a->model_tiles = 0, a->model_ident = NULL;
     free(a->model_ids), a->model_ids = NULL, a->model_nE = 0;
-    a->have_origin = 0, a->origin_links = 0, a->next_elem = NV_ELEM0, a->draw_key = -1, a->fitted = 0;
+    a->have_origin = 0, a->origin_links = 0, a->next_elem = NV_ELEM0, a->draw_key = -1, a->fitted = 0, a->origin_fit = 0;
     a->selected = 0;
     a->ids_dirty = 1;
     a->t_complete = 0, a->t_first_picture = 0;
@@ -221,7 +227,7 @@ static void links_sync(App *a) {
         if (best >= 0 && !a->have_origin) {
             memcpy(a->origin0, O[best], sizeof a->origin0), a->have_origin = 1, a->origin_links = 1;
             slog("the scene origin: a link's placed origin (%.0f, %.0f, %.0f) mm", a->origin0[0], a->origin0[1], a->origin0[2]);
-        } else if (best >= 0 && bw > cur) { /* most of the model is elsewhere: move the scene's origin there */
+        } else if (best >= 0 && bw > cur && !a->origin_fit) { /* most of the model is elsewhere: move the scene's origin there */
             double d[3];
             for (int k = 0; k < 3; k++) d[k] = a->origin0[k] - O[best][k];
             slog("the scene origin moved by (%.0f, %.0f, %.0f) mm to where most triangles are", -d[0], -d[1], -d[2]);
@@ -265,6 +271,7 @@ static void links_sync(App *a) {
             slog("link %zu: %.0f km from the scene origin: its f32 positions step by %.0f mm", k, sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]) / 1e6,
                  sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]) / 16777216.0);
         snprintf(L->name, sizeof L->name, "%s", l->name ? l->name : "");
+        if (l->msg && *l->msg) slog("link %s: %s", L->name, l->msg); /* NUI4: e.g. "re-indexing (settings changed)" */
         L->nelem = (uint32_t)cc_link_rows(l)->nelements;
         L->elem0 = take_elems(a, L->nelem);
         L->tris = cc_link_triangles(l);
@@ -512,19 +519,64 @@ int scene_complete(App *a) {
     return !a->links_busy;
 }
 
+/* WINAPP (found on WARP): the scene origin moved by c (scene mm) to the group a fit takes, when that group is far from it
+ * (a project of links alone): every link re-placed, the camera shifted (the picture does not move). Without it a link fitted
+ * alone 2,864 km from the origin was drawn, and picked, with f32 positions in steps of 171 mm. */
+void scene_origin_move(App *a, const double c[3]) {
+    slog("the scene origin moved by (%.0f, %.0f, %.0f) mm to the group fitted", c[0], c[1], c[2]);
+    for (int i = a->nlinks - 1; i >= 0; i--) slot_drop(a, i);
+    for (int k = 0; k < 3; k++) {
+        a->origin0[k] += c[k], a->cam.target[k] -= c[k];
+        a->box_min[k] -= c[k], a->box_max[k] -= c[k], a->view_lo[k] -= c[k], a->view_hi[k] -= c[k]; /* scene mm */
+    }
+    if (a->r) {
+        if (a->view_name[0] && a->view_clip) nv_render_set_clip(a->r, 1, a->view_lo, a->view_hi);
+        else nv_render_set_clip(a->r, a->box_on, a->box_min, a->box_max);
+    }
+    a->origin_fit = 1, a->dirty = 1, a->links_synced = -1; /* the links placed again at the next frame (views3d_tick) */
+}
+
 /* The box of what is drawn (scene mm), the model part and every link: 0 when nothing. A link far
  * from the rest (no georeference: thousands of km) is left out of the fit. */
 int scene_box(App *a, double lo[3], double hi[3]) {
     double b[65][6];
     int n = 0;
-    if (a->model_ts) nv_tileset_box(a->model_ts, b[n], b[n] + 3), n += b[n][0] <= b[n][3];
-    else if (a->model_part) {
+    /* NUI4: the links a fit takes are the core's (cc_links_fit_group: the group holding most of the geometry, or the
+     * selection's; the section box's first fit is the same), a far one said in the status line; fit_only: that link alone */
+    uint8_t in[256];
+    uint32_t in_uid[256];
+    int scene_in = 1, nin = 0;
+    size_t left = 0;
+    double far = 0;
+    if (a->ses) {
+        nv_ses_wr(a->loader);
+        cc_session *ss = a->ses;
+        if (ss->nlinks <= 256) {
+            const cc_scene *sc = ss->open || ss->view ? cc_session_scene(ss) : NULL;
+            cc_links_fit_group(ss, sc, in, &scene_in, &left, &far);
+            nin = (int)ss->nlinks;
+            a->fit_far_uid = 0;
+            for (size_t k = 0; k < ss->nlinks; k++) {
+                in_uid[k] = ss->links[k].uid;
+                if (!in[k] && ss->links[k].kind && ss->links[k].visible && !a->fit_far_uid) a->fit_far_uid = ss->links[k].uid + 1;
+            }
+        }
+        nv_ses_unwr(a->loader);
+    }
+    a->fit_left = (int)left, a->fit_far_mm = far;
+    if (a->fit_only) scene_in = 0;
+    if (scene_in && a->model_ts) nv_tileset_box(a->model_ts, b[n], b[n] + 3), n += b[n][0] <= b[n][3];
+    else if (scene_in && a->model_part) {
         const nv_scene *s = nv_part_scene(a->model_part);
         if (s->bmin[0] <= s->bmax[0]) memcpy(b[n], s->bmin, 24), memcpy(b[n] + 3, s->bmax, 24), n++;
     }
     for (int i = 0; i < a->nlinks && n < 65; i++) {
         const SLink *L = &a->links_s[i];
         if (!L->visible) continue;
+        int take = 1;
+        for (int k = 0; k < nin; k++)
+            if (in_uid[k] == L->uid) take = a->fit_only ? a->fit_only == L->uid + 1 : in[k];
+        if (!take) continue;
         const nv_part *p = L->detail ? L->detail : L->proxy;
         if (L->ts) nv_tileset_box(L->ts, b[n], b[n] + 3), n += b[n][0] <= b[n][3];
         else if (p) {
@@ -533,6 +585,12 @@ int scene_box(App *a, double lo[3], double hi[3]) {
         } else if (L->has_box) memcpy(b[n], L->lo, 24), memcpy(b[n] + 3, L->hi, 24), n++;
     }
     if (!n) return 0;
+    if (nin) { /* the core chose the group */
+        for (int i = 0; i < 3; i++) lo[i] = 1e300, hi[i] = -1e300;
+        for (int x = 0; x < n; x++)
+            for (int i = 0; i < 3; i++) lo[i] = fmin(lo[i], b[x][i]), hi[i] = fmax(hi[i], b[x][3 + i]);
+        return lo[0] <= hi[0];
+    }
     int best = 0; /* the box nearest to all others (NAT1's rule) */
     double bestd = 1e300;
     for (int x = 0; x < n; x++) {

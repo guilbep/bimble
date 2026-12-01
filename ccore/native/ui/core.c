@@ -15,10 +15,22 @@
 int core_call(App *a, const char *op, const char *name, const char *body, Buf *out) {
     if (!body) body = "";
     buf_clear(out);
+    double t0 = app_now();
     nv_ses_wr(a->loader);
+    double t1 = app_now();
     int st = cc_call(a->ses, op, name ? name : "", body, strlen(body), out);
     nv_ses_unwr(a->loader);
-    if (strcmp(op, "query")) a->core_rev++; /* anything but a query may change what the queries answer */
+    double t2 = app_now();
+    /* NUI4: a slow call on the UI thread named (the session log; inputs.csv's cpu_ms says when, this says what) */
+    if (t2 - t0 > 30) {
+        static int said;
+        if (said++ < 200) slog("core: %s %s %.0f ms (%.0f ms waiting for the session's lock)", op, name ? name : "", t2 - t0, t1 - t0);
+        if (getenv("BIMBLE_DEBUG_CORE")) fprintf(stderr, "core: %s %s %.0f ms (lock %.0f ms)\n", op, name ? name : "", t2 - t0, t1 - t0);
+    }
+    /* anything but a query may change what the queries answer; NUI4: but a pointer's preview (a box handle followed, the
+     * measure's hover) changes nothing they show: no 8 queries again at every move */
+    int preview = !strcmp(op, "tool") && name && (!strcmp(name, "box_move") || !strcmp(name, "box_press") || !strcmp(name, "measure_pointer"));
+    if (strcmp(op, "query") && !preview) a->core_rev++;
     return st;
 }
 
@@ -140,6 +152,15 @@ void core_refresh(App *a) {
     }
     a->links_synced = -1; /* any change: the links compared again (an eye, a colour, a move, a reload) */
     a->vis_dirty = 1;
+    { /* NAVCUBE: project north (ADR 0045: the cube, the compass and Home turn with it; query north plan_turn_project, radians;
+       * null without a model: 0) */
+        Json n = {0};
+        double was = a->north;
+        a->north = core_query(a, "north", NULL, &n) == 0 && n.root ? jnum(n.root, "plan_turn_project", 0) : 0;
+        if (!isfinite(a->north)) a->north = 0;
+        if (a->north != was) a->dirty = 1;
+        json_free(&n);
+    }
     a->core_rev = a->asked_rev = rev; /* the queries above are not changes */
 }
 
@@ -291,6 +312,22 @@ static const char *const NATIVE_STRINGS[][3] = {
     {"native.cube.back", "Arrière", "Back"},
     {"native.cube.left", "Gauche", "Left"},
     {"native.cube.right", "Droite", "Right"},
+    {"native.nav.home", "Accueil", "Home"}, /* NAVCUBE: under the view cube (lib.rs `navigation`, viewcube.ts) */
+    {"native.nav.homeTip", "Vue 3D par défaut de tout ce qui est visible", "Default 3D view of everything visible"},
+    {"native.nav.settings", "Navigation", "Navigation"},
+    {"native.nav.zoomSpeed", "Vitesse du zoom", "Zoom speed"},
+    {"native.nav.smoothing", "Lissage de la molette (ms, 0 : aucun)", "Wheel smoothing (ms, 0: off)"},
+    {"native.nav.inertia", "Inertie après un glisser (ms, 0 : aucune)", "Inertia after a drag (ms, 0: off)"},
+    {"native.nav.wheelZoom", "Le défilement zoome (Maj : déplace)", "Scrolling zooms (Shift: pans)"},
+    {"native.nav.wheelPan", "Le pavé tactile déplace", "The touchpad pans"},
+    {"native.nav.wheelAuto", "Auto (pavé : déplace, molette : zoome)", "Auto (touchpad pans, wheel zooms)"},
+    {"native.nav.walk", "Marcher", "Walk"},
+    {"native.nav.walkTip", "Mode marche (G) : W A S D, Q E, glisser pour regarder ; Échap quitte", "Walk mode (G): W A S D, Q E, drag to look; Esc leaves"},
+    {"native.nav.walkStatus", "Marche · {speed} m/s · W A S D, Q E, glisser : regarder, molette : vitesse · raccourcis à une lettre suspendus · Échap quitte",
+     "Walk · {speed} m/s · W A S D, Q E, drag: look, wheel: speed · letter shortcuts off · Esc leaves"},
+    {"native.nav.fitSel", "Cadrer sél.", "Fit sel."},
+    {"native.nav.fitSelTip", "Zoomer sur la sélection", "Zoom to the selection"},
+    {"native.nav.fitTip", "Zoomer sur tout ce qui est visible (F ou double-clic)", "Zoom to everything visible (F or double-click)"},
 };
 
 const char *T(App *a, const char *key) {
@@ -370,9 +407,23 @@ int data_load(App *a) {
 void core_visibility(App *a) {
     if (!a->r) return;
     Json v = {0}, b = {0};
-    nv_render_clear_states(a->r);
     uint32_t total = a->next_elem;
-    if (core_query(a, "visibility_sets", NULL, &v) == 0 && total > NV_ELEM0) {
+    /* NUI4: the elements' states set again only when what decides them changed (the sets, the selection, the elements): a
+     * section box's drag asked this at every move, and each time every element's state was cleared and set (the tiles'
+     * marks and walks made again: 50-115 ms of the UI thread a move on a 252k-element project) */
+    static uint64_t vis_key;
+    Buf raw;
+    buf_init(&raw);
+    int vst = core_call(a, "query", "visibility_sets", "", &raw);
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; raw.p && i < raw.len; i++) h = (h ^ (uint8_t)raw.p[i]) * 1099511628211ull;
+    uint64_t extra[4] = {a->selected, total, a->link_gen, (uint64_t)a->nmsel};
+    for (int i = 0; i < 4; i++) h = (h ^ extra[i]) * 1099511628211ull;
+    for (int i = 0; i < a->nmsel; i++) h = (h ^ a->msel[i]) * 1099511628211ull;
+    int same = vst == CC_OK && h == vis_key;
+    vis_key = vst == CC_OK ? h : 0;
+    if (!same) nv_render_clear_states(a->r);
+    if (!same && vst == CC_OK && json_parse(&v, raw.p ? raw.p : "null", raw.len ? raw.len : 4) == 0 && total > NV_ELEM0) {
         uint8_t *mark = calloc(total, 1); /* 1 hidden, 2 isolated */
         const JrVal *now = jr_get(v.root, "now"), *hid = jr_get(v.root, "hidden_in_view"), *iso = jr_get(v.root, "isolated_in_view");
         const JrVal *byv = jr_get(v.root, "by_view");
@@ -393,8 +444,9 @@ void core_visibility(App *a) {
         if (mark && a->selected > NV_ELEM0 && a->selected - 1 < total && (mark[a->selected - 1] & 1)) a->selected = 0;
         free(mark);
     }
-    if (a->selected > NV_ELEM0) nv_render_set_state(a->r, a->selected - 1, 1);
-    for (int i = 0; i < a->nmsel; i++) if (a->msel[i] > NV_ELEM0 && a->msel[i] - 1 < total) nv_render_set_state(a->r, a->msel[i] - 1, 1);
+    if (!same && a->selected > NV_ELEM0) nv_render_set_state(a->r, a->selected - 1, 1);
+    for (int i = 0; !same && i < a->nmsel; i++) if (a->msel[i] > NV_ELEM0 && a->msel[i] - 1 < total) nv_render_set_state(a->r, a->msel[i] - 1, 1);
+    buf_free(&raw);
     if (core_query(a, "visibility", NULL, &b) == 0) {
         const JrVal *sb = jr_get(b.root, "section_box"), *box = sb ? jr_get(sb, "box") : NULL;
         const JrVal *mn = box && box->type == JR_OBJ ? jr_get(box, "min") : NULL, *mx = box && box->type == JR_OBJ ? jr_get(box, "max") : NULL;
@@ -423,6 +475,16 @@ static int key_name_is(const char *name, SDL_Keycode k) {
     if (!strcmp(name, "delete")) return k == SDLK_DELETE;
     if (!strcmp(name, "escape")) return k == SDLK_ESCAPE;
     if (!strcmp(name, "enter")) return k == SDLK_RETURN;
+    /* NAVCUBE: the navigation's keys (KeyboardEvent.key names, lower case) */
+    if (!strcmp(name, "arrowleft")) return k == SDLK_LEFT;
+    if (!strcmp(name, "arrowright")) return k == SDLK_RIGHT;
+    if (!strcmp(name, "arrowup")) return k == SDLK_UP;
+    if (!strcmp(name, "arrowdown")) return k == SDLK_DOWN;
+    if (!strcmp(name, "pageup")) return k == SDLK_PAGEUP;
+    if (!strcmp(name, "pagedown")) return k == SDLK_PAGEDOWN;
+    if (!strcmp(name, "home")) return k == SDLK_HOME;
+    if (!strcmp(name, "+")) return k == SDLK_PLUS || k == SDLK_KP_PLUS;
+    if (!strcmp(name, "-")) return k == SDLK_MINUS || k == SDLK_KP_MINUS;
     return strlen(name) == 1 && (SDL_Keycode)(unsigned char)name[0] == k; /* SDL: lower-case letters are their ASCII */
 }
 
@@ -460,6 +522,7 @@ int core_key(App *a, SDL_Keycode k, SDL_Keymod mod, int typing) {
             buf_free(&o);
             return 1;
         }
+        if (*effect && strcmp(effect, "palette")) return nav_key(a, effect); /* NAVCUBE: the navigation's keys (tools.c) */
         if (!*action) return 1; /* the palette: not built natively */
         const JrVal *row = action_row(a, action);
         if (row && !jb(row, "enabled")) return 1;

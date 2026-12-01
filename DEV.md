@@ -114,8 +114,102 @@ make native-test                  # = ccore/ci/run.sh native (the CI job ccore-n
   `drop`, `box_numbers`. The desktop: `desktop/install.sh` in the archive (menu entry, icon, .bimble/.bimbleview/.ifc for
   the user only; app id `ch.bimble.bimble`), Ctrl+K the command palette. `ccore/test/native_geo_test.mjs`: a building at
   2,600 km draws as at 0.
+- **NUI4** (ADR 0084 decisions 26-33): `inputs.csv` (offscreen and the session log) splits each input: `start_ms` (event ->
+  its frame started), where the main thread was before (`q_fence_ms` a previous frame's fence, `q_acquire_ms` the swapchain:
+  vsync, `q_sleep_ms`, `q_other_ms`), `handler_ms`, `cpu_ms`, `acquire_ms`, `record_ms`, `fence_wait_ms`, `gpu_ms`,
+  `frame_kind`, `triangles`; `app_ms` is the input's own frame's (it was the next frame's). The power source and profile
+  (`/sys/class/power_supply`, `powerprofilesctl`) are in the session log, the report and `summary.md`; `--compare` warns
+  when the runs' power states differ: compare in one state only. frames.csv (session): `frame_ms_*` over 3D frames,
+  `frames_ui`/`ui_ms_*` the UI alone, `frames_3d_still`, `missed_vblanks`, `anon_mb`/`file_mb` (the heap / the caches read
+  in place). Settings (native.json, only what the user set; Settings › Optimisations lists them with Reset):
+  `pick_quick` (on), `anim_ms` (300 since NAVCUBE), `section_cull` (on), `shell_mode` (native: off), `wheel_mode` (auto|zoom|pan).
+  Driver steps `cube face|home|fit`, `fit_far`, `expect_fit_left n`, `log_pick`. `BIMBLE_TILES` (the bake's settings, as
+  bimble-ccore's) is read by the native app too. `ccore/test/native_pick_test.mjs`: every quick pick against the full frame's.
+- **NAVCUBE** (ADR 0084 decisions 34-37): the view cube is viewcube.ts's in C (`native/ui/viewcube.c`); the orbit, wheel and
+  pinch pivots come from the last frame's depth under the pointer (`BIMBLE_DEBUG_NAV=1` prints each read).
+  `ccore/test/native_viewcube_test.mjs` compares viewcube.c with viewcube.ts and gl/nav.ts on one table and the
+  app's cube with the lab's pictures. After a change to viewcube.ts or its drawing, run `node ccore/tools/viewcube_ref.mjs`
+  (one headless Chromium) and commit `ccore/results/native/viewcube/`. Driver steps: `cam`, `cube_click`, `cube_drag`,
+  `ring_drag`, `hover_cube`, `cube_button`, `wheel_keep`, `orbit_keep`, `pan_keep`, `pinch_keep`, `dblclick`, `theme`,
+  `zoom_flick`, `zoom_sky`, `walk_hold`, `walk_look`, `key left|plus|pageup|home …` (the list is at the top of drive.c).
+  The rule both products follow is `docs/spec/navigation.md`. The settings: `wheel_mode` (zoom, the default since the
+  owner's rule; pan; auto), `zoom_speed` (Settings › Navigation), `zoom_step_max` (0.12), `zoom_rate_max` (3), `zoom_dolly_mm`
+  (400), `zoom_dolly_step_mm` (100), `walk_fly` (off).
+- **NAVFEEL** (ADR 0084 decisions 40-46): a gesture holds from its first move to the release + `nav_hold_ms` (150): no frame
+  of the UI alone and no still frame inside it (`nav_cadence`); the events are read again after the swapchain's wait
+  (`nav_late_input`); `present_mode` mailbox (paced in the app; `vsync` the off value); the moving budget on the GPU's own
+  time with hysteresis (`budget_window` 6); a wheel notch eased to its exact end (`nav_smoothing_ms` 100, Settings ›
+  Navigation); inertia off (`nav_inertia_ms` 0). The session log writes one "gesture:" line per gesture (cadence, vblanks
+  missed, input -> present) and the report a "navigation:" block. Offscreen, `--display-hz 120|60 [--display-images n]
+  [--display-mailbox]` simulates the display and `timeline.csv` has one row a frame; driver steps `feel_drag`, `feel_wheel`,
+  `wait_gen`, `print_cam`. `ccore/test/native_feel_test.mjs`; numbers in `ccore/results/native/navfeel.md`.
 - A crash: `ccore/native/symbolize.sh [session folder]` turns the session log's raw stack into functions and
   lines with `ccore/out/app/debug/<build id>.debug` (kept by `native/build.sh app`, the last 20 builds).
+
+## 2c. The native app on macOS (`bimble.app`, ADR 0088)
+
+The same `bimble` on SDL3's Metal backend, delivered as `bimble-<version>-macos-<arm64|x86_64>.dmg` (signed ad hoc,
+not notarised). Built on a Mac only (clang, Xcode's command-line tools); the CI loop is `.github/workflows/macapp.yml`
+(arm64 on `macos-15`, x86_64 under Rosetta on the same runner, an Intel probe on `macos-15-intel`).
+
+```sh
+ccore/native/macos/deps.sh ~/.local/macdeps          # once: SDL 3, brotli, FreeType, static, pinned (~2 min)
+ccore/deps.sh                                        # once: the boolean kernel
+export PKG_CONFIG_PATH=~/.local/macdeps/lib/pkgconfig
+ccore/native/build.sh app                            # out/app/bimble (+ out/app/debug/<UUID>.dSYM), signed ad hoc
+ccore/native/macos/bundle.sh                         # out/macapp/bimble.app and bimble-<v>-macos-<arch>.dmg
+node ccore/test/macapp_test.mjs                      # the image mounted and checked
+NATIVE_APP=1 ccore/build.sh release                  # the bimble-ccore archive and the .dmg (the release job)
+```
+
+- `CMAKE_OSX_ARCHITECTURES=x86_64` builds the Intel one on an arm64 Mac (deps, kernel and app alike: one prefix per
+  architecture); `MACOSX_DEPLOYMENT_TARGET` (default 11.0) the oldest macOS. No tcc: `app` and `asan` only.
+- **Shaders**: SDL's Metal backend takes MSL. The MSL is committed beside the SPIR-V (`shaders/gen/*.msl.h`, translated
+  from that SPIR-V by SDL_shadercross). After a shader change, on Linux or a Mac: `ccore/native/macos/shadercross.sh`
+  (pinned, ~40 s, nothing installed system-wide), then `ccore/native/build.sh shaders` (SPIR-V and MSL) or
+  `shaders --msl` (the MSL only). `shaders --check` (in `ci/run.sh native`) fails on a stale `.msl.h`.
+- **Where things go**: settings `~/Library/Application Support/Bimble` (bimble-ccore's too); link caches beside the IFC
+  file as on Linux, the fallback folder (a read-only folder) `~/Library/Caches/bimble` (both products); session logs
+  `~/Library/Logs/bimble/sessions` (`bimble --last-log`).
+- **A crash**: the session log's stack (absolute addresses), the executable's base and LC_UUID; `ccore/native/symbolize.sh
+  <session folder>` runs `atos` against `out/app/debug/<UUID>.dSYM` (or `DSYM=` one unpacked from the release's
+  `.dSYM.zip`).
+- **The owner's Mac, one command** (the same `summary.md` as on Linux, for Asahi versus macOS on the same GPU):
+  `/Applications/bimble.app/Contents/MacOS/bimble --offscreen --preset orbit-zoom --out ~/bimble-run model.ifc`
+  (`--set renderer_path=tiles`, `--truth`, `--compare` as on Linux).
+
+## 2d. Windows (`bimble.exe` and `bimble-ccore.exe`, ADR 0089)
+
+The core, the host and the native app on Windows 10 (1903) or newer, x86_64, delivered in one zip,
+`bimble-ccore-<version>-x86_64-windows.zip` (unsigned). One toolchain, MSYS2 CLANG64 (clang, lld, UCRT, libc++); the
+CI loop is `.github/workflows/winapp.yml` on `windows-latest` (jobs `core`, `dxil`, `app`). In an MSYS2 CLANG64 shell:
+
+```sh
+pacman -S --needed git zip mingw-w64-clang-x86_64-{clang,cmake,ninja,pkgconf}
+ccore/native/windows/deps.sh ccore/out/windeps         # once: SDL 3, brotli, FreeType, static, pinned
+CC=clang CXX=clang++ CMAKE_GENERATOR=Ninja ccore/deps.sh   # once: the boolean kernel
+ccore/ci/run.sh clang                                  # the C suites, host_test and lab_boot (Chrome)
+export PKG_CONFIG_PATH=$PWD/ccore/out/windeps/lib/pkgconfig
+ccore/native/build.sh app                              # out/app/bimble.exe (+ out/app/debug/<pdb id>/)
+NATIVE_APP=1 ccore/build.sh release                    # the zip with both programs, and the .pdb zip
+```
+
+- **From the Linux dev machine** (compile and link checks only; nothing runs): unpack llvm-mingw
+  (github.com/mstorsjo/llvm-mingw, the `ucrt-ubuntu-<arch>` archive) into `$HOME/.local`, put its `bin` on `PATH`, then
+  `WIN_CROSS=x86_64-w64-mingw32 ccore/native/windows/deps.sh <prefix>` builds the same static libraries. Wine is not a
+  test of anything here.
+- **Shaders**: Direct3D 12 takes DXIL, committed beside the SPIR-V and the MSL (`shaders/gen/*.dxil.h`). After a shader
+  change: the `dxil` job of `winapp.yml` (or, on x86_64 Linux, `native/macos/shadercross.sh`, `native/windows/dxc.sh`,
+  then `native/build.sh shaders --dxil`), and commit its headers. `shaders --check` fails on a stale one.
+- **Backend**: Direct3D 12 (WARP where there is no GPU); `SDL_GPU_DRIVER=vulkan` takes SDL's Vulkan backend.
+- **Where things go**: settings `%APPDATA%\Bimble` (both programs), caches beside the IFC or `%LOCALAPPDATA%\bimble\Cache`,
+  session logs `%LOCALAPPDATA%\bimble\Logs\sessions` (`bimble.exe --last-log`), the web lab's
+  `...\Logs\web-sessions`.
+- **A crash**: the session log's `bimble(+0x...)` lines and its build id (the `.pdb`'s GUID and age);
+  `ccore/native/symbolize.sh <session folder>` runs `llvm-symbolizer` against `out/app/debug/<id>/` (or `PDB_DIR=` the
+  release's `.pdb.zip` unpacked beside its `bimble.exe`).
+- **Stopping the host**: Ctrl+C or closing its console (the session is written). Tests start it with
+  `BIMBLE_TEST_QUIT=1` and send `POST /quit?t=<token>`; a user's host has no such route.
 
 ## 3. Tests
 

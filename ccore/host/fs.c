@@ -430,7 +430,7 @@ static int nstaged;
 
 static void rm_path(const char *p, int dir) {
 #ifdef _WIN32
-    wchar_t *w = cc_win_wide(p);
+    wchar_t *w = cc_win_wpath(p);
     if (w) dir ? RemoveDirectoryW(w) : DeleteFileW(w);
     free(w);
 #else
@@ -450,10 +450,19 @@ static int stage_dir_ready(void) {
 #ifdef _WIN32
     const cc_platform *pf = cc_platform_native();
     const char *t = cc_host_getenv("TEMP");
-    unsigned r = 0;
-    if (pf->random(pf->ctx, &r, sizeof r)) r = (unsigned)(size_t)&r;
-    int w = snprintf(stage_dir, sizeof stage_dir, "%s/bimble-ccore-drop-%08x", t && *t ? t : ".", r);
-    if (w <= 0 || (size_t)w >= sizeof stage_dir || pf->make_dir(pf->ctx, stage_dir)) return stage_dir[0] = 0, -1;
+    /* WINAPP: a NEW folder, as mkdtemp (make_dir also accepts one that is already there: a folder someone else made in
+     * TEMP would be taken); %TEMP% is the user's own (its ACL: the user, SYSTEM, Administrators), as 0700 on POSIX */
+    int made = 0;
+    for (int tries = 0; tries < 16 && !made; tries++) {
+        unsigned r = 0;
+        if (pf->random(pf->ctx, &r, sizeof r)) r = (unsigned)(size_t)&r ^ (unsigned)tries;
+        int w = snprintf(stage_dir, sizeof stage_dir, "%s/bimble-ccore-drop-%08x", t && *t ? t : ".", r);
+        if (w <= 0 || (size_t)w >= sizeof stage_dir) break;
+        wchar_t *wd = cc_win_wpath(stage_dir);
+        made = wd && CreateDirectoryW(wd, NULL);
+        free(wd);
+    }
+    if (!made) return stage_dir[0] = 0, -1;
 #else
     const char *t = cc_host_getenv("TMPDIR");
     int w = snprintf(stage_dir, sizeof stage_dir, "%s/bimble-ccore-drop-XXXXXX", t && *t ? t : "/tmp");

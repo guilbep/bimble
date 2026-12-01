@@ -13,7 +13,7 @@
 //      reported and failing only above 1 s on a software rasteriser, lavapipe or llvmpipe);
 //   4. malformed files (a truncated JSON, a garbage .bimbleview, a truncated IFC; a truncated IFC as a
 //      link) end in the core's error, never a crash (an exit code, no signal).
-// Without the binary, SDL3 or a Vulkan device: "skipped: <why>" (ci/run.sh full says so); with
+// Without the binary, SDL3 or a Vulkan device (macOS: Metal, MACAPP): "skipped: <why>" (ci/run.sh full says so); with
 // CCORE_NATIVE_REQUIRED=1 (ci/run.sh native, the CI job ccore-native) that is a failure.
 // NATIVE_WRITE_REF=1 writes the reference picture instead of comparing.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -24,8 +24,10 @@ import { fileURLToPath } from "node:url";
 import { readPng, inkShare, diffShare } from "./lib/png.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BIN = process.env.NATIVE_BIN ?? join(CCORE, "out/app/bimble");
+const BIN = process.env.NATIVE_BIN ?? join(CCORE, process.platform === "win32" ? "out/app/bimble.exe" : "out/app/bimble"); // WINAPP: .exe
 const REQUIRED = process.env.CCORE_NATIVE_REQUIRED === "1";
+// MACAPP: SDL's backend on each system; WINAPP: Direct3D 12 on Windows (Vulkan when SDL_GPU_DRIVER=vulkan)
+const GPU_API = process.platform === "darwin" ? "Metal" : process.platform === "win32" && process.env.SDL_GPU_DRIVER !== "vulkan" ? "Direct3D 12" : "Vulkan";
 const REF = join(CCORE, "results/native/fixture.png");
 let passed = 0, failed = 0;
 const check = (name, ok, detail = "") => {
@@ -64,7 +66,8 @@ function inputs(name, r, software) {
   try { rows = readFileSync(join(r.out, "inputs.csv"), "utf8").trim().split("\n").slice(1).map((l) => l.split(",")); } catch {}
   const app = rows.map((x) => Number(x[2])), fr = rows.map((x) => Number(x[3]));
   const maxApp = Math.max(0, ...app), maxFrame = Math.max(0, ...fr), med = fr.sort((a, b) => a - b)[fr.length >> 1] ?? 0;
-  check(`${name}: ${rows.length} inputs, event -> the app's work done within 200 ms (max ${maxApp.toFixed(1)} ms)`, rows.length > 0 && maxApp <= 200);
+  const slow = rows.find((x) => Number(x[2]) === maxApp); // MACAPP: which input, and when (inputs.csv: t_s,what,app_ms,frame_ms)
+  check(`${name}: ${rows.length} inputs, event -> the app's work done within 200 ms (max ${maxApp.toFixed(1)} ms${slow ? `: ${slow[1]} at ${slow[0]} s` : ""})`, rows.length > 0 && maxApp <= 200);
   const limit = software ? 1000 : 200;
   check(`${name}: event -> the frame's GPU fence within ${limit} ms (median ${med.toFixed(1)}, max ${maxFrame.toFixed(1)} ms${software ? ", software rasteriser: 200 ms reported, not asserted" : ""})`, maxFrame <= limit);
 }
@@ -119,7 +122,7 @@ expect_text filemenu.label File
 lang fr
 frames 2
 expect_text filemenu.label Fichier
-expect_report renderer: native (SDL GPU / Vulkan)
+expect_report renderer: native (SDL GPU / ${GPU_API})
 report report.txt
 quit
 `, fixture);
@@ -127,9 +130,9 @@ quit
   expectations("fixture", r1);
   const report = existsSync(join(r1.out, "report.txt")) ? readFileSync(join(r1.out, "report.txt"), "utf8") : "";
   const adapter = (/^adapter: (.*)$/m.exec(report) ?? [])[1] ?? "?";
-  const software = /llvmpipe|lavapipe|swiftshader|software/i.test(adapter);
+  const software = /llvmpipe|lavapipe|swiftshader|software|Basic Render|WARP/i.test(adapter); // WINAPP: Windows' WARP
   console.log(`adapter: ${adapter}${software ? " (software rasteriser)" : ""}`);
-  check("fixture: the report has the renderer line", report.includes("renderer: native (SDL GPU / Vulkan)"));
+  check("fixture: the report has the renderer line", report.includes(`renderer: native (SDL GPU / ${GPU_API})`));
   let img = null;
   try { img = readPng(join(r1.out, "fixture.png")); } catch (e) { check("fixture: the shot is a PNG", false, String(e)); }
   if (img) {
@@ -353,18 +356,26 @@ quit
   const rep3 = existsSync(join(rtl.out, "report.txt")) ? readFileSync(join(rtl.out, "report.txt"), "utf8") : "";
   check(`tiles-links: drawn by tiles, the truth test found nothing missing (${lf} frames, ${lmi} missing)`, /detail loaded by tiles/.test(rep3) && lf > 5 && lmf === 0 && lmi === 0);
 
-  // ---- 3f. NUI3: the desktop: the window's title (the file's name), a touchpad's two-finger scroll pans, Ctrl + scroll and
-  // a pinch zoom, the section box by numbers (its top at 4.5 m), the command palette (Ctrl+K), a file dropped on the window
+  // ---- 3f. NUI3: the desktop: the window's title (the file's name), a touchpad's two-finger scroll ZOOMS since NAVCUBE (the
+  // owner, 30 Nov: "scroll on touch pad should not vertically pan but zoom in/out"; wheel_mode zoom), Shift + scroll pans,
+  // Ctrl + scroll and a pinch zoom, the section box by numbers (its top at 4.5 m), the command palette (Ctrl+K), a file dropped on the window
   // opened (the title follows); the session log has the drop and the box ----
   const dlogs = join(tmp, "desk-sessions");
   const rd = run("desktop", `
 wait complete
 frames 3
 expect_title frame.json
-swheel 0.5 0.5 0.4 0.6
+swheel 0.5 0.5 0.437 0.613 shift
 frames 3
 expect_cam panned
 swheel 0.5 0.5 0 0.5 ctrl
+frames 3
+expect_cam zoomed
+wait 500
+swheel 0.5 0.5 0 0.25
+frames 3
+expect_cam zoomed
+swheel 0.5 0.5 0 -0.043
 frames 3
 expect_cam zoomed
 pinch 1.3
@@ -391,6 +402,28 @@ quit
   expectations("desktop", rd);
   const dl = existsSync(dlogs) ? readdirSync(dlogs).map((d) => join(dlogs, d, "session.log")).filter(existsSync).map((f) => readFileSync(f, "utf8")).join("\n") : "";
   check("desktop: the session log has the drop and the box by numbers", /drop: .*tilt\.ifc: opened/.test(dl) && /section box by numbers: .* -> 200/.test(dl), (dl.match(/(drop|section box by numbers).*/g) ?? []).join(" | ").slice(0, 300));
+
+  // ---- 3g. NUI4: settings hold what the user set. The shared settings.json (the lab's) writes moving_fps on every save, so
+  // its 30 is no choice; an older build's native.json pinned 30 and shell_mode priority (their defaults then): migrated once
+  // (dropped, logged), what the user chose (still_px 2) kept; the report says the native defaults ----
+  const cfg6 = join(tmp, "conf6"), logs6 = join(tmp, "set-sessions");
+  mkdirSync(cfg6);
+  writeFileSync(join(cfg6, "settings.json"), JSON.stringify({ coordinates: "survey", gpu_cull: true, memory_share: 0.8, moving_fps: 30, moving_proxies: true, recent: [], text_size: 12, theme: "grey", ui_font: "roboto", user_email: "", user_name: "" }));
+  writeFileSync(join(cfg6, "native.json"), JSON.stringify({ moving_fps: 30, shell_mode: "priority", still_px: 2 }));
+  const r6 = run("settings", `
+wait complete
+frames 2
+expect_report moving budget (moving_fps) 60 fps
+expect_report exterior shell (shell_mode) off
+expect_report small elements (still_px) 2 px
+quit
+`, fixture, ["--config-dir", cfg6], { BIMBLE_LOG_DIR: logs6 });
+  check("settings: exits 0", r6.code === 0 && !r6.signal, `${r6.code} ${r6.err.trim().split("\n").slice(-1)}`);
+  expectations("settings", r6);
+  const nj = JSON.parse(readFileSync(join(cfg6, "native.json"), "utf8"));
+  check("settings: native.json migrated once: the old defaults dropped, the user's still_px kept, settings_version 2", nj.moving_fps === undefined && nj.shell_mode === undefined && nj.still_px === 2 && nj.settings_version === 2, JSON.stringify(nj));
+  const sl6 = existsSync(logs6) ? readdirSync(logs6).map((d) => join(logs6, d, "session.log")).filter(existsSync).map((f) => readFileSync(f, "utf8")).join("\n") : "";
+  check("settings: the session log says what was migrated and what the user set", /native.json migrated: moving_fps = 30 dropped/.test(sl6) && /settings set by the user \(native.json\): still_px=2/.test(sl6), (sl6.match(/.*settings.*/g) ?? []).slice(0, 4).join(" | "));
 
   // ---- 4. malformed files: the core's error, never a crash ----
   const bad = join(tmp, "bad");

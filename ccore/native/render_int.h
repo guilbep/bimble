@@ -5,6 +5,38 @@
 #define NEAR_MM 10.0
 #define MAX_PARTS 1024
 
+/* MACAPP (ADR 0088): a shader's code in each format the build carries: SPIR-V (Vulkan) always; on macOS also the MSL
+ * translated from that SPIR-V (shaders/gen/<name>.msl.h, SDL_shadercross). The device's own format is taken: MSL when
+ * it takes MSL (Metal), else SPIR-V. NV_SHADER(X) names SPV_X and, on macOS, MSL_X. */
+typedef struct {
+    const uint32_t *spv;
+    size_t spv_bytes;
+    const char *msl; /* NULL: none in this build */
+    size_t msl_bytes;
+    const unsigned char *dxil; /* WINAPP (ADR 0089): the DXIL of that SPIR-V (shaders/gen/<name>.dxil.h); NULL: none */
+    size_t dxil_bytes;
+} nv_shader_code;
+#ifdef __APPLE__
+#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, MSL_##X, sizeof MSL_##X - 1, NULL, 0})
+#elif defined(_WIN32)
+#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, NULL, 0, DXIL_##X, sizeof DXIL_##X})
+#else
+#define NV_SHADER(X) ((nv_shader_code){SPV_##X, sizeof SPV_##X, NULL, 0, NULL, 0})
+#endif
+/* the code, its size, its format and its entry point for this device (SPIRV-Cross names MSL's `main` main0) */
+static inline SDL_GPUShaderFormat nv_shader_pick(SDL_GPUDevice *d, nv_shader_code c, const Uint8 **code, size_t *bytes, const char **entry) {
+    if (c.msl && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_MSL)) {
+        *code = (const Uint8 *)c.msl, *bytes = c.msl_bytes, *entry = "main0";
+        return SDL_GPU_SHADERFORMAT_MSL;
+    }
+    if (c.dxil && (SDL_GetGPUShaderFormats(d) & SDL_GPU_SHADERFORMAT_DXIL)) { /* WINAPP: Direct3D 12 */
+        *code = c.dxil, *bytes = c.dxil_bytes, *entry = "main";
+        return SDL_GPU_SHADERFORMAT_DXIL;
+    }
+    *code = (const Uint8 *)c.spv, *bytes = c.spv_bytes, *entry = "main";
+    return SDL_GPU_SHADERFORMAT_SPIRV;
+}
+
 /* NUI2: the tile path's state in the renderer (tiles_gpu.c) */
 typedef struct {
     SDL_GPUGraphicsPipeline *face_w_back, *face_i_back, *proxy;
@@ -70,6 +102,10 @@ struct nv_render {
     uint32_t *colour_base, *colour_cpu;
     int colour_dirty;
     SDL_GPUTexture *color, *ids, *depth;
+    int base_attr;       /* WINAPP: the instanced shaders take the copy (and the proxies their indices) from attributes */
+    SDL_GPUBuffer *iota; /* WINAPP: 0, 1, 2... (uint32), the proxies' index attributes (base_attr) */
+    uint32_t iota_cap;
+    int ids_storage; /* WINAPP: the id target read as a storage texture, not sampled (a device without R32_UINT sampling: D3D12) */
     SDL_GPUSampler *nearest;
     SDL_GPUTransferBuffer *rb; /* read-back: 16 bytes of counters per part, then the picked pixel */
     uint32_t rb_parts;
@@ -94,6 +130,8 @@ struct nv_render {
     float last_vp[16];
 };
 
+/* WINAPP: r->iota holds at least `need` entries (0, 1, 2...; uploaded on its own command buffer): 0, -1 refused */
+int nv_iota(struct nv_render *r, uint32_t need);
 void nv_tiles_init(struct nv_render *r);
 int nv_tiles_targets(struct nv_render *r, uint32_t w, uint32_t h);
 int nv_tiles_prepare(struct nv_render *r, SDL_GPUCommandBuffer *cmd, const float vp[16], const double eye[3], const float pl[5][4], double kpx, int ortho, float cut_px);

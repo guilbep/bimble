@@ -19,8 +19,9 @@ void cc_settings_default(cc_settings *s) { /* settings.rs:43-58 */
     s->gpu_cull = 0;
     s->draw_visible = 1; /* VIS2: on, exact on a real project of links since the render origin (ADR 0078 amendment 9) */
     strcpy(s->edge_mode, "screen"), s->cull_back = 0, s->still_px = 0, s->refill_offscreen = 1; /* VIS1 */
-    strcpy(s->shell_mode, "priority"); /* SHELL1 */
+    strcpy(s->shell_mode, "off"); /* SHELL1; NUI4: off by default, as the shell's bake (ADR 0078 amendment 10) */
     s->session_log = 1; /* VIS2 */
+    s->pick_copy = 1; /* VIS2 */
     strcpy(s->theme, "grey");    /* ui_theme::THEMES[0] */
     strcpy(s->ui_font, "roboto"); /* UiFont::Roboto */
     s->text_size = 12.0f;
@@ -248,6 +249,7 @@ void cc_settings_of(const JrVal *v, cc_settings *s) { /* settings.rs:70-125 from
         s->link_max_deg = f->num;
     if ((f = field(v, "open_app")) && f->type == JR_BOOL) s->open_app = f->b; /* GPU2 */
     if ((f = field(v, "session_log")) && f->type == JR_BOOL) s->session_log = f->b; /* VIS2 */
+    if ((f = field(v, "pick_copy")) && f->type == JR_BOOL) s->pick_copy = f->b; /* VIS2 */
 }
 
 int cc_settings_parse(const char *text, size_t n, cc_settings *s) {
@@ -300,10 +302,10 @@ int cc_settings_set(cc_settings *s, const JrVal *body, Buf *why) {
             unsigned long long u;
             if (as_u64(v, &u) || u > 240) buf_puts(why, "`moving_fps`: a whole number from 0 to 240 (0: draw everything)");
             else t.moving_fps = (unsigned)u;
-        } else if (jr_key_is(m, "moving_proxies") || jr_key_is(m, "gpu_cull") || jr_key_is(m, "draw_visible") || jr_key_is(m, "cull_back") || jr_key_is(m, "refill_offscreen") || jr_key_is(m, "session_log")) {
+        } else if (jr_key_is(m, "moving_proxies") || jr_key_is(m, "gpu_cull") || jr_key_is(m, "draw_visible") || jr_key_is(m, "cull_back") || jr_key_is(m, "refill_offscreen") || jr_key_is(m, "session_log") || jr_key_is(m, "pick_copy")) {
             if (v->type != JR_BOOL) say(why, "`%s`: true or false", m->key);
             else *(jr_key_is(m, "gpu_cull") ? &t.gpu_cull : jr_key_is(m, "draw_visible") ? &t.draw_visible : jr_key_is(m, "cull_back") ? &t.cull_back
-                   : jr_key_is(m, "refill_offscreen") ? &t.refill_offscreen : jr_key_is(m, "session_log") ? &t.session_log : &t.moving_proxies) = v->b;
+                   : jr_key_is(m, "refill_offscreen") ? &t.refill_offscreen : jr_key_is(m, "session_log") ? &t.session_log : jr_key_is(m, "pick_copy") ? &t.pick_copy : &t.moving_proxies) = v->b;
         } else if (jr_key_is(m, "edge_mode")) { /* VIS1 */
             int k = known(EDGE_MODES, NEDGE_MODES, v);
             if (k < 0) buf_puts(why, "`edge_mode`: screen, lines or none");
@@ -359,7 +361,7 @@ int cc_settings_set(cc_settings *s, const JrVal *body, Buf *why) {
         else {
             buf_puts(why, "unknown field `");
             buf_append(why, m->key, m->key_n < 64 ? m->key_n : 64);
-            buf_puts(why, "`, expected one of `coordinates`, `cull_back`, `draw_visible`, `edge_mode`, `gpu_cull`, `link_chord_mm`, `link_detail`, `link_gpu_mb`, `link_max_deg`, `memory_share`, `moving_fps`, `moving_proxies`, `open_app`, `refill_offscreen`, `renderer`, `session_log`, `shell_mode`, `still_px`, `text_size`, "
+            buf_puts(why, "`, expected one of `coordinates`, `cull_back`, `draw_visible`, `edge_mode`, `gpu_cull`, `link_chord_mm`, `link_detail`, `link_gpu_mb`, `link_max_deg`, `memory_share`, `moving_fps`, `moving_proxies`, `open_app`, `pick_copy`, `refill_offscreen`, `renderer`, `session_log`, `shell_mode`, `still_px`, `text_size`, "
                           "`theme`, `ui_font`, `user_email`, `user_name`");
         }
     }
@@ -400,6 +402,7 @@ static void values(JsonW *w, const cc_settings *s, char *const *recent, size_t n
         if (k == 2 && with_renderer) jw_key(w, "link_gpu_mb"), jw_u64(w, s->link_gpu_mb); /* SIZE3: sorted between gpu_cull and memory_share */
         if (k == 2 && with_renderer) jw_key(w, "link_max_deg"), jw_f64(w, s->link_max_deg); /* TESS1 */
         if (k == 5 && with_renderer) jw_key(w, "open_app"), jw_bool(w, s->open_app); /* GPU2: sorted between moving_proxies and recent */
+        if (k == 5 && with_renderer) jw_key(w, "pick_copy"), jw_bool(w, s->pick_copy); /* VIS2: after open_app */
         if (k == 6 && with_renderer) jw_key(w, "renderer"), jw_str(w, s->renderer); /* GPU1: sorted between recent and text_size */
         if (k == 6 && with_renderer) jw_key(w, "session_log"), jw_bool(w, s->session_log); /* VIS2: after renderer */
         if (k == 6 && with_renderer) jw_key(w, "shell_mode"), jw_str(w, s->shell_mode); /* SHELL1: after renderer */
@@ -460,6 +463,7 @@ typedef struct {
     int has_link_chord, has_link_deg; /* TESS1: "link_chord_mm", "link_max_deg" */
     int has_open_app; /* GPU2: the text has an "open_app" member */
     int has_session_log; /* VIS2: the text has a "session_log" member */
+    int has_pick_copy; /* VIS2: the text has a "pick_copy" member */
     char *text;
     size_t n;
 } Now;
@@ -501,6 +505,7 @@ static int now_read(cc_session *s, Now *c) {
         c->has_link_deg = v->type == JR_OBJ && field(v, "link_max_deg") != NULL;
         c->has_open_app = v->type == JR_OBJ && field(v, "open_app") != NULL;
         c->has_session_log = v->type == JR_OBJ && field(v, "session_log") != NULL; /* VIS2 */
+        c->has_pick_copy = v->type == JR_OBJ && field(v, "pick_copy") != NULL; /* VIS2 */
         if (!u->in_mem && v->type != JR_OBJ) snprintf(u->note, sizeof u->note, "the settings are not a JSON object: the defaults");
         else if (!u->in_mem) u->note[0] = 0;
     } else if (c->text && c->n && !u->in_mem) /* settings.rs: broken JSON reads as the defaults */
@@ -565,6 +570,7 @@ int cc_settings_query(cc_session *s, Buf *out) {
         if (k == 2) jw_key(&w, "link_gpu_mb"), jw_bool(&w, 1); /* SIZE3: the WebGL2 viewport's budget across links */
         if (k == 2) jw_key(&w, "link_max_deg"), jw_bool(&w, 1); /* TESS1 */
         if (k == 5) jw_key(&w, "open_app"), jw_bool(&w, files); /* GPU2: the native host's `open` reads it */
+        if (k == 5) jw_key(&w, "pick_copy"), jw_bool(&w, 1); /* VIS2: the WebGL2 3D view's click */
         if (k == 6) jw_key(&w, "refill_offscreen"), jw_bool(&w, 1);
         if (k == 6) jw_key(&w, "renderer"), jw_bool(&w, 1), jw_key(&w, "session_log"), jw_bool(&w, files), jw_key(&w, "shell_mode"), jw_bool(&w, 1), jw_key(&w, "still_px"), jw_bool(&w, 1); /* SHELL1; VIS2: the log with a host */
         jw_key(&w, FIELDS[k]), jw_bool(&w, k == 1 ? webgpu : APPLIES[k] < 0 ? files : APPLIES[k]);
@@ -657,6 +663,8 @@ static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
         if (k == 2 && (v->link_max_deg != 18.0 || c->has_link_deg)) m[nm++] = (cc_settings_member){"link_max_deg", mjb.p, mjb.len};
         /* GPU2: open_app, once set or already in the text (sorted: before recent) */
         if (k == 5 && (v->open_app || c->has_open_app)) m[nm++] = (cc_settings_member){"open_app", v->open_app ? "true" : "false", v->open_app ? 4u : 5u};
+        /* VIS2: pick_copy, once set off or already in the text (sorted: after open_app) */
+        if (k == 5 && (!v->pick_copy || c->has_pick_copy)) m[nm++] = (cc_settings_member){"pick_copy", v->pick_copy ? "true" : "false", v->pick_copy ? 4u : 5u};
         /* VIS1: the 3D view's optimisations, each once set from its default or already in the text (sorted) */
         if (k == 1 && (v->cull_back || c->has_vis1[1])) m[nm++] = (cc_settings_member){"cull_back", v->cull_back ? "true" : "false", v->cull_back ? 4u : 5u};
         /* VIS2: draw_visible, once set off or already in the text (sorted: after coordinates) */
@@ -667,7 +675,7 @@ static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
         if (k == 6 && (strcmp(v->renderer, "auto") || c->has_renderer)) m[nm++] = (cc_settings_member){"renderer", rj, strlen(rj)};
         /* VIS2: session_log, once set off or already in the text (sorted: after renderer) */
         if (k == 6 && (!v->session_log || c->has_session_log)) m[nm++] = (cc_settings_member){"session_log", v->session_log ? "true" : "false", v->session_log ? 4u : 5u};
-        if (k == 6 && (strcmp(v->shell_mode, "priority") || c->has_shell)) m[nm++] = (cc_settings_member){"shell_mode", shj, strlen(shj)}; /* SHELL1 */
+        if (k == 6 && (strcmp(v->shell_mode, "off") || c->has_shell)) m[nm++] = (cc_settings_member){"shell_mode", shj, strlen(shj)}; /* SHELL1 (NUI4: the default off) */
         if (k == 6 && (v->still_px != 0 || c->has_vis1[2])) m[nm++] = (cc_settings_member){"still_px", sj, strlen(sj)};
         buf_init(&vals[k]);
         JsonW w;

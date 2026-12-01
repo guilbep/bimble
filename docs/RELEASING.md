@@ -12,8 +12,8 @@ text are on the tag `v0.19.0` and the branch `oracle/rust`.
    `git pull && git tag ccore-v0.1.0-preview.3 && git push origin ccore-v0.1.0-preview.3`.
    The tag must name `ccore/VERSION`, or the job `ccore-release` stops.
 3. `ccore.yml` runs the suites on Linux and macOS, builds and checks the archives (Linux
-   x86_64 and aarch64, macOS arm64 and x86_64; the Windows x86_64 zip when its job passes: it may
-   still fail without stopping the release) and, when all passed, attaches them and their
+   x86_64 and aarch64, macOS arm64 and x86_64; the Windows x86_64 zip, with the native app `bimble.exe` and its
+   `.pdb` zip beside it (ADR 0089), when its job passes: it may still fail without stopping the release) and, when all passed, attaches them and their
    `SHA256SUMS` to a GitHub prerelease `ccore-v<VERSION>`. It never replaces an asset already
    attached (no `--clobber`): to redo a version, delete its assets or the release by hand first.
    It prints the Homebrew formula and keeps it as the artifact `ccore-formula`.

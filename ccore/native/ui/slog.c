@@ -3,6 +3,7 @@
  * when BIMBLE_LOG_DIR is set. Local only: nothing leaves the machine.
  *
  *   $BIMBLE_LOG_DIR | $XDG_STATE_HOME/bimble/sessions | ~/.local/state/bimble/sessions / <UTC time>-<pid>/
+ *   (macOS, MACAPP: $BIMBLE_LOG_DIR | ~/Library/Logs/bimble/sessions / <UTC time>-<pid>/; crash addresses: atos)
  *     session.log   the app's version, SDL, GPU, display scale, window and swapchain sizes at each change, the settings
  *                   in force, every file and link opened with its times, SDL's errors and assertions, warnings
  *     frames.csv    one row a second: frames, frame ms median / p95 / max, input -> frame median / max, triangles, draws,
@@ -15,9 +16,17 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#ifndef _WIN32
 #include <execinfo.h>
+#endif
 #include <fcntl.h>
+#ifdef __APPLE__
+#include "mac.h" /* MACAPP: the load address and LC_UUID, ~/Library/Logs */
+#elif defined(_WIN32)
+#include "win.h" /* WINAPP: the crash handler (SEH), the .pdb's id, %LOCALAPPDATA%/bimble/Logs */
+#else
 #include <link.h>
+#endif
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -36,16 +45,72 @@ static FILE *f_log, *f_frames, *f_inputs;
 static int crash_fd = -1;
 static uint64_t written;
 static double sec_t0, next_report;
-static float sec_ms[4096], sec_in[512];
-static int sec_n, sec_n3d, sec_nin;
+static float sec_ms[4096], sec_ui[4096], sec_in[512];
+static int sec_n, sec_n3d, sec_nui, sec_nin, sec_still3d, sec_missed;
+static double last_present;
 static SDL_LogOutputFunction sdl_default_log;
 static void *sdl_default_ud;
 
 const char *slog_dir(void) { return dir; }
 
+/* NUI4: the power source and profile (a laptop on battery runs tens of percent slower: runs in two power states are not
+ * compared): "mains" / "battery 62 %" / "unknown", then the power profile (powerprofilesctl) when there is one. */
+void app_power(char *o, size_t n) {
+    snprintf(o, n, "unknown");
+#if defined(__linux__)
+    DIR *d = opendir("/sys/class/power_supply");
+    int mains = -1, cap = -1;
+    struct dirent *e;
+    while (d && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[512], t[32] = "";
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (!fgets(t, sizeof t, f)) t[0] = 0;
+        fclose(f);
+        t[strcspn(t, "\n")] = 0;
+        const char *what = !strcmp(t, "Mains") ? "online" : !strcmp(t, "Battery") ? "capacity" : NULL;
+        if (!what) continue;
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/%s", e->d_name, what);
+        if ((f = fopen(p, "r"))) {
+            int v = -1;
+            if (fscanf(f, "%d", &v) == 1) {
+                if (!strcmp(t, "Mains")) mains = mains == 1 ? 1 : v;
+                else cap = v;
+            }
+            fclose(f);
+        }
+    }
+    if (d) closedir(d);
+    if (mains == 1) snprintf(o, n, "mains");
+    else if (mains == 0 && cap >= 0) snprintf(o, n, "battery %d %%", cap);
+    else if (mains == 0) snprintf(o, n, "battery");
+    else if (cap < 0) snprintf(o, n, "mains (no battery)");
+    FILE *pp = access("/usr/bin/powerprofilesctl", X_OK) == 0 ? popen("/usr/bin/powerprofilesctl get 2>/dev/null", "r") : NULL;
+    if (pp) {
+        char prof[48] = "";
+        if (fgets(prof, sizeof prof, pp)) {
+            prof[strcspn(prof, "\n")] = 0;
+            size_t k = strlen(o);
+            if (prof[0] && k + 20 < n) snprintf(o + k, n - k, ", profile %s", prof);
+        }
+        pclose(pp);
+    }
+#elif defined(_WIN32)
+    win_power(o, n); /* WINAPP: GetSystemPowerStatus */
+#endif
+}
+
 static int base_dir(char *out, size_t n) {
     const char *e = getenv("BIMBLE_LOG_DIR");
     if (e && *e) return snprintf(out, n, "%s", e) > 0;
+#ifdef __APPLE__
+    return mac_library(out, n, "Logs/bimble/sessions");
+#endif
+#ifdef _WIN32
+    return win_local_appdata(out, n, "bimble/Logs/sessions"); /* WINAPP (ADR 0089) */
+#endif
     const char *x = getenv("XDG_STATE_HOME"), *h = getenv("HOME");
     if (x && *x) return snprintf(out, n, "%s/bimble/sessions", x) > 0;
     if (h && *h) return snprintf(out, n, "%s/.local/state/bimble/sessions", h) > 0;
@@ -168,7 +233,8 @@ void slog_sdl_hooks(App *a) {
     SDL_SetLogOutputFunction(sdl_log, NULL);
 }
 
-/* ---- a crash ---- */
+/* ---- a crash (WINAPP: on Windows, native/windows/win.c win_crash_install) ---- */
+#ifndef _WIN32
 static void wr(const char *s) {
     if (crash_fd >= 0) {
         ssize_t r = write(crash_fd, s, strlen(s));
@@ -201,8 +267,10 @@ static void on_signal(int sig) {
     signal(sig, SIG_DFL);
     raise(sig);
 }
+#endif
 
 static char build_id[48];
+#if !defined(__APPLE__) && !defined(_WIN32)
 static int exe_base(struct dl_phdr_info *info, size_t size, void *data) {
     (void)size;
     if (!info->dlpi_name || !info->dlpi_name[0]) { /* the executable: its base and its GNU build id (native/symbolize.sh) */
@@ -225,6 +293,7 @@ static int exe_base(struct dl_phdr_info *info, size_t size, void *data) {
     }
     return 0;
 }
+#endif
 
 int slog_open(App *a) {
     if (!a->session_log) return 0;
@@ -249,6 +318,9 @@ int slog_open(App *a) {
     snprintf(p, sizeof p, "%s/inputs.csv", dir), f_inputs = fopen(p, "w");
     if (!f_log) { dir[0] = 0; return 0; }
     crash_fd = fileno(f_log);
+#ifdef _WIN32
+    win_crash_install(crash_fd); /* WINAPP: an unhandled exception or abort(): a line and the stack into the log */
+#else
     void *warm[2];
     backtrace(warm, 2); /* loads libgcc's unwinder now, not in the handler */
     struct sigaction sa;
@@ -257,12 +329,22 @@ int slog_open(App *a) {
     sigemptyset(&sa.sa_mask);
     int sigs[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE};
     for (size_t i = 0; i < sizeof sigs / sizeof *sigs; i++) sigaction(sigs[i], &sa, NULL);
-    static const char FH[] = "t_s,frames,frames_3d,frame_ms_median,frame_ms_p95,frame_ms_max,input_ms_median,input_ms_max,triangles,draws,tiles,gpu_mb,rss_mb,state\n",
-                      IH[] = "t_s,what,app_ms,frame_ms\n";
+#endif
+    /* NUI4: frame_ms_* over the 3D frames only (the frames of the UI alone, idle redraws among them: ui_*), the 3D still frames
+     * counted apart, the vblanks missed while moving (a swapchain image later than the display's period) */
+    static const char FH[] = "t_s,frames,frames_3d,frame_ms_median,frame_ms_p95,frame_ms_max,input_ms_median,input_ms_max,triangles,draws,tiles,gpu_mb,rss_mb,state,"
+                             "frames_ui,ui_ms_median,ui_ms_max,frames_3d_still,missed_vblanks,anon_mb,file_mb\n",
+                      IH[] = "t_s,what,app_ms,frame_ms," INPUT_SPLIT_HEAD "\n";
     if (f_frames) out(f_frames, FH, sizeof FH - 1); /* the header's newline (it was cut: the first row glued to it) */
     if (f_inputs) out(f_inputs, IH, sizeof IH - 1);
     uintptr_t eb = 0;
+#ifdef __APPLE__
+    eb = mac_exe_base(build_id, sizeof build_id); /* the Mach-O header's address; the build id is the LC_UUID (the .dSYM's) */
+#elif defined(_WIN32)
+    eb = win_exe_base(build_id, sizeof build_id); /* WINAPP: the image base; the build id names the .pdb (GUID and age) */
+#else
     dl_iterate_phdr(exe_base, &eb);
+#endif
     int sv = SDL_GetVersion();
     slog("bimble %s (native), build id %s, pid %d, executable base 0x%lx (crash addresses are relative to it: native/symbolize.sh); SDL %d.%d.%d (%s)",
          CC_RELEASE_VERSION, build_id[0] ? build_id : "none", (int)getpid(), (unsigned long)eb, SDL_VERSIONNUM_MAJOR(sv), SDL_VERSIONNUM_MINOR(sv), SDL_VERSIONNUM_MICRO(sv), SDL_GetRevision());
@@ -292,21 +374,36 @@ void slog_report(App *a, const char *name) {
     buf_free(&b);
 }
 
+/* NUI4: a swapchain image acquired: while the picture moves (frames back to back), each display period past the first is a
+ * vblank missed */
+void slog_present(App *a, double now) {
+    if (a->refresh_hz > 1 && last_present > 0 && (a->moving || a->anim_on)) {
+        double period = 1000.0 / a->refresh_hz, k = (now - last_present) / period;
+        int miss = (int)(k + 0.5) - 1;
+        if (miss > 0 && miss < 120) a->missed_vbl += (uint64_t)miss, sec_missed += miss;
+    }
+    if (a->moving || a->anim_on) a->presents_moving++;
+    last_present = now;
+}
+
 void slog_frame(App *a, double now, int drew3d, double frame_ms) {
     if (!f_log) return;
-    if (sec_n < 4096) sec_ms[sec_n] = (float)frame_ms;
-    sec_n++, sec_n3d += drew3d;
+    if (drew3d && sec_n3d < 4096) sec_ms[sec_n3d] = (float)frame_ms;
+    if (!drew3d && sec_nui < 4096) sec_ui[sec_nui] = (float)frame_ms;
+    sec_n++, sec_n3d += drew3d, sec_nui += !drew3d, sec_still3d += drew3d && !a->moving;
     if (now - sec_t0 >= 1000) {
-        int n = sec_n < 4096 ? sec_n : 4096;
-        double m, p, x, im, ip, ix;
-        pct(sec_ms, n, &m, &p, &x), pct(sec_in, sec_nin < 512 ? sec_nin : 512, &im, &ip, &ix);
+        double m, p, x, im, ip, ix, um, up, ux;
+        pct(sec_ms, sec_n3d < 4096 ? sec_n3d : 4096, &m, &p, &x), pct(sec_in, sec_nin < 512 ? sec_nin : 512, &im, &ip, &ix);
+        pct(sec_ui, sec_nui < 4096 ? sec_nui : 4096, &um, &up, &ux);
         nv_render_stats st = nv_render_get_stats(a->r);
-        uint64_t rss = app_rss(NULL);
-        char row[400];
-        int k = snprintf(row, sizeof row, "%.0f,%d,%d,%.2f,%.2f,%.2f,%.1f,%.1f,%llu,%u,%u,%.1f,%.1f,%s\n", (now - a->t_start) / 1000, sec_n, sec_n3d, m, p, x, im, ix,
-                         (unsigned long long)st.tris, st.draws, st.tiles, st.gpu_bytes / 1048576.0, rss / 1048576.0, a->moving ? "moving" : "still");
+        uint64_t rss = app_rss(NULL), an, fl;
+        app_rss_split(&an, &fl);
+        char row[480];
+        int k = snprintf(row, sizeof row, "%.0f,%d,%d,%.2f,%.2f,%.2f,%.1f,%.1f,%llu,%u,%u,%.1f,%.1f,%s,%d,%.2f,%.2f,%d,%d,%.1f,%.1f\n", (now - a->t_start) / 1000, sec_n, sec_n3d, m, p, x, im, ix,
+                         (unsigned long long)st.tris, st.draws, st.tiles, st.gpu_bytes / 1048576.0, rss / 1048576.0, a->moving ? "moving" : "still", sec_nui, um, ux,
+                         sec_still3d, sec_missed, an / 1048576.0, fl / 1048576.0);
         out(f_frames, row, (size_t)k);
-        sec_n = sec_n3d = sec_nin = 0, sec_t0 = now;
+        sec_n = sec_n3d = sec_nui = sec_nin = sec_still3d = sec_missed = 0, sec_t0 = now;
     }
     if (now >= next_report) next_report = now + 10000, slog_report(a, "report.txt");
 }
@@ -315,8 +412,9 @@ void slog_input(App *a, const char *what, double app_ms, double ms) {
     if (!f_log) return;
     if (sec_nin < 512) sec_in[sec_nin++] = (float)ms;
     if (ms > 100 && f_inputs) {
-        char row[200];
-        int k = snprintf(row, sizeof row, "%.1f,%s,%.1f,%.1f\n", (app_now() - a->t_start) / 1000, what, app_ms, ms);
+        char row[480], sp[300];
+        input_split_row(a, sp, sizeof sp);
+        int k = snprintf(row, sizeof row, "%.1f,%s,%.1f,%.1f,%s\n", (a->input_t - a->t_start) / 1000, what, app_ms, ms, sp);
         out(f_inputs, row, (size_t)k);
     }
 }

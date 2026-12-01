@@ -5,7 +5,7 @@
 // origin must sit where the triangles are. It used to be the first link ready: a small link at 0, ready first, put
 // every other link at 155 mm steps (this test fails on that code). Checks:
 //   1. the same synthetic building (a slab 18,300 mm long, 14 columns, two beams 15.6 m, a 12 m beam turned 30 degrees) linked
-//      alone at 0 and, at 2,600 km, beside a small link at 0: the same picture (at most 0.2 % of pixels differ);
+//      alone at 0 and, at 2,600 km, beside a small link at 0: the same picture (at most 0.2 % of the 3D view's pixels differ);
 //   2. Measure on the building at 0 and far: 18,300 mm to 1.5 mm (far too: MEAS2 measures each link in its own frame);
 //   3. the session log names the scene origin and the far link (f32 steps reported).
 // Without the binary, SDL3 or a Vulkan device: "skipped: <why>"; CCORE_NATIVE_REQUIRED=1 makes that a failure.
@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { readPng, inkShare, diffShare } from "./lib/png.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const BIN = process.env.NATIVE_BIN ?? join(CCORE, "out/app/bimble");
+const BIN = process.env.NATIVE_BIN ?? join(CCORE, process.platform === "win32" ? "out/app/bimble.exe" : "out/app/bimble"); // WINAPP: .exe
 const REQUIRED = process.env.CCORE_NATIVE_REQUIRED === "1";
 let passed = 0, failed = 0;
 const check = (name, ok, detail = "") => {
@@ -106,9 +106,66 @@ quit
       check(what, l.startsWith("drive: ok"));
     }
   }
+  // NUI4: the fit (Fit all, the section box's first fit) takes the group of links holding most of the geometry: the local
+  // link 2,600 km away is left out and said; fitted alone on request; an element of it selected, its group is fitted (the
+  // old fit took every link: a box 2,600 km wide, and no such step). WINAPP: fitted alone, the far link is drawn at the
+  // scene origin (f32 steps under a mm: expect_origin_near) and five clicks along its beam each select it (the old code
+  // drew it 2,864 km away in 171 mm steps: the beam elsewhere, the clicks on the background; WARP missed the one click)
+  const rf = run("geo-fit", `
+open :new
+wait 300
+link_folder ${g1}
+wait complete
+frames 3
+action section_box
+frames 3
+expect_box on
+action section_box
+frames 3
+action fit
+frames 3
+expect_fit_left 1
+fit_far
+wait 500
+shot fitfar.png
+expect_origin_near a-local.ifc
+click 0.438 0.18
+frames 5
+expect_link a-local.ifc
+click 0.467 0.39
+frames 5
+expect_link a-local.ifc
+click 0.509 0.71
+frames 5
+expect_link a-local.ifc
+click 0.524 0.81
+frames 5
+expect_link a-local.ifc
+click 0.482 0.5
+frames 5
+expect_link a-local.ifc
+action fit
+frames 3
+expect_fit_left 1
+quit
+`);
+  check("geo-fit: exits 0, no signal", rf.code === 0 && !rf.signal, `${rf.code} ${rf.signal ?? ""} ${rf.err.trim().split("\n").slice(-2).join(" | ")}`);
+  for (const l of rf.err.split("\n").filter((x) => /^drive: (ok|FAIL) /.test(x))) check(`geo-fit: ${l.slice(7).replace(/^(ok|FAIL) /, "")}`, l.startsWith("drive: ok"));
+  const bx = rf.err.match(/section box on \(got on; min (\S+) (\S+) (\S+) max (\S+) (\S+) (\S+)\)/);
+  const size = bx ? Math.max(bx[4] - bx[1], bx[5] - bx[2], bx[6] - bx[3]) : Infinity;
+  check(`geo-fit: the section box's first fit is around the building, not the far link (${(size / 1000).toFixed(1)} m, at most 100 m)`, size <= 100000);
+  const lefts = [...rf.err.matchAll(/left out: (\S+)\)/g)].map((m) => m[1]);
+  check(`geo-fit: the far link left out, then (its element selected) the building (${lefts.join(", ")})`, lefts[0] === "a-local.ifc" && lefts[1] === "b-building.ifc");
   let share = 1, detail = "";
   try {
-    const a = readPng(join(r0.out, "geo.png")), b = readPng(join(r1.out, "geo.png"));
+    // NAVCUBE: the 3D view's rectangle (scale 1: left panel 296 px, tabs to 216 px, status bar 32 px), not the window: the
+    // status bar counts the links (1 here, 2 there) since the element count was fixed, the links panel lists them
+    const view = (img) => {
+      const x0 = 296, y0 = 216, w = img.width - x0, h = img.height - 32 - y0, out = Buffer.alloc(w * h * 4);
+      for (let j = 0; j < h; j++) img.rgba.copy(out, j * w * 4, ((y0 + j) * img.width + x0) * 4, ((y0 + j) * img.width + x0 + w) * 4);
+      return { width: w, height: h, rgba: out };
+    };
+    const a = view(readPng(join(r0.out, "geo.png"))), b = view(readPng(join(r1.out, "geo.png")));
     share = diffShare(a, b), detail = `${(share * 100).toFixed(3)} % of pixels differ; ink ${(inkShare(a) * 100).toFixed(1)} %`;
     check("geo: the picture at 0 is not blank", inkShare(a) > 0.02, detail);
   } catch (e) { detail = String(e); }

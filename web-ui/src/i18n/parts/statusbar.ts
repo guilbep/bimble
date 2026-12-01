@@ -2,6 +2,8 @@
 export const fr = {
   "status.hint": "Glisser : orbite · Clic droit + glisser : panoramique · Molette : zoom · Poignées : zone de coupe",
   "status.hintPlan": "Glisser : panoramique · Molette : zoom",
+  "status.hintShiftScroll": "Maj + molette : panoramique", // NAVCUBE (docs/spec/navigation.md)
+  "status.hintWalk": "{key} : marcher",
   "status.selectedOne": "1 sélectionné",
   "status.selected": "{n} sélectionnés",
   "status.sectionBox": "Zone de coupe",
@@ -23,6 +25,8 @@ export const fr = {
 export const en: Record<keyof typeof fr, string> = {
   "status.hint": "Drag: orbit · Right-drag: pan · Scroll: zoom · Handles: section box",
   "status.hintPlan": "Drag: pan · Scroll: zoom",
+  "status.hintShiftScroll": "Shift + scroll: pan", // NAVCUBE (docs/spec/navigation.md)
+  "status.hintWalk": "{key}: walk",
   "status.selectedOne": "1 selected",
   "status.selected": "{n} selected",
   "status.sectionBox": "Section box",

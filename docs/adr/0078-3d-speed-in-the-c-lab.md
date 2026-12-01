@@ -969,6 +969,57 @@ on his data; every optimisation a setting with a good default and an off value).
    (`boxHidden`'s `beyond`). The whole frame after such a resize drew 22 M triangles instead of 105 M.
 73. **The pyramid's read-back waits for the last frame's fence**: its `getBufferSubData` is a synchronous round trip to
    the GPU process, which waited behind the frame drawn since.
+74. **The wheel's and an orbit's pivots come from the pointer's readout** (28 Nov 2026, the red `main` after preview.8): the
+   status bar's readout, made while the pointer rested on the picture now on screen (after the frame, the GPU idle, 200
+   ms after an input), is kept with its pointer position and frame; a wheel or a press there takes its element and point
+   without reading anything. A one-pixel read at the input, even with the page's last frame done, waited behind the GPU
+   process's other work (another canvas: 1.6 s on SwiftShader). A pointer that did not rest (moved and wheeled within one
+   frame or 200 ms of an input) still reads at the input when the GPU is idle (`nav.pivotPick` "readout read now"), else
+   the plane at once ("gpu busy"). **Alternative:** the plane whenever no readout is there (no read on an input's path at
+   all): a quick move and wheel would zoom about the plane for the whole gesture; left open (see "What is left").
+75. **A canvas resize waits for the GPU** (28 Nov 2026): the size comes from the viewport's box, and a new drawing buffer
+   is made only once the last frame's fence has signalled; meanwhile the canvas keeps its size in CSS px (the viewport
+   clips it, or shows its ground beside it), the fill stops and each loop asks again. Setting `canvas.width` is a
+   synchronous round trip to the GPU process that waited behind the frames still drawn: 190 to 815 ms of a click's or an
+   Escape's main thread on 2 cores with SwiftShader (the properties panel opens and closes with the selection).
+   `lab_links_3d`'s hide feedback (the panel closes): 72.6 and 123.7 ms against 252.7 ms on the code before, at load
+   3.6-7.1. **Alternative:** the panel over the canvas (no resize at all): a design change, left to step 2's ticket.
+76. **A selection change is drawn first, the host told after that frame** (28 Nov 2026): a click on the viewport and
+   Escape colour the new selection at once (the viewport's own copy, `localSel`, over the kept picture or in a feedback
+   frame), then, in a frame callback after the viewport's and a task, call the host (`select`: its POST, the change read
+   at once, the panels' query batch, all synchronous on the native host) and the panels follow; the host's state replaces
+   the copy when it arrives. Before, those three requests and the properties panel's DOM came before the frame: a press
+   took 55 to 274 ms of page on 2 cores with SwiftShader. After: a press 20 to 69 ms, Escape 4 to 17 ms (same 2 cores, the
+   page instrumented). The frame that ends a selection's page part in `lab_inputs_links` must show that selection,
+   applied after the input (`__bbGl.selDrawn`): a refill of the change before no longer ends it (the "click 60 ms after
+   Escape" read 1.3 to 6.8 ms in half the runs that way). **Alternative:** one host request instead of three (the change
+   and the batch in the select's answer): a protocol change in `server.c`, outside this ticket's files.
+   The copy never stays wrong: the host's answer (the one asked, another the core chose, or a refusal) is drawn from the
+   next loop; a change not given at once is waited for, at most 1 s; while the copy stands the properties panel reads
+   ("Reading the element…") or shows nothing, never the previous element (`selectionPending`).
+77. **A click picks from a copy of the element attachment, read while idle** (setting `pick_copy`, default on; off: the
+   pick as before): once per complete picture (nothing left out by the budget, no outlines, no proxies drawn, the fill
+   done), the attachment is read into the page without waiting (a pixel-pack buffer and a fence, polled while idle;
+   `gl/target.ts` `readIds`). A click takes the element under the pixel from it only when it is the picture on screen for
+   this camera, size and what is shown (the exact pick's own key, `idPickKey`, against the camera now); else, or on a
+   proxy's pixel, the exact pick (a pixel read and the ray against that element, or the scan of every element, and for a
+   link's element its triangles read back from the GPU: 20 to 85 ms of a press on 2 cores, more behind a busy GPU). The
+   copy is let go with the setting off, the page hidden or no model. Memory: 4 MB at 1280 x 800, 33 MB at 4K.
+   `lab_pick_copy.mjs`: on grids of 144 to 1,032 pixels, at device pixel ratio 1 and 2, the copy's element is the exact
+   pick's (on a joint either side), settled, after a camera change, during a moving frame (the copy not used), right
+   after the front element is hidden (never answered) and after, far from the scene (the copy's picture has no proxies),
+   and nothing from the copy with `pick_copy` off. **Alternative:** the 1-pixel read at the click (a synchronous wait on
+   the GPU process) or the scan.
+78. **An element hidden is drawn first, the host told after that frame** (30 Nov 2026, GitHub's `lab_links_3d` "hide an
+   element of a link" 205 ms): a view rule hiding one element (the Navigator's, `viewRule`) goes through
+   `viewportKeys.ruleAfterFrame`: the viewport hides it at once (`localHide`: what is shown, its batches, the state
+   texture, a feedback frame) and calls the host in a frame callback after the viewport's, then a task; the host's sets
+   replace it when they arrive, at once on a refusal, after 1 s without an answer. Other rules (a class, a storey, a link,
+   show, isolate) still ask the host first. On battery, this machine: the feedback 13 to 23 ms (85 to 113 ms before), 7 to
+   20 ms on a machine 6 times slower than the reference (85 to 104 ms before). `lab_links_3d` times a change from the
+   frame callback's start (the condition's own pick, a scan of every element after a hide, is the test's work, not the
+   page's: most of GitHub's 205 ms) and checks that the first frame without the element came before the host's answer
+   (fails on the code before).
 
 ### Evidence (ticket VIS2)
 
@@ -1032,6 +1083,28 @@ Planned as its own tickets, each behind the setting `tiles` (off until measured 
    dropped for links. The open model keeps today's path unless tiles come out simpler. WebGPU follows (its panel row says
    WebGL2 only until then).
 
+## Amendment 10 (28 Nov 2026, ticket NUI4): the exterior shell not baked by default
+
+Decided by the orchestrator under the owner's delegation, from the numbers of ticket NUI4:
+
+- **What it costs.** Baking the per-link shell (amendment 8) added 73 % to re-indexing the owner's 17-link project (55 s
+  without, 95 s with, on mains). On the 17 synthetic links, a fresh index took 18-30 % longer. On battery, his first open
+  after the format change took 178 s.
+- **Nobody uses it yet.**
+  - The native app's exterior-first order measured no sooner (NUI3: loader throughput is the bound), and the native app
+    now leaves the cross-link shell off.
+  - The page has no tile path: nothing in it walks with `CC_TILES_SEL_PRIORITY` or fetches `&shell=1`.
+
+So:
+
+- `cc_tiles_default` bakes no shell (`shell=0`).
+- The bake and the walk modes stay behind their settings: `BIMBLE_TILES shell=64x1024` bakes it, and `shell_mode`
+  orders the walk by it.
+- `shell_mode` defaults to `off` in the core too. The page's settings row stays and says that it needs the bake.
+- Existing caches record the old bake settings, so they are re-indexed once (not reconverted). The links' message says
+  "re-indexing (settings changed)": the session log and the native Links panel show it.
+- The shell returns as a default when the page's tile path can show a gain in the time to the first correct picture.
+
 ## What is left
 
 From ticket TILE1 (amendment 6): the page drawing by tiles (VIS1) and a native viewer (NAT2); then `HLOD` dropped (or
@@ -1056,6 +1129,10 @@ From ticket VIS1 (amendment 7):
   the masks for the resized pyramid on the feedback frame, the canvas resize itself (the panel over the canvas instead);
   the skip is removed when the cases pass 10 of 10 on the real GPU. The same path is the lead for the press after
   Escape on the owner's project.
+- **Reads on an input's path** (decision 74): a pointer that did not rest still reads one pixel at the wheel or the press
+  (1.6 s behind another canvas's work on SwiftShader, `lab_input_time.mjs`); a click's pick reads the element attachment
+  too (and a link's triangles by `getBufferSubData` when its detail is not in the page). Without them: the plane for a
+  quick move and wheel, and a pick from a read-back copy of the element attachment made while idle.
 - **`draw_visible` on a real project of links**: done by amendment 9 (VIS2: f32 at georeferenced coordinates, copies'
   shape offsets; on by default). **The fill counts what culling left out**: done (amendment 9, decision 67).
 

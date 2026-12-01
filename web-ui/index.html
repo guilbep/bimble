@@ -2,16 +2,13 @@
 <html lang="en" class="bb">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bimble lab</title>
-</head>
-<body>
-  <div id="app"></div>
   <script>
     // URL1 (ADR 0074, ADR 0086): a link in the address (#open= or ?open=) shows its opening card while the HTML is parsed,
     // not after the app's bundle has loaded and run (on a slow machine that was over 200 ms after the navigation's start).
-    // Plain DOM, styled inline (the stylesheet may not be there yet), inside #app: the app's mount replaces it with its own
-    // card (ShellNotice, the same words: openurl.opening) before the next paint. The address is untrusted: text only.
+    // VIS2 (28 Nov): first in <head>, before any stylesheet (the build adds its own to <head>: a classic script after a
+    // stylesheet waits for it, 216 ms with the CPU throttled 10 times on GitHub's runner); so the card hangs from <html>
+    // (no <body> yet), plain DOM styled inline, and main.ts removes it when the app is mounted (ShellNotice's card, the same
+    // words: openurl.opening, replaces it before the next paint). The address is untrusted: text only.
     (() => {
       try {
         const raw = new URLSearchParams(location.hash.slice(1)).get("open") ?? new URLSearchParams(location.search).get("open");
@@ -27,10 +24,16 @@
         p.style.margin = "0";
         p.textContent = fr ? `Ouverture d'un modèle depuis ${host}…` : `Opening a model from ${host}…`;
         card.appendChild(p), back.appendChild(card);
-        document.getElementById("app").appendChild(back);
+        back.id = "bb-opening-static";
+        document.documentElement.appendChild(back);
       } catch { /* the app shows its own card */ }
     })();
   </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bimble lab</title>
+</head>
+<body>
+  <div id="app"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

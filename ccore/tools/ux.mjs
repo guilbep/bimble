@@ -67,6 +67,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 import { port } from "../test/ports.mjs";
 import { CHROMIUM, LAB_GPU, checkGpu, gpuFlags, rendererInfo } from "../test/lib/chromium.mjs";
+import { powerState } from "./power.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = resolve(CCORE, "../web-ui");
@@ -1022,7 +1023,7 @@ async function main() {
   const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: CCORE }).toString().trim();
   const dirty = execFileSync("git", ["status", "--porcelain", "--", "../web-ui/src", "src", "session"], { cwd: CCORE }).toString().trim() !== "";
   const R = { commit, dirty, date: `${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`, runS: Math.round((Date.now() - T0) / 1000) + (M?.runS ?? 0),
-    machine: `${platform()} ${release()} ${arch()}, ${cpus().length} CPUs, ${Math.round(totalmem() / 2 ** 30)} GB`, load0: M ? `${M.load0}; this run ${load0}` : load0, loadT, numbersNote,
+    machine: `${platform()} ${release()} ${arch()}, ${cpus().length} CPUs, ${Math.round(totalmem() / 2 ** 30)} GB; ${powerState().line}`, load0: M ? `${M.load0}; this run ${load0}` : load0, loadT, numbersNote,
     // the verdict pass's one-run times obey the same rule as the medians: none above load 4
     oneRunLoad: Number(load0.split(" ")[0]), noOneRun: Number(load0.split(" ")[0]) > 4 && !FORCE,
     builds: [...new Set([...(M?.builds ?? []), ...BUILDS])], models: [...new Set([...(M?.models ?? []), ...MODELS])], largeCount, localCount: measure.find((m) => m.model === "local")?.count ?? null,

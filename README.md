@@ -19,7 +19,7 @@ and as an MCP server for agents (ADR 0067–0069, ADR 0072).
 <!-- status:begin -->
 <!-- Written by `node ccore/tools/status.mjs --write` from ccore/results/. Do not edit between the markers: `ci/run.sh unit` checks them. -->
 
-## Status (version `0.1.0-preview.8`)
+## Status (version `0.1.0-preview.9`)
 
 A preview. Each number is copied from a generated report under `ccore/results/`; the sources and
 the conditions of each number are listed under the list.
@@ -44,10 +44,10 @@ the conditions of each number are listed under the list.
   (Ctrl N: the browser keeps it). The Rust answers were dumped from a development build that
   reports `bimble 0.18.1`, not from v0.19.0.
   6 controls still shown are not served by the C core; the report lists them.
-- **Size** [3]: 89,938 lines of C; the viewer wasm 643,169 bytes (300,063 gzip, 64.3 % of
+- **Size** [3]: 93,721 lines of C; the viewer wasm 643,169 bytes (300,063 gzip, 64.3 % of
   its 1,000,000-byte limit), the editor wasm 1,406,131 bytes (576,447 gzip), the native program
-  3,608,016 bytes (stripped), the Linux aarch64 release archive 5,892,227 bytes.
-  That archive was built on the dev machine with a stale `web/ccore/` copy inside (2,098,769 bytes
+  3,608,016 bytes (stripped), the Linux aarch64 release archive 5,894,724 bytes.
+  That archive was built on the dev machine with a stale `web/ccore/` copy inside (2,098,791 bytes
   before compression) that the CI archive does not have.
 - **Speed** [4]: Lighthouse performance (desktop / mobile, median of 3 runs): 80 / 75 for the
   current build served locally on the dev machine under load (load average 17.89 at the start);
@@ -83,8 +83,8 @@ Sources and conditions:
 <!-- status:end -->
 
 Not yet: the boolean kernel in wasm (the browser build cuts box and convex prism openings itself
-and draws the others uncut), Windows (its CI job and release zip are new and still allowed to
-fail), collaboration, rebar, steel. See [ROADMAP.md](ROADMAP.md).
+and draws the others uncut), a signed Windows build (the zip is unsigned and tested on a software
+GPU only), collaboration, rebar, steel. See [ROADMAP.md](ROADMAP.md).
 
 ## Try it
 
@@ -100,6 +100,17 @@ fail), collaboration, rebar, steel. See [ROADMAP.md](ROADMAP.md).
   with a native 3D view and the lab's ribbon in one window: `./bimble project.bimble` (no file: the
   Home screen). It needs SDL 3.4 or newer and a Vulkan driver; for large linked projects. Build it
   from source with `make native` (SDL3 and FreeType installed).
+- **Native macOS app (preview, ADR 0088):** `bimble-<version>-macos-arm64.dmg` (Apple Silicon) or
+  `-macos-x86_64.dmg` (Intel; checked on CI only) on the same prerelease; drag `bimble.app` to Applications. It is
+  signed ad hoc, not notarised: the first time, on macOS 15 and newer, open it, then System Settings → Privacy &
+  Security → **Open Anyway** ([Apple](https://support.apple.com/en-us/102445)); on macOS 11–14, right-click → Open;
+  or once in Terminal `xattr -dr com.apple.quarantine /Applications/bimble.app`. macOS 11 or newer.
+- **Windows (preview, ADR 0089):** `bimble-ccore-<version>-x86_64-windows.zip` on the same prerelease holds
+  `bimble.exe`, the native app (Direct3D 12), and `bimble-ccore.exe open model.ifc` for the lab in the browser. Unzip
+  it anywhere, nothing is installed. Windows 10 (1903) or newer, x64. It is not signed: the first time, SmartScreen says
+  "Windows protected your PC": **More info**, then **Run anyway**
+  ([Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)). Windows 11 with
+  Smart App Control on blocks unsigned programs.
 - **Homebrew:** `brew tap guilbep/bimble https://github.com/guilbep/bimble && brew install
   bimble-ccore`.
 - **For agents:** `bimble-ccore mcp model.bimble` is an MCP server over stdio (`ccore/README.md`).

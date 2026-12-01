@@ -43,7 +43,7 @@ const hosts = [];
 async function startHost(port, args) {
   const h = spawn(BIN, [...args.flags ?? [], String(port), ...args.model ? [args.model] : []], {
     cwd: tmp, // FIXSES: a file written without a folder would land here (checked below)
-    env: hostEnv({ BIMBLE_TOKEN: TOKEN, CCORE_SEED: "1" }), stdio: ["ignore", "ignore", "pipe"],
+    env: hostEnv({ BIMBLE_TOKEN: TOKEN, CCORE_SEED: "1", BIMBLE_TEST_QUIT: "1" }), stdio: ["ignore", "ignore", "pipe"],
   });
   h.log = "";
   h.stderr.on("data", (d) => (h.log += d));
@@ -70,8 +70,9 @@ async function startHost(port, args) {
     return { status: r.status, magic: b.subarray(0, 4).toString("latin1"), elements: b.length >= 16 ? b.readUInt32LE(12) : -1, triangles: b.length >= 24 ? b.readUInt32LE(20) / 3 : -1 };
   };
   const change = async () => JSON.parse(await (await fetch(`http://127.0.0.1:${port}/change?since=0&t=${TOKEN}`)).text()).change;
-  const stop = async () => {
-    h.kill("SIGTERM");
+  const stop = async () => { // WINAPP: on Windows the clean stop is POST /quit (BIMBLE_TEST_QUIT; no SIGTERM there)
+    if (process.platform === "win32") await fetch(`http://127.0.0.1:${port}/quit?t=${TOKEN}`, { method: "POST" }).catch(() => {});
+    else h.kill("SIGTERM");
     for (let i = 0; i < 200 && h.exitCode === null && h.signalCode === null; i++) await sleep(10);
   };
   return { h, call, q, act, mesh, change, stop };
@@ -295,7 +296,7 @@ try {
   const og2 = await H.act("open", { path: garbage });
   check("a failed open keeps the open model", og2.status === 400 && (await H.q("state")).file === "x.bimble", og2.text);
   await H.stop();
-  check("host exits 0 on SIGTERM", H.h.exitCode === 0, `${H.h.exitCode} ${H.h.signalCode}`);
+  check(process.platform === "win32" ? "host exits 0 on POST /quit" : "host exits 0 on SIGTERM", H.h.exitCode === 0, `${H.h.exitCode} ${H.h.signalCode}`);
 
   // The session file follows the opened path (default name <model>.ccore-session).
   const a = join(tmp, "a.json");

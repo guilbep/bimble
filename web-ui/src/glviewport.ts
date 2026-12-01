@@ -73,8 +73,9 @@ import {
   viewportKeys, // KEY1: Esc and Delete in the viewport (shell/keys.ts)
   pointer, coordinates, // KEY1: the status bar's pointer coordinates
   runAction, viewAdd, // VIEWSHEET: the section tool
-  annotate, annotateCall, boxTool, deleteAnnotation, moveAnnotation, openViews, placing, select, selectLinked, state, toolCall,
+  annotate, annotateCall, boxTool, deleteAnnotation, moveAnnotation, openViews, placing, select, selectLinked, selectionPending, state, toolCall,
   viewAnnotations, viewClip, visibility, visibilitySets, measure, measureCall, type MeasureState,
+  viewRule, // VIS2: an element hidden drawn first
   settingOut, // SETOUT
   userSettings, // 3D1: moving_fps
   refPlanes, // WAVE1B
@@ -709,7 +710,9 @@ interface GlStats {
    *  what they came from, double-click fits. */
   nav: { picks: number; zoomPivot: number[] | null; zoomFrom: "hit" | "plane" | null; orbitPivot: number[] | null;
     orbitFrom: "hit" | "selection" | "target" | null; fits: number;
-    /** VIS2: the pick the last pivot came from ("readout": the last picture's element attachment, that element alone). */
+    /** VIS2: where the last pivot came from: "readout" (the pointer's readout made on this picture: no read on the input's
+     *  path), "readout read now" (none made yet: the one-pixel read at the input, the GPU idle), "gpu busy" (the plane, the
+     *  selection or the target at once). */
     pivotPick?: string | null };
   /** Test hooks (NAV1): the eye (world mm, 3D), an element's box (world mm) by GlobalId (the open model). */
   navEye?: () => number[] | null;
@@ -807,6 +810,19 @@ interface GlStats {
   linkDraw?: { name: string; visible: boolean; colour: number; xf: ModelXf }[];
   /** LNK3D (E): the notes on linked elements as last drawn (client px of the anchor) and the selected one. */
   notes?: { link: string; element: string; text: string; drawn: boolean; x: number; y: number }[];
+  /** VIS2 (a test hook): the last click's element and the drawing buffer's size then (a resize may be pending). */
+  lastClick?: { id: string | null; w: number; h: number; from: string | null };
+  /** VIS2 (a test hook): a click's element at a client pixel, from the element attachment's copy or the exact pick. */
+  pickClickAt?: (cx: number, cy: number, copy: boolean) => { id: string | null; link: string | null; from: string | null };
+  /** VIS2: the selection the last frame shows (selection ids | link | linked id) and when the viewport applied it. */
+  selDrawn?: { key: string; at: number };
+  /** VIS2: elements hidden by the viewport first, the host told after the frame. */
+  rulesAfterFrame?: number;
+  /** VIS2: selection changes drawn first, the host told after the frame; those the host refused. */
+  selectsAfterFrame?: number;
+  selectRefused?: number;
+  /** VIS2: canvas resizes put off until the GPU had finished the last frame (a new drawing buffer waits for it). */
+  resizeDeferred?: number;
   /** VIS2: the key the viewport last asked `link_notes` with (the links' count, the mesh's rev and size): a test tells a
    * re-ask the mesh caused (a link's detail arriving) from one a selection caused. */
   notesKey?: string;
@@ -1525,6 +1541,21 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   let seenSwitches = ""; // VIEWSHEET: the pressed switches the viewport draws with
   // ---- end Q2 ----
   let selKey = "";
+  // VIS2 (28 Nov): a selection change drawn at once, the host told after that frame (viewportKeys.selectAfterFrame): the
+  // click's or Escape's three synchronous host requests (select, its change, the panels' query batch) and the panel's
+  // DOM came before the frame (55 to 274 ms of a press on 2 cores with a CPU rasteriser); until the host's state has it,
+  // the viewport colours this one
+  let localSel: { selection: string[]; linked: { link: string; id: string } | null } | null = null;
+  const selNow = () => localSel ?? { selection: state.value.selection, linked: state.value.linked ?? null };
+  const stateSelKey = () => `${state.value.selection.join(",")}|${state.value.linked?.link ?? ""}|${state.value.linked?.id ?? ""}`;
+  /** The copy let go: the host's selection drawn from the next loop (within one frame), the panels read it. */
+  const dropLocalSel = () => { localSel = null, hostWait = null, selectionPending.value = false; };
+  // (a select whose change the host did not give at once: the copy stays until the host's selection changes, at most 1 s)
+  let hostWait: { before: string; until: number } | null = null;
+  let selAppliedAt = 0, selFull = "";
+  // VIS2: the pictures drawn (draw(), not overpaint) and the click's pick from the element attachment's copy, read back
+  // while idle (gl/target.ts readIds): a click picks without a pixel read or a scan when that copy is the picture on screen
+  let pictureGen = 0, picProxied = 0;
   // Camera (bimble-render Camera): orbit around `target` at `distance`, z up.
   let yaw = HOME_YAW + projectNorth(), pitch = HOME_PITCH, distance = 10000;
   /** A view-cube turn in progress (lib.rs `turn`). */
@@ -1592,7 +1623,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   /** Edges found on screen: in 3D (not in a plan, where the drawing's lines stay), with the target, unless a bench hook asks the line pass. */
   const screenEdgesNow = () => !!tgt && !plan && stats.lineEdges !== true && opt().edge_mode === "screen" && pressed("edges", true) && !stats.noEdges;
   /** VIS1: the 3D view's optimisations as stored (the owner: each a setting with a good default and an exact value). */
-  const opt = () => { const v = userSettings.value?.values; return { edge_mode: v?.edge_mode ?? "screen", cull_back: v?.cull_back ?? false, still_px: v?.still_px ?? 0, refill_offscreen: v?.refill_offscreen ?? true }; };
+  const opt = () => { const v = userSettings.value?.values; return { edge_mode: v?.edge_mode ?? "screen", cull_back: v?.cull_back ?? false, still_px: v?.still_px ?? 0, refill_offscreen: v?.refill_offscreen ?? true, pick_copy: v?.pick_copy ?? true }; };
   stats.frameRecs = ftime.log, stats.gpuTimer = ftime.timer;
   const motionWin = () => Math.max(MOTION_MS, 2 * lastFrameMs);
   /** VIS1: a hide, an isolate, a link shown or hidden: when a whole frame is estimated over FEEDBACK_MS, the next frame
@@ -1795,9 +1826,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   const colours = (): void => {
     const m = mesh;
     if (!m) return;
-    const linked = state.value.linked ?? null;
+    const now = selNow(), linked = now.linked;
     // A linked element selected: its id is the selection; the open model's same id is not selected.
-    const sel = new Set(linked ? [] : state.value.selection);
+    const sel = new Set(linked ? [] : now.selection);
     const colourOf = (e: number) => {
       const k = m.model?.[e] ?? 0;
       return k > 0
@@ -1957,6 +1988,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (tgt) tgt.present(scr, E0, E1); // VIS1
     drawOverlay();
     stats.frames++;
+    stats.selDrawn = { key: selFull, at: selAppliedAt }; // VIS2
     perfFrame(false, tOver, gl); // GPU1
     stats.overpaints = (stats.overpaints ?? 0) + 1;
     return true;
@@ -2534,8 +2566,15 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     return null;
   };
   // ---- end LNK3D ----
-  /** visibility.rs hidden_by over the whole sets. */
+  // VIS2 (28 Nov): elements hidden by the viewport first (ruleAfterFrame), until the host's sets have them, it refused, or 1 s
+  let localHide: { ids: Set<string>; seen: unknown; until: number } | null = null;
+  /** What is hidden: the host's sets (hiddenSets) and the viewport's own first hides (localHide). */
   const hiddenTest = () => {
+    const base = hiddenSets(), lh = localHide;
+    return lh ? (id: string) => lh.ids.has(id) || base(id) : base;
+  };
+  /** visibility.rs hidden_by over the whole sets. */
+  const hiddenSets = () => {
     const st = sets;
     if (!st) return () => false;
     const byView = new Set(st.by_view ?? []); // SEC1: the view's class, family, storey, material lists
@@ -3389,8 +3428,11 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       ? `${key}|${canvas.width}x${canvas.height}|${visGen}` : null;
     drawOverlay();
     stats.frames++;
+    stats.selDrawn = { key: selFull, at: selAppliedAt }; // VIS2: the selection this frame shows, applied at
+    pictureGen++; // VIS2: a picture drawn (not a selection painted over it): the element attachment's copy is of another
     const rec: FrameRec = { at: tNow, kind: movingNow ? "m" : slice ? "s" : "w", js: performance.now() - tNow, draws: fDraws, tris: fTris, culled, batches: dbs.length,
       proxied: prxCells.length + linkCut.reduce((n, c) => n + c.cells.length, 0), outlines: unfinished.length, linkPrxTris, budget, gpu: null, fence: null };
+    picProxied = rec.proxied + linkPrxTris; // VIS2: proxies in this picture (cells, links' stand-ins): no copy of it for a click
     ftime.end(rec); // VIS1: the frame log
     if (!frameFence) frameFence = { s: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!, t0: tNow, tris: fTris, whole: !movingNow && !slice && cutT === 0, rec }; // VIS1 (P0-a)
     if (latestSync) gl.deleteSync(latestSync); // VIS2: every frame's own fence (frameFence is made only when none is pending)
@@ -3908,6 +3950,28 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
 
   /** The element under canvas pixel (x, y) (CSS px from the top-left), or -1. */
   const pick = (x: number, y: number): number => pickHit(x, y)?.el ?? -1;
+  /** VIS2: a click's element: from the element attachment's copy when it is the picture on screen (the element drawn
+   *  under the pixel, as seen; the background answers none when that picture was complete), else `pick` (a pixel read,
+   *  the ray against that element, or the scan of every element). */
+  const pickClick = (x: number, y: number, copy = opt().pick_copy): number => {
+    // (the copy only when it is the picture on screen for this camera, size and what is shown, and that picture complete:
+    // the same key as the exact pick's own reading of the attachment (idPickKey), checked against the camera now; a
+    // proxy's pixel or none answers nothing here: the exact pick decides)
+    const c = tgt?.idsTag, now = `${camKey()}|${canvas.width}x${canvas.height}|${visGen}`;
+    if (copy && tgt && c && !plan && lastPresented && idPickKey === now && c === `${pictureGen}|${now}`) {
+      const X = (x * canvas.width) / Math.max(1, canvas.clientWidth), Y = canvas.height - 1 - (y * canvas.height) / Math.max(1, canvas.clientHeight);
+      const a = tgt.elementAtCopy(X, Y);
+      if (a === "background") { stats.pickFrom = "copy-background"; return -1; }
+      if (a && a.el < (mesh?.ids.length ?? 0)) { stats.pickFrom = "copy"; return a.el; }
+    }
+    return pick(x, y);
+  };
+  /** VIS2 (a test hook): a click's element at client pixel (cx, cy), from the copy when it may be used (`copy` and the
+   *  setting pick_copy) or by the exact pick, and where it came from; nothing selected. */
+  stats.pickClickAt = (cx, cy, copy) => {
+    const r = canvas.getBoundingClientRect(), k = pickClick(cx - r.left, cy - r.top, copy && opt().pick_copy), id = k >= 0 ? mesh?.ids[k] : undefined;
+    return { id: id ?? null, link: id === undefined ? null : linkOf(k), from: stats.pickFrom ?? null };
+  };
   /** The element under canvas pixel (x, y) and the point hit (scene mm), or null. */
   const pickHit = (x: number, y: number, readout = false): { el: number; point: V3 } | null => {
     const t0 = performance.now();
@@ -4061,8 +4125,12 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // on a project of links; a miss falls back to the plane, as before)
     // (VIS2: and only when the GPU has finished the last frame: else the plane at once, never a read that waits for the GPU:
     // a wheel step took 575 ms on a slow runner whose CPU rasteriser was still drawing)
-    const idle = gpuIdle(), h = idle ? pickHit(x, y, true) : null;
-    stats.nav.pivotPick = idle ? stats.pickFrom ?? null : "gpu busy";
+    // (VIS2, 28 Nov: first the pointer's own readout, made while it rested on this picture (the status bar's, after the frame,
+    // the GPU idle): no read on the wheel's path; a one-pixel read with the page's last frame done can still wait behind the
+    // GPU process's other work (the compositor, another canvas): 2 s on a CPU rasteriser. A pointer that did not rest (moved
+    // and wheeled in one frame): the read as above)
+    const hv = hoverHit(x, y), idle = hv === undefined && gpuIdle(), h = hv !== undefined ? hv : idle ? pickHit(x, y, true) : null;
+    stats.nav.pivotPick = hv !== undefined ? "readout" : idle ? "readout read now" : "gpu busy";
     stats.nav.zoomFrom = h ? "hit" : "plane";
     if (h) return h.point;
     const r = rayAt(x, y);
@@ -4089,8 +4157,8 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   /** lib.rs orbit_pivot_at: the geometry under the press, else the selection's centre, else null (the target). */
   const orbitPivotAt = (x: number, y: number): V3 | null => {
     stats.nav.picks++;
-    const idle = gpuIdle(), h = idle ? pickHit(x, y, true) : null; // (VIS2: as wheelPivot)
-    stats.nav.pivotPick = idle ? stats.pickFrom ?? null : "gpu busy";
+    const hv = hoverHit(x, y), idle = hv === undefined && gpuIdle(), h = hv !== undefined ? hv : idle ? pickHit(x, y, true) : null; // (VIS2: as wheelPivot)
+    stats.nav.pivotPick = hv !== undefined ? "readout" : idle ? "readout read now" : "gpu busy";
     const p = h ? h.point : selectionCentre();
     stats.nav.orbitFrom = h ? "hit" : p ? "selection" : "target";
     stats.nav.orbitPivot = p ? toWorld(p) : null;
@@ -4119,16 +4187,36 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // observer alone runs after the frame's rAF callbacks: the first frame after a layout change (the
   // properties panel shown or gone with the selection) was drawn at the old size, stretched, then the
   // observer's resize cleared it until the next frame. Assigned only on a change (a write clears). ----
+  // VIS2 (28 Nov): the size comes from the viewport's box (the canvas's parent), and a new drawing buffer is made only when
+  // the GPU has finished the last frame: resizing it is a synchronous round trip to the GPU process, which waited behind the
+  // frames still being drawn (190 to 815 ms of a click's or an Escape's main thread on 2 cores with a CPU rasteriser: the
+  // properties panel opens and closes with the selection). Meanwhile the canvas keeps its size in CSS px (the viewport
+  // clips it, or shows its ground beside it), the fill stops (the GPU goes idle sooner) and each loop asks again.
+  let resizePending = false;
   const fitCanvas = (): void => {
-    const dpr = window.devicePixelRatio || 1;
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    if (canvas.width === w && canvas.height === h) return;
+    const dpr = window.devicePixelRatio || 1, box = canvas.parentElement ?? canvas;
+    const w = Math.max(1, Math.round(box.clientWidth * dpr)), h = Math.max(1, Math.round(box.clientHeight * dpr));
+    if (canvas.width === w && canvas.height === h) {
+      if (resizePending) resizePending = false, canvas.style.width = canvas.style.height = "";
+      return;
+    }
+    if (latestSync && !gpuIdle()) {
+      if (!resizePending) {
+        resizePending = true, fill = null, fillEdges = false;
+        canvas.style.width = `${canvas.width / dpr}px`, canvas.style.height = `${canvas.height / dpr}px`;
+        stats.resizeDeferred = (stats.resizeDeferred ?? 0) + 1;
+      }
+      return;
+    }
+    resizePending = false;
+    canvas.style.width = canvas.style.height = "";
     canvas.width = w;
     canvas.height = h;
     dirty = true;
     if (mesh) feedbackFrame(); // VIS2: a panel shown by a click resizes the canvas: the feedback first, the whole picture after
   };
   new ResizeObserver(fitCanvas).observe(canvas);
+  if (canvas.parentElement) new ResizeObserver(fitCanvas).observe(canvas.parentElement);
   // ---- end BUG1 ----
 
   /** A press held on the canvas; `orbit`: the pivot of an orbit drag (NAV1), picked when it starts (null: the target). */
@@ -4273,8 +4361,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       const nt = ni !== null ? notes[ni] : undefined;
       if (nt) { if (!nt.n.orphan) { const err = selectLinked(nt.n.link, nt.n.element); if (err) console.warn("gl viewport: note:", err); } return; }
     }
-    const k = pick(e.clientX - r.left, e.clientY - r.top);
+    const k = pickClick(e.clientX - r.left, e.clientY - r.top); // (VIS2: from the attachment's copy when it is on screen)
     stats.picks++;
+    stats.lastClick = { id: k >= 0 ? mesh?.ids[k] ?? null : null, w: canvas.width, h: canvas.height, from: stats.pickFrom ?? null }; // VIS2 (a test hook)
     const id = k >= 0 ? mesh?.ids[k] : undefined;
     const link = k >= 0 ? linkOf(k) : null;
     // ---- WAVE1B (B2): a click on an opening (its reveal, or through it) selects it: its host is the
@@ -4282,8 +4371,48 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     const op = link === null && state.value.editable !== false ? openingAt(rayAt(e.clientX - r.left, e.clientY - r.top)) : null;
     selectedOpening.value = op;
     const pickId = op ? op.host : id;
-    const err = pickId && link !== null && !op ? selectLinked(link, pickId) : select(pickId ? [pickId] : []);
-    if (err) console.warn("gl viewport: select:", err);
+    if (pickId && link !== null && !op) { if (!selectAfterFrame(link, [pickId])) { const err = selectLinked(link, pickId); if (err) console.warn("gl viewport: select:", err); } }
+    else if (!selectAfterFrame(null, pickId ? [pickId] : [])) { const err = select(pickId ? [pickId] : []); if (err) console.warn("gl viewport: select:", err); }
+  };
+  /** VIS2: the selection drawn at once (localSel), the host told after that frame (a frame callback after the viewport's,
+   *  then a task); the host's own answer replaces it. False with no model drawn (the caller selects at once). */
+  const selectAfterFrame = (link: string | null, ids: string[]): boolean => {
+    if (!mesh || plan) return false;
+    // (as the host's state has it: a linked element selected is the selection's one id and `linked`)
+    const mine = { selection: link === null ? ids : ids.slice(0, 1), linked: link !== null && ids.length ? { link, id: ids[0]! } : null };
+    localSel = mine, hostWait = null, selectionPending.value = ids.length ? "select" : "clear";
+    stats.selectsAfterFrame = (stats.selectsAfterFrame ?? 0) + 1;
+    requestAnimationFrame(() => setTimeout(() => {
+      const before = stateSelKey();
+      const err = link !== null ? selectLinked(link, ids[0] ?? null) : select(ids);
+      if (err) console.warn("gl viewport: select:", err), stats.selectRefused = (stats.selectRefused ?? 0) + 1;
+      // (after the host's change, applied in a microtask too: refused, or answered (the same selection or another one the
+      // core chose), the host's is drawn; not answered yet, the copy waits for it)
+      queueMicrotask(() => {
+        if (localSel !== mine) return;
+        const now = stateSelKey(), want = `${mine.selection.join(",")}|${mine.linked?.link ?? ""}|${mine.linked?.id ?? ""}`;
+        if (err || now !== before || now === want) dropLocalSel();
+        else hostWait = { before, until: performance.now() + 1000 };
+      });
+    }, 0));
+    return true;
+  };
+  viewportKeys.selectAfterFrame = selectAfterFrame;
+  /** VIS2: an element hidden (a view rule on one element) drawn at once (localHide: what is shown, its batches, the state
+   *  texture, a feedback frame), the host told after that frame; the host's sets replace it when they arrive (a refusal: at
+   *  once). Other rules (a class, a storey, a link, show, isolate): false, the caller asks the host. */
+  viewportKeys.ruleAfterFrame = (op, rule) => {
+    if (op !== "hide" || !rule.element || rule.class || rule.storey || rule.link || !mesh || plan || !sets) return false;
+    const mine = { ids: new Set([rule.element]), seen: visibility.value, until: performance.now() + 1000 };
+    localHide = mine;
+    applyVisibility();
+    stats.rulesAfterFrame = (stats.rulesAfterFrame ?? 0) + 1;
+    requestAnimationFrame(() => setTimeout(() => {
+      mine.until = performance.now() + 1000; // (from the host's call: its answer within 1 s)
+      const err = viewRule(op, rule, true);
+      if (err) { console.warn("gl viewport: view rule:", err); if (localHide === mine) mine.until = 0; } // (refused: the host's sets at once)
+    }, 0));
+    return true;
   };
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
@@ -4341,8 +4470,14 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   let ptrAt: [number, number] | null = null, ptrDone = "";
   canvas.addEventListener("pointermove", (e) => { const r = canvas.getBoundingClientRect(); ptrAt = [e.clientX - r.left, e.clientY - r.top]; });
   canvas.addEventListener("pointerleave", () => { ptrAt = null; ptrDone = ""; pointer.value = null; });
+  /** VIS2: the pointer's last readout (pointerFrame: the element under it and the point, from the last picture's element
+   *  attachment) when it was made at this pointer position on the picture now on screen; undefined: none (no read made here). */
+  let hover: { x: number; y: number; frames: number; h: { el: number; point: V3 } | null } | null = null;
+  const hoverHit = (x: number, y: number): { el: number; point: V3 } | null | undefined =>
+    hover && hover.x === x && hover.y === y && hover.frames === stats.frames ? hover.h : undefined;
   const pointerWorld = (x: number, y: number): [number, number, number] | null => {
     const h = pickHit(x, y, true); // VIS1: from the element attachment
+    hover = { x, y, frames: stats.frames, h };
     let p: V3 | null = h ? h.point : null;
     const box = plan ? clipBox() : null;
     if (!p && box) {
@@ -4794,6 +4929,12 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       mesh.rev = stats.meshRev = state.value.rev; // LNK3D: a new rev drawing the same (a hide in a view): its frame is this rev's
       dirty = true;
     }
+    if (localHide && (visibility.value !== localHide.seen || performance.now() > localHide.until)) { // VIS2: the host's sets
+      const timedOut = visibility.value === localHide.seen;
+      localHide = null;
+      if (timedOut) applyVisibility(); // (no answer from the host within 1 s: its sets as they are)
+      else visKey = "\u0001"; // (the host's sets: applied below, whatever their key)
+    }
     if (visibility.value !== seenVis) { // a change (or the box tool): what is hidden, the box
       seenVis = visibility.value;
       vis = seenVis;
@@ -4848,9 +4989,10 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (gridAxesLayer.refresh(gKey, (plan !== null && !isSection(plan)) || (!plan && !gridHidden))) dirty = true; // SEC1: plans
     // ---- end G2 ----
     if (tool && placing.value?.active !== true) showTool(null); // placing stopped elsewhere
-    const key = mesh ? `${state.value.selection.join(",")}|${state.value.linked?.link ?? ""}` : "";
+    if (hostWait && (stateSelKey() !== hostWait.before || performance.now() > hostWait.until)) dropLocalSel(); // VIS2
+    const sn = selNow(), key = mesh ? `${sn.selection.join(",")}|${sn.linked?.link ?? ""}|${sn.linked?.id ?? ""}` : "";
     if (mesh && key !== selKey) {
-      selKey = key;
+      selKey = key, selAppliedAt = performance.now(), selFull = key;
       const tc = performance.now();
       colours(); // LNK3D: the state texture
       if (stats.loadSteps && !stats.loadSteps.colours) stats.loadSteps.colours = performance.now() - tc; // 3D2 (step 5)
@@ -4866,16 +5008,26 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // pyramid is back; an input abandons it between two slices), not one whole frame: with the pyramid stale (the change that
     // asked for feedback) that frame drew everything in view, 22 to 105 M triangles on the owner's project, about a second
     // in which the next click waited (the press after Escape, 620 to 750 ms)
-    if (wholeNext && !dirty && performance.now() >= wholeAt) wholeNext = false, lastCamChangeAt = -Infinity, stillDue = 0, fill = { t: Infinity, id: ++fillSerial }, fillEdges = false, dirty = fillStep = true;
+    if (wholeNext && !dirty && !resizePending && performance.now() >= wholeAt) wholeNext = false, lastCamChangeAt = -Infinity, stillDue = 0, fill = { t: Infinity, id: ++fillSerial }, fillEdges = false, dirty = fillStep = true;
     // VIS1: the last picture's pyramid, when the GPU has it. VIS2: not while a later frame is in flight (its fence pending): the
     // read-back's getBufferSubData waited for the GPU behind that frame (170 to 300 ms after a whole frame on the owner's project)
     // (and not on an input's path: not with a frame to draw, nor within 200 ms of an input; the pyramid before serves meanwhile)
     if (gpuIdle() && !dirty && performance.now() - lastInputAt > 200) hiz?.poll();
+    // VIS2: the picture on screen's element attachment copied to the page while idle (asked once per picture, read once
+    // the GPU has it): a click's pick from it (pickClick)
+    // (only a complete picture: nothing left out by the budget, no outlines, no proxies drawn, the fill done; the setting
+    // pick_copy off, the page hidden or no model lets the copy go)
+    if (tgt && (!opt().pick_copy || document.hidden || !mesh)) tgt.dropIds();
+    else if (tgt && !plan && !gpuR && lastPresented && idPickKey !== null && picProxied === 0 && fill === null && !fillEdges && !dirty && gpuIdle() && performance.now() - lastInputAt > 200) {
+      const tag = `${pictureGen}|${idPickKey}`;
+      if (tgt.idsPending) tgt.pollIds();
+      else if (tgt.idsTag !== tag) tgt.readIds(tag);
+    }
     if (!dirty && fill === null && !fillEdges && !drag && performance.now() - lastInputAt > 300) warmHists(); // VIS2
-    if (!dirty && stillDue && !drag && performance.now() >= stillDue && performance.now() - lastInputAt >= motionWin()) {
+    if (!dirty && stillDue && !drag && !resizePending && performance.now() >= stillDue && performance.now() - lastInputAt >= motionWin()) {
       stillDue = 0;
       if ((stats.moving?.t ?? 0) > 0 || (stats.moving?.outlines ?? 0) > 0 || (stats.moving?.proxied ?? 0) > 0) fill = { t: Infinity, id: ++fillSerial }, fillEdges = false, dirty = fillStep = true; // 3D2: proxies at 3 px
-    } else if (!dirty && (fill !== null || fillEdges)) dirty = fillStep = true;
+    } else if (!dirty && !resizePending && (fill !== null || fillEdges)) dirty = fillStep = true;
     if (!dirty && occPending && pollOcc()) dirty = true; // 3D2 (step 3): a hidden batch showed again
     if (dirty && !fillStep) fill = null, fillEdges = false;
     if (dirty && !previewNow && (treeWait === null || treeWait !== mesh)) { // (3D2: a box preview is this loop's frame; the lists, after the octree, and the first frame come next)

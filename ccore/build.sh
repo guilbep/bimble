@@ -288,7 +288,7 @@ release() {
     [[ $CC_OS == Windows ]] && os=windows osname=Windows # WIN2: MSYS2 CLANG64, a .zip
     local name="bimble-ccore-$CC_VER-$arch-$os"
     local stage="$R/stage/$name" obj="$R/obj"
-    rm -rf "$R/stage" "$obj" "$R/$name.tar.gz" "$R/$name.zip"
+    rm -rf "$R/stage" "$obj" "$R/$name.tar.gz" "$R/$name.zip" "$R"/bimble-*-macos-*.dmg "$R"/bimble-*-macos-*.dSYM.zip
     mkdir -p "$stage" "$obj"
     local flags=(-std=c11 -O2 -g0 -ffp-contract=off -DRYU_ONLY_64_BIT_OPS -Wall -Wno-unused-function -pthread
         "$VDEF" ${KFLAGS[@]+"${KFLAGS[@]}"} ${PLATFORM_CFLAGS[@]+"${PLATFORM_CFLAGS[@]}"} ${archf[@]+"${archf[@]}"}
@@ -358,6 +358,29 @@ release() {
             printf '  %-28s %s\n' "native app bimble" "left out: SDL3 >= 3.4 or FreeType not found (NATIVE_APP=1 requires it)"
         fi
     fi
+    # MACAPP (ADR 0088): on macOS the native app is its own disk image beside the archive, bimble-<v>-macos-<arch>.dmg
+    # (bimble.app, signed ad hoc), and its .dSYM.zip. NATIVE_APP=1 only (the release job): SDL 3 and FreeType static
+    # from native/macos/deps.sh's prefix (PKG_CONFIG_PATH); a Homebrew SDL would put a dylib outside the bundle.
+    if [[ $CC_OS == Darwin && $native == 1 ]]; then
+        step "native app bimble (macOS)" native/build.sh app
+        step "bimble.app, .dmg" native/macos/bundle.sh
+        cp "out/macapp/bimble-$CC_VER-macos-$arch.dmg" "out/macapp/bimble-$CC_VER-macos-$arch.dSYM.zip" "$R/"
+        printf '  %-28s %s, %d bytes\n' "disk image" "$R/bimble-$CC_VER-macos-$arch.dmg" "$(wc -c < "$R/bimble-$CC_VER-macos-$arch.dmg")"
+    fi
+    # WINAPP (ADR 0089): on Windows the native app bimble.exe goes into the zip beside bimble-ccore.exe (Open in the web lab
+    # starts it from there), and its .pdb beside the zip, bimble-<v>-x86_64-windows.pdb.zip. NATIVE_APP=1 only (the
+    # release job, winapp.yml): SDL 3 and FreeType static from native/windows/deps.sh's prefix (PKG_CONFIG_PATH), the
+    # DXIL committed. SIGN_CMD (the release job's signing step, when its secrets exist) signs both programs.
+    if [[ $CC_OS == Windows && $native == 1 ]]; then
+        step "native app bimble.exe" native/build.sh app
+        cp out/app/bimble.exe "$stage/bimble.exe"
+        rm -f "$R/bimble-$CC_VER-$arch-windows.pdb.zip"
+        step "bimble .pdb zip" bash -c 'cd out/app && zip -q -X "$1" bimble.pdb' _ "$(cd "$R" && pwd)/bimble-$CC_VER-$arch-windows.pdb.zip"
+    fi
+    if [[ $CC_OS == Windows && -n ${SIGN_CMD:-} ]]; then
+        local sf
+        for sf in "$stage/bimble-ccore.exe" "$stage/bimble.exe"; do [[ -f $sf ]] && step "sign $(basename "$sf")" $SIGN_CMD "$sf"; done
+    fi
     local web
     web=$(cd "$stage" && pwd)/web
     # The lab: web-ui's own build script (prebuild included), into the archive's web/.
@@ -375,7 +398,19 @@ release() {
     for lf in LICENSE-Apache2 LICENSE-Boost; do cp "vendor/ryu/$lf" "$stage/licences/Ryu-$lf"; done
     cp vendor/earcutr/LICENSE "$stage/licences/earcutr-LICENSE"
     for lf in OFL-Sora.txt OFL-SourceSans3.txt OFL-DMMono.txt; do cp "../web-ui/src/brand/$lf" "$stage/licences/$lf"; done
-    if [[ -f $stage/bimble ]]; then # NUI1: the native app's third parties, their own licence files
+    if [[ -f $stage/bimble.exe ]]; then # WINAPP: the Windows app's third parties (SDL's licence text comes with its build)
+        cp out/native/deps/imgui/LICENSE.txt "$stage/licences/DearImGui-LICENSE.txt"
+        cp out/native/deps/cimgui/LICENSE "$stage/licences/cimgui-LICENSE.txt"
+        cp out/native/deps/nanosvg/LICENSE.txt "$stage/licences/nanosvg-LICENSE.txt"
+        local sdlp
+        sdlp=$(pkg-config --variable=prefix sdl3 2> /dev/null || true)
+        [[ -n $sdlp && -f $sdlp/share/licenses/SDL3/LICENSE.txt ]] && cp "$sdlp/share/licenses/SDL3/LICENSE.txt" "$stage/licences/SDL3-LICENSE.txt"
+        printf '%s\r\n' "bimble.exe also holds, linked statically: SDL 3 (zlib, SDL3-LICENSE.txt), FreeType (FreeType Licence," \
+            "https://freetype.org), brotli (MIT, https://github.com/google/brotli), LLVM's libc++ and libunwind (Apache-2.0 WITH" \
+            "LLVM-exception) and mingw-w64's winpthreads (MIT). Their texts are in their sources at the commits native/windows/deps.sh pins." \
+            > "$stage/licences/README-bimble.txt"
+    fi
+    if [[ $CC_OS == Linux && -f $stage/bimble ]]; then # NUI1: the native app's third parties (WINAPP: Linux only: MSYS2's test -f finds bimble.exe for bimble)
         cp out/native/deps/imgui/LICENSE.txt "$stage/licences/DearImGui-LICENSE.txt"
         cp out/native/deps/cimgui/LICENSE "$stage/licences/cimgui-LICENSE.txt"
         cp out/native/deps/nanosvg/LICENSE.txt "$stage/licences/nanosvg-LICENSE.txt"
@@ -391,16 +426,21 @@ release() {
         last="Signed: ad hoc only. Unpacked from a browser download: xattr -dr com.apple.quarantine ."
     fi
     if [[ $CC_OS == Windows ]]; then # WIN2: its own README (bimble-ccore.exe; CRLF, for Notepad), a .zip
+        # WINAPP: ten lines at most (release_test), the native app first when the zip holds it, and the first run of an
+        # unsigned program: SmartScreen's "Windows protected your PC", More info, then Run anyway (Microsoft Learn,
+        # "SmartScreen reputation for Windows app developers"); Smart App Control (Windows 11) has no such button
+        local app_line="" first="Not signed: SmartScreen says \"Windows protected your PC\": More info, then Run anyway."
+        [[ -f $stage/bimble.exe ]] && app_line="App:    bimble.exe, the native app (Direct3D 12): open a model in it, or drop one on it."
         cat > "$stage/README.txt" << EOF
-bimble-ccore $CC_VER ($arch, $osname): the C core of Bimble and its lab, a preview build.
-Bimble is open-source structural BIM (MIT licence, see LICENSE): https://github.com/guilbep/bimble
-
-Run:    bimble-ccore.exe open model.ifc     (also .bimble or .json; no model: an empty lab)
+bimble-ccore $CC_VER ($arch, $osname): Bimble, open-source structural BIM (MIT, see LICENSE), a preview build.
+${app_line:-https://github.com/guilbep/bimble}
+Lab:    bimble-ccore.exe open model.ifc     (also .bimble or .json; no model: an empty lab)
         It serves the lab on 127.0.0.1 only, prints its address and opens it in your browser.
-        --no-browser: only print the address. --port N: this port, not a free one.
-Stop:   Ctrl-C.
-Files:  bimble-ccore.exe, web\ (the lab: keep it next to the program), THIRD-PARTY.txt, licences\.
-Needs:  Windows 10 or newer (x64) and a browser with WebGL2. Nothing is installed. Not signed.
+        --no-browser: only print the address. --port N: this port, not a free one. Stop: Ctrl-C.
+Files:  web\ (the lab: keep it next to the programs), THIRD-PARTY.txt, licences\.
+Needs:  Windows 10 (1903) or newer, x64. Nothing is installed.
+$first
+Windows 11 with Smart App Control on blocks unsigned programs (no Run anyway): signed builds are planned.
 EOF
         sed -i 's/$/\r/' "$stage/README.txt"
         step "archive (zip)" bash -c 'cd "$1" && zip -q -X -r "../$2.zip" "$2"' _ "$R/stage" "$name"

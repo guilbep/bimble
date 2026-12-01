@@ -750,6 +750,12 @@ static void handle_one(Conn *c, int *again) {
         respond(c, st == CC_OK ? 200 : st == CC_ERR ? 400 : 500, TEXT, out.p ? out.p : "", out.len, keep);
         buf_free(&name), buf_free(&out);
         /* ---- end FS1 ---- */
+    } else if (cfg->quit && !strcmp(m, "POST") && str_eq(path, "/quit")) {
+        /* WINAPP: a clean stop asked over HTTP, only on a host started for tests (host.h `quit`), after the token, Host
+         * and Origin checks above: the same end as SIGTERM (main.c writes the session's last change, then exits 0).
+         * Windows has no SIGTERM to send a process (Node's kill() is TerminateProcess there, no handler runs). */
+        respond_s(c, 204, "", 0);
+        stop = 1;
     } else if ((!strcmp(m, "POST") || !strcmp(m, "GET")) && str_eq(path, "/session_log")) { /* VIS2 */
         slog_route(c, m, query, body.p ? body.p : "", body.len, keep);
     } else if (!strcmp(m, "POST")) {
@@ -766,8 +772,8 @@ static void handle_one(Conn *c, int *again) {
  * page (web-ui/src/sessionlog.ts) posts its start, errors, a row of frame and input statistics a second, slow inputs and
  * its Performance report; they are written under $XDG_STATE_HOME/bimble/web-sessions/<UTC>-<pid>/ (else
  * ~/.local/state/...), the native app's session folder's shape (native/ui/slog.c): session.log, frames.csv, inputs.csv,
- * report.txt. Local only, the token and Origin rules of every route; the setting session_log (on by default; off: 204,
- * nothing written); a session's files at most 20 MB together; the last 20 sessions kept. Not on Windows yet. ---- */
+ * report.txt (WINAPP: on Windows too). Local only, the token and Origin rules of every route; the setting session_log (on by default; off: 204,
+ * nothing written); a session's files at most 20 MB together; the last 20 sessions kept. ---- */
 #define SLOG_KEEP 20
 #define SLOG_CAP (20u << 20)
 static char slog_dir[1024];
@@ -802,9 +808,39 @@ static void slog_prune(const char *base, int keep) {
         free(names[i]);
     }
 }
+#else
+/* WINAPP: the same on Windows, over the platform's list_dir (UTF-8 names) and the wide-character deletes. */
+static int slog_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static void slog_prune(const char *base, int keep) {
+    const cc_platform *pf = cc_platform_native();
+    char *ls = NULL, *names[256];
+    size_t ln = 0;
+    int n = 0;
+    if (pf->list_dir(pf->ctx, base, 1 << 20, &ls, &ln) != CC_PF_OK) return;
+    for (size_t i = 0; i < ln && n < 256; i += strlen(ls + i) + 1)
+        if (ls[i] == 'd' && ls[i + 1] >= '0' && ls[i + 1] <= '9' && strlen(ls + i + 1) >= 16) names[n++] = strdup(ls + i + 1);
+    free(ls);
+    qsort(names, (size_t)n, sizeof *names, slog_cmp);
+    for (int i = 0; i < n; i++) {
+        if (names[i] && i < n - keep) {
+            char p[1300], fp[1600];
+            snprintf(p, sizeof p, "%s/%s", base, names[i]);
+            char *fs = NULL;
+            size_t fn = 0;
+            if (pf->list_dir(pf->ctx, p, 1 << 20, &fs, &fn) == CC_PF_OK)
+                for (size_t j = 0; j < fn; j += strlen(fs + j) + 1)
+                    if (fs[j] == 'f') snprintf(fp, sizeof fp, "%s/%s", p, fs + j + 1), cc_win_unlink(fp);
+            free(fs);
+            wchar_t *w = cc_win_wpath(p);
+            if (w) RemoveDirectoryW(w);
+            free(w);
+        }
+        free(names[i]);
+    }
+}
 #endif
 
-/* This host's session folder, made at the first use: 0, or -1 (no HOME, not writable, Windows). */
+/* This host's session folder, made at the first use: 0, or -1 (no HOME, not writable). */
 static int slog_open(void) {
     if (slog_made) return slog_made > 0 ? 0 : -1;
     slog_made = -1;
@@ -829,7 +865,33 @@ static int slog_open(void) {
     slog_made = 1;
     return 0;
 #else
-    return -1;
+    /* WINAPP: $XDG_STATE_HOME/bimble/web-sessions when set (the tests' own folder, as on Linux), else
+     * %LOCALAPPDATA%/bimble/Logs/web-sessions (beside the native app's bimble/Logs/sessions; the folder is the user's own) */
+    char base[900];
+    const char *x = cc_host_getenv("XDG_STATE_HOME"), *la = cc_host_getenv("LOCALAPPDATA");
+    if (x && *x) snprintf(base, sizeof base, "%s/bimble/web-sessions", x);
+    else if (la && *la) snprintf(base, sizeof base, "%s/bimble/Logs/web-sessions", la);
+    else return -1;
+    for (char *q = base; *q; q++)
+        if (*q == '\\') *q = '/'; /* the core's separator on Windows too (platform.h real_path) */
+    const cc_platform *pf = cc_platform_native();
+    char d[900];
+    snprintf(d, sizeof d, "%s", base);
+    for (char *q = d + 3; *q; q++)
+        if (*q == '/' || *q == '\\') {
+            char ch = *q;
+            *q = 0, pf->make_dir(pf->ctx, d), *q = ch;
+        }
+    if (pf->make_dir(pf->ctx, d)) return -1;
+    slog_prune(base, SLOG_KEEP - 1);
+    time_t now = time(NULL);
+    struct tm *t = gmtime(&now);
+    if (!t) return -1;
+    snprintf(slog_dir, sizeof slog_dir, "%s/%04d%02d%02dT%02d%02d%02dZ-%ld", base, t->tm_year + 1900, t->tm_mon + 1, t->tm_mday, t->tm_hour,
+             t->tm_min, t->tm_sec, (long)GetCurrentProcessId());
+    if (pf->make_dir(pf->ctx, slog_dir)) return -1;
+    slog_made = 1;
+    return 0;
 #endif
 }
 
@@ -861,7 +923,11 @@ static void slog_route(Conn *c, const char *m, Str query, const char *body, size
     if (slog_bytes + n > SLOG_CAP) { respond_s(c, 413, "session_log: this session's 20 MB are written", keep); return; }
     char p[1100];
     snprintf(p, sizeof p, "%s/%s", slog_dir, FILES[k]);
+#ifdef _WIN32
+    FILE *f = cc_win_fopen(p, replace ? "wb" : "ab"); /* WINAPP: a UTF-8 path */
+#else
     FILE *f = fopen(p, replace ? "wb" : "ab");
+#endif
     if (!f) { respond_s(c, 500, "session_log: cannot write", keep); return; }
     size_t wr = n ? fwrite(body, 1, n, f) : 0;
     fclose(f);

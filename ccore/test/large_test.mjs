@@ -73,7 +73,10 @@ try {
 
   const raw = join(OUT, "t16-large-test.json");
   let benchOk = true, out = "";
-  try {
+  // WINAPP: bench/large.mjs measures the tcc host beside the clang one (tcc -v, out/tcc): a dev machine's tools, not
+  // built on Windows (MSYS2 has no tcc for x86_64-w64-mingw32 here)
+  if (process.platform === "win32") console.log("SKIP bench/large.mjs (host part): needs tcc and out/tcc/bimble-ccore, not built on Windows");
+  else try {
     out = execFileSync("node", [join(CCORE, "bench/large.mjs")], {
       env: hostEnv({ SIZES: String(N), BINS: "tcc", RUNS: "1", LAB: "0", RAW: raw }), timeout: 120000,
     }).toString();
@@ -81,8 +84,8 @@ try {
     benchOk = false;
     out = `${e.stdout ?? ""}${e.stderr ?? ""}`;
   }
-  check("bench/large.mjs (host part, N=300, tcc) exits 0", benchOk, out.trim().split("\n").at(-1));
-  if (benchOk) {
+  if (process.platform !== "win32") check("bench/large.mjs (host part, N=300, tcc) exits 0", benchOk, out.trim().split("\n").at(-1));
+  if (benchOk && process.platform !== "win32") {
     const r = JSON.parse(readFileSync(raw, "utf8")).sizes[N].host.tcc;
     check("bench JSON: start, mesh, session numbers", r.start_ms.median > 0 && r.mesh.bytes === mesh.length && r.session.file_bytes > 0 && r.session.restart_ms > 0,
       JSON.stringify({ start: r.start_ms.median, mesh: r.mesh, session: r.session }));

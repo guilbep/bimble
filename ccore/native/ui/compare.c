@@ -5,16 +5,28 @@
  * dir/run-1, dir/run-2, ...; the table on stdout and in dir/compare.md. The runs follow one another: the first warms
  * the system's file cache for the next (said in the table). */
 #define _GNU_SOURCE
+#ifndef _WIN32
 #include <spawn.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 #include "ui.h"
+#ifdef __APPLE__
+#include "mac.h"
+#endif
+#ifdef _WIN32
+#include "win.h" /* WINAPP: win_run_wait instead of posix_spawn */
+#endif
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 static int rows_of(const char *path, char rows[64][2][200]) {
     FILE *f = fopen(path, "r");
@@ -76,10 +88,22 @@ int compare_main(int argc, char **argv) {
                 break;
             }
         fprintf(stderr, "compare: run %d of %d: %s\n", s + 1, nsets, sets[s]);
+#ifdef _WIN32
+        char self[1024];
+        if (win_exe_path(self, sizeof self)) snprintf(self, sizeof self, "%s", argv[0]);
+        if (win_run_wait(self, av) < 0) fprintf(stderr, "compare: cannot run %s\n", argv[0]);
+#else
         pid_t pid;
         int st = 0;
-        if (posix_spawn(&pid, "/proc/self/exe", NULL, NULL, av, environ) == 0) waitpid(pid, &st, 0);
+#ifdef __APPLE__
+        char self[1024];
+        if (mac_exe_path(self, sizeof self)) snprintf(self, sizeof self, "%s", argv[0]);
+#else
+        const char *self = "/proc/self/exe";
+#endif
+        if (posix_spawn(&pid, self, NULL, NULL, av, environ) == 0) waitpid(pid, &st, 0);
         else fprintf(stderr, "compare: cannot run %s\n", argv[0]);
+#endif
         free(copy), free(av);
     }
     static char rows[8][64][2][200];
@@ -110,6 +134,21 @@ int compare_main(int argc, char **argv) {
             fprintf(o[w], "\n");
         }
         fprintf(o[w], "\n(runs one after the other, in this order: the first warms the system's file cache)\n");
+        { /* NUI4: battery against mains moves the numbers by tens of percent: never compared silently (the source's first word
+           * and the profile; a battery's charge may change between runs) */
+            char p0[200] = "";
+            int differ = 0, seen = 0;
+            for (int s = 0; s < nsets; s++)
+                for (int k = 0; k < nr[s]; k++)
+                    if (!strcmp(rows[s][k][0], "power")) {
+                        char key[200];
+                        const char *v = rows[s][k][1], *pr = strstr(v, "profile ");
+                        snprintf(key, sizeof key, "%.*s/%s", (int)strcspn(v, " ,"), v, pr ? pr : "");
+                        if (!seen++) snprintf(p0, sizeof p0, "%s", key);
+                        else if (strcmp(p0, key)) differ = 1;
+                    }
+            if (differ) fprintf(o[w], "\nWARNING: the runs were not all in one power state (the power row): do not compare them\n");
+        }
     }
     if (f) fclose(f);
     return 0;

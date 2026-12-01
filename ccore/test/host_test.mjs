@@ -61,7 +61,7 @@ function req(method, path, { body = "", headers = {}, ag = agent, port = PORT } 
 const call = (op, name, body = "") => req("POST", `/${op}/${name}?t=${TOKEN}`, { body, headers: { "Content-Type": "text/plain" } });
 
 const t0 = performance.now();
-const host = spawn(BIN, [String(PORT)], { env: hostEnv({ BIMBLE_TOKEN: TOKEN }), stdio: ["ignore", "ignore", "pipe"] });
+const host = spawn(BIN, [String(PORT)], { env: hostEnv({ BIMBLE_TOKEN: TOKEN, BIMBLE_TEST_QUIT: "1" }), stdio: ["ignore", "ignore", "pipe"] }); // WINAPP: /quit on
 let log = "";
 host.stderr.on("data", (d) => (log += d));
 const exited = new Promise((r) => host.on("exit", (code, sig) => r({ code, sig })));
@@ -189,12 +189,21 @@ try {
   check("1000 query state, all 200", lat.length === 1000);
   if (lat.length) console.log(`query state latency over 1000 (node:http, keep-alive): p50 ${lat[499].toFixed(3)} ms, p95 ${lat[949].toFixed(3)} ms, max ${lat[999].toFixed(3)} ms`);
 
-  // SIGTERM -> exit 0.
+  // WINAPP: POST /quit (on: BIMBLE_TEST_QUIT=1) follows the token, Host and Origin rules of every call.
+  check("POST /quit without the token -> 403", (await req("POST", "/quit")).status === 403);
+  check("POST /quit with a wrong token -> 403", (await req("POST", "/quit?t=nope")).status === 403);
+  check("POST /quit with the token from a foreign Origin -> 403", (await req("POST", `/quit?t=${TOKEN}`, { headers: { Origin: "http://evil.example" } })).status === 403);
+  check("POST /quit with the token and a wrong Host -> 403", (await req("POST", `/quit?t=${TOKEN}`, { headers: { Host: `evil.example:${PORT}` } })).status === 403);
+  check("GET /quit with the token -> 404 (POST only)", (await req("GET", `/quit?t=${TOKEN}`)).status === 404);
+  check("host still serves after them", (await req("POST", `/query/state?t=${TOKEN}`)).status === 200);
+  // SIGTERM -> exit 0. Windows (ticket WIN1): Node kills with TerminateProcess there and no handler runs, so the clean
+  // stop there is POST /quit (WINAPP), checked the same way.
   agent.destroy();
-  host.kill("SIGTERM");
+  let qst = 0;
+  if (process.platform === "win32") qst = (await req("POST", `/quit?t=${TOKEN}`, { ag: new http.Agent({ keepAlive: false }) })).status;
+  else host.kill("SIGTERM");
   const ex = await Promise.race([exited, sleep(3000).then(() => null)]);
-  // Windows (ticket WIN1): Node kills with TerminateProcess there, no handler runs (exit code 1).
-  if (process.platform === "win32") console.log("skip SIGTERM -> exits 0 (win32: no SIGTERM)");
+  if (process.platform === "win32") check("POST /quit -> 204, exits 0", qst === 204 && ex && ex.code === 0, `${qst} ${JSON.stringify(ex)}`);
   else check("SIGTERM -> exits 0", ex && ex.code === 0, JSON.stringify(ex));
 } catch (e) {
   check("no exception in the test", false, e.stack ?? String(e));
@@ -245,6 +254,8 @@ try {
   const frameBytes = readFileSync(model);
   const { h, t } = startHost(MPORT, model);
   const startMs = await listening(h, t);
+  // WINAPP: without BIMBLE_TEST_QUIT, /quit is no route: 404 even with the token, and the host goes on
+  check("no BIMBLE_TEST_QUIT: POST /quit with the token -> 404, still serving", (await req("POST", `/quit?t=${TOKEN}`, { port: MPORT, ag: magent })).status === 404 && (await mcall("query", "state")).status === 200);
   check("model host prints 'listening'", h.log.includes(`listening ${MPORT}`), h.log.trim());
   console.log(`host start with frame.json (spawn to 'listening'): ${startMs.toFixed(1)} ms`);
 

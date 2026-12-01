@@ -24,7 +24,8 @@
 #         checked (native/deps.sh --check), the shaders' committed SPIR-V against their sources (native/build.sh
 #         shaders --check), the shell's data against the TypeScript sources, build.sh
 #         native-app, then test/native_app_test.mjs with CCORE_NATIVE_REQUIRED=1 (no skip: a missing
-#         SDL3 or Vulkan device fails), and the same under ASan and UBSan (native/build.sh asan).
+#         SDL3 or Vulkan device fails), native_app and native_pick again with BIMBLE_IDS_STORAGE=1 BIMBLE_BASE_ATTR=1
+#         (Direct3D 12's paths, WINAPP), and the same under ASan and UBSan (native/build.sh asan).
 #   clang for a machine with neither tcc nor wasm-ld (macOS, ticket MAC1, the job ccore-macos):
 #         test/run.sh with clang (the kernel when deps.sh built it), then test/host.sh on the host
 #         built by build.sh native (clang -O2 -Werror, every suite and tool too).
@@ -51,6 +52,8 @@ LOGS=${CCORE_CI_LOGS:-out/ci}
 mkdir -p "$LOGS"
 
 n=0 failed=0 t_all=$(ms_now)
+# the power state in the header (VIS2: on battery a 200 ms check failed that passes on mains; never compare the two)
+if command -v node > /dev/null 2>&1; then printf 'ci: %s, %s\n' "$mode" "$(node tools/power.mjs 2> /dev/null || echo 'power: unknown')"; fi
 # limit <seconds> <command...>: GNU timeout -k 15 where there is one; else the command in the
 # background and a watchdog that sends TERM at the limit, KILL 15 s later. Exit 124 on a timeout.
 if command -v timeout > /dev/null 2>&1; then
@@ -174,6 +177,20 @@ native_suites() {
     suite native-deps native/deps.sh --check
     suite native_app env CCORE_NATIVE_REQUIRED=1 node test/native_app_test.mjs
     suite native_geo env CCORE_NATIVE_REQUIRED=1 node test/native_geo_test.mjs
+    suite native_pick env CCORE_NATIVE_REQUIRED=1 node test/native_pick_test.mjs
+    suite native_viewcube env CCORE_NATIVE_REQUIRED=1 node test/native_viewcube_test.mjs # NAVCUBE: the cube and the navigation against the lab's
+    suite native_feel env CCORE_NATIVE_REQUIRED=1 node test/native_feel_test.mjs # NAVFEEL: the cadence and the latency on a simulated display
+    # WINAPP (ADR 0089): Direct3D 12's paths forced on this device too: the id buffer a read-only storage texture, the
+    # instance (and the proxy's vertex) index from attributes. Lavapipe (VK_DRIVER_FILES naming lvp: ccore-native) crashes
+    # in its JIT on read-only storage images (NUI3's note in shaders/ttest.comp; Mesa 26.0.8 and 26.2.5 measured: a jump
+    # to address 0): there the id-buffer part says SKIP and the index part runs
+    local d3d='if [[ ${VK_DRIVER_FILES:-} == *lvp* ]]; then
+            echo "SKIP the id buffer as a storage texture (BIMBLE_IDS_STORAGE): lavapipe crashes in its JIT on read-only storage images ($VK_DRIVER_FILES)"
+            exec env CCORE_NATIVE_REQUIRED=1 BIMBLE_BASE_ATTR=1 node "$1"
+        fi
+        exec env CCORE_NATIVE_REQUIRED=1 BIMBLE_IDS_STORAGE=1 BIMBLE_BASE_ATTR=1 node "$1"'
+    suite native_app_d3d bash -c "$d3d" _ test/native_app_test.mjs
+    suite native_pick_d3d bash -c "$d3d" _ test/native_pick_test.mjs
     suite build-native-asan native/build.sh asan
     suite native_app_asan env CCORE_NATIVE_REQUIRED=1 NATIVE_BIN=out/app-asan/bimble ASAN_OPTIONS=detect_leaks=0 node test/native_app_test.mjs
 }

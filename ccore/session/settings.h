@@ -86,6 +86,9 @@ typedef struct {
      * errors and report under $XDG_STATE_HOME/bimble/web-sessions/<UTC>-<pid>/), true by default; false: nothing written.
      * Not Rust's: as `renderer`, written once set off. */
     int session_log;
+    /* VIS2 (28 Nov): a click's pick from the element attachment's copy, read back while idle (the page's memory: 4 MB at
+     * 1280 x 800, 33 MB at 4K): true; false, the pick as before (a pixel read, the ray, or the scan). Written once set off. */
+    int pick_copy;
 } cc_settings;
 #define CC_LINK_GPU_MB_DEFAULT 768u
 

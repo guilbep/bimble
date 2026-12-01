@@ -281,6 +281,10 @@ export const project = shallowRef<ProjectSummary | null>(null);
 export const placing = shallowRef<Placing | null>(null);
 /** Not pushed by on_change: polled while the pointer is over the viewport (`watchPointer`). */
 export const pointer = shallowRef<Pointer | null>(null);
+/** VIS2: a selection the viewport drew first and the host has not answered yet (viewportKeys.selectAfterFrame): the
+ *  panels showing the selected element's data show that they are reading it ("select") or nothing ("clear"), never the
+ *  previous element's values. */
+export const selectionPending = shallowRef<false | "select" | "clear">(false);
 /** Refreshed on each change, and every second while the viewer draws (not idle). */
 export const status = shallowRef<Status | null>(null);
 
@@ -1025,6 +1029,8 @@ export interface SettingsValues {
   session_log?: boolean;
   /** VIS1: the 3D view's edges, back faces culled, the still frame's pixel cut, the refill offscreen (not Rust's). */
   edge_mode?: "screen" | "lines" | "none"; cull_back?: boolean; still_px?: number; refill_offscreen?: boolean;
+  /** VIS2: a click's pick from the element attachment's copy (true; false: the pick as before). */
+  pick_copy?: boolean;
 }
 /** `query settings`. */
 export interface UserSettings {
@@ -1217,6 +1223,12 @@ export const viewportKeys: {
   dropAnnotation?: () => void;
   /** SLAB1: Enter closes the polygon slab being clicked (edit.rs close_polygon). True if one was. */
   enterTool?: () => boolean;
+  /** VIS2: a selection change drawn by the viewport at once, the host told after that frame (`link` null: the open model's
+   *  `ids`; else that link's one id or none). False when the viewport cannot (no model drawn): the caller selects itself. */
+  selectAfterFrame?: (link: string | null, ids: string[]) => boolean;
+  /** VIS2: a view rule drawn by the viewport at once (an element hidden), the host told after that frame (viewRule's
+   *  `direct` call); false when the viewport cannot (another rule, no model drawn): the caller asks the host itself. */
+  ruleAfterFrame?: (op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }) => boolean;
 } = {};
 // ---- end KEY1 ----
 
@@ -1787,7 +1799,9 @@ export const meshKey = () => tryQuery<{ draw: number; links: number; rev: number
 /** A linked element's property and quantity sets (in `query element {id, link}`). */
 export interface PropertySet { name: string; properties: { name: string; value: string }[]; type: string }
 /** The Navigator's eye: hide, show or isolate a class, a link's storey, a link or an element (hidden action view_rule). */
-export function viewRule(op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }): string | null {
+export function viewRule(op: "hide" | "show" | "isolate", rule: { class?: string; storey?: string; link?: string; element?: string }, direct = false): string | null {
+  // (VIS2: an element hidden is drawn by the viewport first, the host told after that frame: viewportKeys.ruleAfterFrame)
+  if (!direct && viewportKeys.ruleAfterFrame?.(op, rule)) return null;
   try { actionWith("view_rule", { op, ...rule }); return null; } catch (e) { return message(e); }
 }
 export function noteAdd(link: string, element: string, text: string): string | null {

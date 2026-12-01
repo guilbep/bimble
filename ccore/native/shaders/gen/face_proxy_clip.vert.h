@@ -1,4 +1,4 @@
-/* native/build.sh shaders: native/shaders/face_proxy.vert -DCLIP; sha1 f5e7a276ebc8318b common d1779543cdf14ec2 */
+/* native/build.sh shaders: native/shaders/face_proxy.vert -DCLIP; sha1 fdc95db5bdd19f2e common d1779543cdf14ec2 */
 /* 2026.4 */
 {0x07230203,0x00010000,0x000d000b,0x00000203,
 0x00000000,0x00020011,0x00000001,0x00020011,

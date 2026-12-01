@@ -68,9 +68,9 @@ registerOptimisation(setting("link_detail", { // TESS1 (ADR 0085): off is "exact
     { value: "light", label: { fr: "léger", en: "light" } }, { value: "custom", label: { fr: "personnalisé", en: "custom" } }],
 }));
 registerOptimisation(setting("shell_mode", { // SHELL1 (ADR 0078 amendment 8): the exterior shell baked in each link's tiles
-  label: { fr: "Extérieur d'abord", en: "Exterior first" }, kind: "choice", default: "priority", off: "off",
-  hint: { fr: "Les éléments visibles du dehors sont chargés et dessinés en premier ; rien n'est omis. « filtre » (expérimental) omet le reste : peut cacher des éléments visibles.",
-    en: "The elements seen from outside are fetched and drawn first; nothing is left out. \u201cfilter\u201d (experimental) leaves the rest out: can hide visible elements." },
+  label: { fr: "Extérieur d'abord", en: "Exterior first" }, kind: "choice", default: "off", off: "off", // NUI4 (ADR 0078 amendment 10): off, the shell not baked by default
+  hint: { fr: "Les éléments visibles du dehors sont chargés et dessinés en premier ; rien n'est omis. « filtre » (expérimental) omet le reste : peut cacher des éléments visibles. Il faut l'enveloppe cuite dans les tuiles des liens (BIMBLE_TILES shell=64x1024) : sans elle, sans effet.",
+    en: "The elements seen from outside are fetched and drawn first; nothing is left out. \u201cfilter\u201d (experimental) leaves the rest out: can hide visible elements. Needs the shell baked in the links' tiles (BIMBLE_TILES shell=64x1024): without it, no effect." },
   choices: [{ value: "priority", label: { fr: "extérieur d'abord", en: "exterior first" } }, { value: "off", label: { fr: "inactif", en: "off" } }, { value: "filter", label: { fr: "filtre (expérimental)", en: "filter (experimental)" } }],
 }));
 registerOptimisation(setting("gpu_cull", {
@@ -98,6 +98,11 @@ registerOptimisation(setting("cull_back", {
 registerOptimisation(setting("still_px", {
   label: { fr: "Seuil en pixels à l'arrêt", en: "Still pixel cut" }, kind: "number", default: 0, off: 0, min: 0, max: 8, step: 0.5, unit: "px",
   hint: { fr: "WebGL2 : à l'arrêt, laisser de côté ce qui fait moins de ce nombre de pixels (0 : rien).", en: "WebGL2: when still, leave out what is smaller than this many pixels (0: nothing)." },
+}));
+registerOptimisation(setting("pick_copy", { // VIS2: a click's pick from the element attachment's copy (gl/target.ts readIds)
+  label: { fr: "Clic depuis l'image", en: "Click from the picture" }, kind: "toggle", default: true, off: false,
+  hint: { fr: "WebGL2 : un clic prend l'élément dans une copie de l'image complète à l'écran, lue au repos (4 Mo en 1280 × 800, 33 Mo en 4K) ; sinon le calcul exact d'avant.",
+    en: "WebGL2: a click takes the element from a copy of the complete picture on screen, read while idle (4 MB at 1280 × 800, 33 MB at 4K); else the exact pick as before." },
 }));
 registerOptimisation(setting("refill_offscreen", {
   label: { fr: "Compléter hors écran", en: "Complete offscreen" }, kind: "toggle", default: true, off: false,

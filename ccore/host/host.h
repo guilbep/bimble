@@ -26,6 +26,10 @@ typedef struct {
     /* Called once the socket listens, with the bound port (open prints the URL then), or NULL. */
     void (*on_listen)(uint16_t port, void *ctx);
     void *on_listen_ctx;
+    /* WINAPP: POST /quit stops the host as SIGTERM does (204, then main writes the session's last change and exits 0),
+     * only when this is set (main.c: BIMBLE_TEST_QUIT=1, the test harness's); else /quit is 404 like any unknown path.
+     * The token, Host and Origin rules come first either way. Windows has no SIGTERM a test can send. */
+    int quit;
 } cc_host_config;
 
 /* Binds 127.0.0.1:port, prints "bimble-ccore: listening <port> token <token>" on stderr,
@@ -49,12 +53,19 @@ extern int (*cc_host_path_rule)(const char *path);
 /* platform_win.c: UTF-8 <-> UTF-16 (malloc'd, NULL on an invalid string or out of memory), and
  * fopen of a UTF-8 path. */
 wchar_t *cc_win_wide(const char *s);
+/* WINAPP: a path for the file API, with the "\\\\?\\" long-path prefix when it is near MAX_PATH (platform_win.c) */
+wchar_t *cc_win_wpath(const char *path);
 char *cc_win_utf8(const wchar_t *w);
 FILE *cc_win_fopen(const char *path, const char *mode);
 /* FIXDOC: getenv() gives the ANSI code page's bytes ("C:\Users\J?r?me"), not UTF-8: the variable
  * through _wgetenv and cc_win_utf8, kept for the process's life (the host never sets one). NULL
  * when unset or not convertible. */
 const char *cc_win_getenv(const char *name);
+/* WINAPP: the absolute form of `path` (GetFullPathNameW: '.' and '..' folded, no link resolved, the path need not exist),
+ * as UTF-8 with '/' separators, into out[0..n): 0 ok, -1. cc_win_chdir_exe: the working folder becomes this program's
+ * own folder (main.c, `open`). */
+int cc_win_abs(const char *path, char *out, size_t n);
+void cc_win_chdir_exe(void);
 #define cc_host_getenv(name) cc_win_getenv(name)
 #else
 #define cc_host_getenv(name) getenv(name)

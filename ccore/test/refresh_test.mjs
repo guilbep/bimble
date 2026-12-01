@@ -12,12 +12,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { port } from "./ports.mjs";
 import { hostEnv } from "./lib/host_env.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { QueryCache, cachedClient } = await import(join(CCORE, "../web-ui/src/querycache.ts"));
+const { QueryCache, cachedClient } = await import(pathToFileURL(join(CCORE, "../web-ui/src/querycache.ts")).href); // WINAPP: a file:// URL (a "D:" path is no URL on Windows)
 const BIN = process.env.HOST_BIN ?? join(CCORE, "out/tcc/bimble-ccore");
 const PORT = port("refresh_test");
 const TOKEN = "refresh-test";

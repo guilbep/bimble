@@ -11,6 +11,12 @@
 #include <unistd.h>
 #include "ui.h"
 #include "calls.h"
+#ifdef __APPLE__
+#include "mac.h"
+#endif
+#ifdef _WIN32
+#include "win.h" /* WINAPP: win_open_lab */
+#endif
 
 int text_button(App *a, const char *id, const char *label, int primary, int on) {
     ImVec2 sz = igCalcTextSize(label, NULL, false, -1);
@@ -46,11 +52,39 @@ static int tool_native_not_yet(const RTool *t) {
 
 /* The web lab on the same file, beside this app (bimble-ccore open <file>: the browser opens it). */
 static void open_web_lab(App *a) {
+#ifdef _WIN32
+    { /* WINAPP: bimble-ccore.exe beside bimble.exe (the zip holds both), started without a console window */
+        char dir[1024];
+        if (win_exe_path(dir, sizeof dir)) dir[0] = 0;
+        char *s = strrchr(dir, '/');
+        if (s) s[1] = 0;
+        const char *wf = jb(a->state.root, "editable") || *js(a->state.root, "file") ? a->ses->path : NULL;
+        int wrc = win_open_lab(dir, wf && *wf ? wf : NULL);
+        snprintf(a->notice, sizeof a->notice, "%s: bimble-ccore open%s%s%s", T(a, "native.openInLab"), wf && *wf ? " " : "", wf && *wf ? wf : "",
+                 wrc ? " (bimble-ccore.exe is not beside bimble.exe)" : "");
+        a->notice_t = app_now();
+    }
+#else
     char exe[1024], cmd[4096];
+#ifdef __APPLE__
+    if (mac_exe_path(exe, sizeof exe)) exe[0] = 0;
+#else
     ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
     exe[k > 0 ? k : 0] = 0;
+#endif
     char *sl = strrchr(exe, '/');
     if (sl) sl[1] = 0;
+#ifdef __APPLE__
+    { /* MACAPP: bimble.app holds the native app only; the lab is the bimble-ccore archive's */
+        char c[1100];
+        snprintf(c, sizeof c, "%sbimble-ccore", exe);
+        if (access(c, X_OK)) {
+            snprintf(a->notice, sizeof a->notice, "%s: not yet on macOS from bimble.app (the bimble-ccore archive opens the lab)", T(a, "native.openInLab"));
+            a->notice_t = app_now();
+            return;
+        }
+    }
+#endif
     const char *file = jb(a->state.root, "editable") || *js(a->state.root, "file") ? a->ses->path : NULL;
     Buf q;
     buf_init(&q);
@@ -65,6 +99,17 @@ static void open_web_lab(App *a) {
     snprintf(a->notice, sizeof a->notice, "%s: bimble-ccore open%s (%d)", T(a, "native.openInLab"), q.p ? q.p : "", rc);
     a->notice_t = app_now();
     buf_free(&q);
+#endif
+}
+
+/* NUI4: the far link left out of the fit, fitted alone (the status line's click; the driver's fit_far) */
+void fit_far_alone(App *a) {
+    uint32_t u = a->fit_far_uid;
+    if (!u) return;
+    a->fit_only = u;
+    app_fit_anim(a);
+    a->fit_only = 0, a->fit_t = 0;
+    slog("fit: the far link alone");
 }
 
 /* An action of the ribbon, a key, the File menu or the right-click menu. */
@@ -74,8 +119,8 @@ void tool_run_action(App *a, const char *action) {
     Buf o;
     buf_init(&o);
     if (!strcmp(action, ":weblab")) open_web_lab(a);
-    else if (!strcmp(action, "fit")) app_fit(a);
-    else if (!strcmp(action, "top")) view_top(a);
+    else if (!strcmp(action, "fit")) app_fit_anim(a); /* NUI4: animated */
+    else if (!strcmp(action, "top")) view_top_anim(a);
     else if (!strcmp(action, "home")) app_close(a);
     else if (!strcmp(action, "undo") || !strcmp(action, "redo")) {
         int st = core_call(a, action, NULL, "", &o);
@@ -103,6 +148,11 @@ void tool_run_action(App *a, const char *action) {
         core_action(a, action, NULL);
         a->vis_dirty = 1;
         if (!strcmp(action, "measure")) json_free(&a->measure);
+        if (!strcmp(action, "section_box")) { /* NUI4: the core's first fit left the same far links out: said */
+            double lo[3], hi[3];
+            if (scene_box(a, lo, hi)) a->fit_t = app_now();
+            if (a->fit_left) slog("section box: %d link%s far away not in the fit (%.0f km)", a->fit_left, a->fit_left > 1 ? "s" : "", a->fit_far_mm / 1e6);
+        }
     }
     buf_free(&o);
 }
@@ -309,8 +359,24 @@ void shell_status(App *a) {
     ImDrawList_AddLine(dl, V2(0, y), V2(W, y), C_LINE, 1 * s, 0);
     char buf[400];
     const char *hint = a->measure_on ? T(a, "action.measure") : a->cam.ortho ? T(a, "status.hintPlan") : T(a, "status.hint");
+    static char hb[400];
+    if (!a->measure_on) { /* NAVCUBE: Shift + scroll pans; the walk mode's key, as the key table has it */
+        const char *wk = "";
+        for (size_t i = 0; a->keys && a->keys->type == JR_ARR && i < a->keys->n; i++)
+            if (!strcmp(js(&a->keys->items[i], "effect"), "walk")) wk = js(&a->keys->items[i], "keys");
+        char w[64] = "";
+        if (*wk && !a->view_name[0]) Tf(a, w, sizeof w, "status.hintWalk", "{key}", wk);
+        snprintf(hb, sizeof hb, "%s · %s%s%s", hint, T(a, "status.hintShiftScroll"), *w ? " · " : "", w);
+        hint = hb;
+    }
     if (a->sel_link[0] && a->selected) hint = Tf(a, buf, sizeof buf, "status.linked", "{name}", a->sel_link);
     if (a->notice[0] && app_now() - a->notice_t < 6000) hint = a->notice;
+    static char wb[200];
+    if (a->walk_on) { /* NAVCUBE: walk mode, its speed, its keys; the letter shortcuts are off */
+        char sp[32];
+        snprintf(sp, sizeof sp, "%.1f", a->walk_speed / 1000);
+        hint = Tf(a, wb, sizeof wb, "native.nav.walkStatus", "{speed}", sp);
+    }
     { /* NUI2: links held simplified by the GPU budget, said, with one click to raise it (the owner looked at coarse
        * stand-ins for 7 links and nothing told him) */
         int held = 0;
@@ -338,17 +404,39 @@ void shell_status(App *a) {
             }
         }
     }
+    if (a->fit_left && a->fit_t && app_now() - a->fit_t < 12000 && a->fit_far_uid) { /* NUI4: a link far away left out of the fit, one click fits it alone */
+        static char fm[300];
+        char km[32];
+        snprintf(km, sizeof km, "%.0f", a->fit_far_mm / 1e6);
+        if (a->fit_left == 1) snprintf(fm, sizeof fm, a->lang_en ? "1 link far away is not in the fit (%s km) - click to fit it alone" : "1 lien éloigné n'est pas dans le cadrage (%s km) - cliquer pour le cadrer seul", km);
+        else snprintf(fm, sizeof fm, a->lang_en ? "%d links far away are not in the fit (up to %s km) - click to fit one alone" : "%d liens éloignés ne sont pas dans le cadrage (jusqu'à %s km) - cliquer pour en cadrer un seul", a->fit_left, km);
+        hint = fm;
+        ImVec2 hs = igCalcTextSize(fm, NULL, false, -1);
+        igSetCursorScreenPos(V2(12 * s, y + 4 * s));
+        if (igInvisibleButton("fitfar", V2(hs.x * s + 8, 24 * s), 0)) fit_far_alone(a);
+    }
     ImDrawList_AddText_FontPtr(dl, a->f_text, 13 * s, V2(12 * s, y + 8 * s), C_INK, hint, NULL, 0, NULL);
     /* the counts (StatusBar.vue), and the native frame's own numbers */
     nv_render_stats st = nv_render_get_stats(a->r);
-    uint32_t nel = 0;
-    for (uint32_t k = 0; k < nv_render_nparts(a->r); k++) nel += nv_part_scene(nv_render_part(a->r, k))->nelements;
+    /* NAVCUBE: the elements shown / in all, and the links apart. The sum of the renderer's parts missed every link drawn by
+     * tiles (NUI2, 04aefac: such a link has no part; tiles the default since NUI4): his 17-link project read "17 el" */
+    uint64_t nel = 0, nall = 0;
+    if (a->model_part) nall += nv_part_scene(a->model_part)->nelements;
+    else nall += a->model_nE;
+    nel = nall;
+    for (int i = 0; i < a->nlinks; i++) nall += a->links_s[i].nelem, nel += a->links_s[i].visible ? a->links_s[i].nelem : 0;
     int loading = 0;
     for (int i = 0; i < a->nlinks; i++) loading += a->links_s[i].detail_state != 2 && a->links_s[i].detail_state != 3;
     char perf[300], ld[64] = "";
     if (loading || a->links_busy) snprintf(ld, sizeof ld, " · %s %d", T(a, "native.loading"), loading);
-    snprintf(perf, sizeof perf, "%u el · 3D %.1f ms · %.2f M tri · %u draws · GPU %.0f MB%s · %s", nel, a->last3d_ms, st.tris / 1e6, st.draws,
-             st.gpu_bytes / 1e6, ld, a->moving ? T(a, "perf.moving") : T(a, "status.idle"));
+    char vb[48] = ""; /* NUI4: the 3D frame's kind (a still frame apart from the UI's idle redraws) and the vblanks missed while moving */
+    if (a->refresh_hz > 0 && a->missed_vbl) snprintf(vb, sizeof vb, " · %llu vblank%s missed", (unsigned long long)a->missed_vbl, a->missed_vbl > 1 ? "s" : "");
+    char cnt[96];
+    if (nel == nall) snprintf(cnt, sizeof cnt, "%llu el", (unsigned long long)nall);
+    else snprintf(cnt, sizeof cnt, "%llu / %llu el", (unsigned long long)nel, (unsigned long long)nall);
+    if (a->nlinks) snprintf(cnt + strlen(cnt), sizeof cnt - strlen(cnt), " · %d link%s", a->nlinks, a->nlinks > 1 ? "s" : "");
+    snprintf(perf, sizeof perf, "%s · 3D %s %.1f ms · %.2f M tri · %u draws · GPU %.0f MB%s%s · %s", cnt, a->last3d_moving ? "moving" : "still", a->last3d_ms, st.tris / 1e6,
+             st.draws, st.gpu_bytes / 1e6, ld, vb, a->moving ? T(a, "perf.moving") : T(a, "status.idle"));
     igPushFont(a->f_mono, 12.5f);
     ImVec2 ps = igCalcTextSize(perf, NULL, false, -1);
     igPopFont();
