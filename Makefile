@@ -2,6 +2,8 @@
 # web-ui/; the scripts there are the reference and run without make. `make help` lists the targets.
 
 S ?=
+# What `make tools` installs is found without editing a shell profile.
+export PATH := $(HOME)/.local/tcc/bin:$(HOME)/.local/binaryen/bin:$(PATH)
 
 .PHONY: help doctor deps tools dev dev-wasm dev-native native native-test build debug test gate full san lab release wasm lab-build weight perf parity flags clean
 
@@ -9,9 +11,10 @@ help: ## List the targets
 	@awk -F':.*## ' '/^[a-z-]+:.*## / {printf "  make %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 doctor: ## Show which prerequisites are found (DEV.md section 1)
-	@for t in clang wasm-ld tcc wasm-opt cmake node npm inotifywait gdb; do \
+	@for t in clang wasm-ld tcc wasm-opt cmake node npm $$(test "$$(uname -s)" = Darwin && echo fswatch || echo inotifywait gdb); do \
 	  printf '  %-12s %s\n' "$$t" "$$(command -v $$t || echo MISSING)"; done
-	@printf '  %-12s %s\n' chromium "$${CHROMIUM:-$$(test -x /usr/bin/chromium && echo /usr/bin/chromium || echo 'MISSING (or set CHROMIUM)')}"
+	@c="$${CHROMIUM:-$$(test "$$(uname -s)" = Darwin && echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' || echo /usr/bin/chromium)}"; \
+	  printf '  %-12s %s\n' chromium "$$(test -x "$$c" && echo "$$c" || echo 'MISSING (or set CHROMIUM)')"
 	@printf '  %-12s %s\n' manifold "$$(test -d ccore/out/deps/manifold/lib && echo ccore/out/deps/manifold || echo 'not built: make deps')"
 	@printf '  %-12s %s\n' node_modules "$$(test -e web-ui/node_modules && echo web-ui/node_modules || echo 'missing: cd web-ui && npm ci')"
 	@printf '  %-12s pinned %s\n' tcc "$$(ccore/ci/tcc.sh --commit)"
@@ -45,7 +48,7 @@ build: ## Library, test binaries, host and tools with tcc (ccore/out/tcc)
 
 debug: ## ccore/out/debug/bimble-ccore: the host with clang -O0 -g, for gdb (no kernel)
 	mkdir -p ccore/out/debug
-	cd ccore && clang -std=c11 -O0 -g -DRYU_ONLY_64_BIT_OPS -Isrc -Ivendor/ryu -Isession -Ihost \
+	cd ccore && clang -std=c11 -O0 -g -D_DARWIN_C_SOURCE -DRYU_ONLY_64_BIT_OPS -Isrc -Ivendor/ryu -Isession -Ihost \
 	  $$(ls src/*.c | grep -v wasm_stub) session/*.c host/*.c -lm -pthread -o out/debug/bimble-ccore
 
 test: ## The C suites with tcc; S="json fmt" for some of them

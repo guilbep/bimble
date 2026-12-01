@@ -23,7 +23,10 @@ VITE=${CCORE_DEV_VITE:-5173}
 DEV=$CCORE/out/dev
 mkdir -p "$DEV"
 
-for tool in tcc inotifywait npx; do
+# The watcher: inotifywait on Linux, fswatch on macOS (brew install fswatch). Both print one path a line.
+WATCH=inotifywait
+command -v inotifywait > /dev/null || WATCH=fswatch
+for tool in tcc "$WATCH" npx; do
     command -v "$tool" > /dev/null || { echo "dev.sh: $tool not found" >&2; exit 2; }
 done
 [[ -d $UI/node_modules ]] || { echo "dev.sh: no web-ui/node_modules: run npm ci in web-ui/" >&2; exit 2; }
@@ -40,6 +43,8 @@ export BIMBLE_TOKEN=$TOKEN
 export BIMBLE_ORIGINS="http://localhost:$VITE,http://127.0.0.1:$VITE"
 
 now_ms() { local t=${EPOCHREALTIME/[.,]/}; echo $((t / 1000)); }
+# (macOS's /bin/bash is 3.2: no EPOCHREALTIME, no fractional read timeout)
+((BASH_VERSINFO[0] >= 5)) || now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 
 host_pid="" vite_pid="" watch_pid=""
 FIFO=$DEV/watch.fifo
@@ -125,7 +130,10 @@ start_host || exit 1
 if [[ $VITE == 0 ]]; then # the host's loop alone (test/dev_test.mjs's stop rounds)
     echo "dev.sh: no Vite (CCORE_DEV_VITE=0); host on $PORT"
 else
-    (cd "$UI" && exec setsid npx vite --port "$VITE" --strictPort) > "$DEV/vite.log" 2>&1 < /dev/null &
+    # (its own process group: setsid on Linux; macOS has none, perl's POSIX::setsid does the same)
+    own=(setsid)
+    command -v setsid > /dev/null || own=(perl -MPOSIX -e 'setsid(); exec @ARGV')
+    (cd "$UI" && exec "${own[@]}" npx vite --port "$VITE" --strictPort) > "$DEV/vite.log" 2>&1 < /dev/null &
     vite_pid=$!
     for i in $(seq 600); do
         curl -sf -o /dev/null "http://localhost:$VITE/" && break
@@ -140,7 +148,11 @@ echo "dev.sh: model $MODEL; host log out/dev/host.log; watching src/ session/ ho
 
 rm -f "$FIFO"
 mkfifo "$FIFO"
-inotifywait -m -q -e close_write,moved_to,create --format '%w%f' "$CCORE/src" "$CCORE/session" "$CCORE/host" > "$FIFO" 2> /dev/null &
+if [[ $WATCH == fswatch ]]; then
+    fswatch --latency 0.05 --event Created --event Updated --event Renamed "$CCORE/src" "$CCORE/session" "$CCORE/host" > "$FIFO" 2> /dev/null &
+else
+    inotifywait -m -q -e close_write,moved_to,create --format '%w%f' "$CCORE/src" "$CCORE/session" "$CCORE/host" > "$FIFO" 2> /dev/null &
+fi
 watch_pid=$!
 exec 3< "$FIFO"
 
@@ -149,7 +161,8 @@ while true; do
     ((stopping)) && stop
     [[ $path == *.c || $path == *.h ]] || continue
     # Debounce: an editor's save is often several events; wait for 50 ms of quiet.
-    while read -r -t 0.05 -u 3 _; do :; done
+    # (bash 3.2 reads whole seconds only: there fswatch's own 50 ms latency groups the events)
+    if ((BASH_VERSINFO[0] >= 4)); then while read -r -t 0.05 -u 3 _; do :; done; fi
     ((stopping)) && stop
     echo "dev.sh: ${path#"$CCORE"/} changed, building"
     t0=$(now_ms)
