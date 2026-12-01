@@ -9,35 +9,35 @@ map (rows sum to the stripped binary exactly; `linker` = what no object owns). L
 
 | feature | lines of C | editor wasm | viewer wasm | native | static files (archive) | objects |
 |---|---:|---:|---:|---:|---:|---|
-| licence and README (static files) | 0 | 0 | 0 | 0 | 5,472,860 |  |
-| web/ccore/ in the archive (a public/ccore leftover; none in CI) | 0 | 0 | 0 | 0 | 2,098,791 |  |
-| lab web UI (Vite: JS, CSS, UI fonts; static files) | 0 | 0 | 0 | 0 | 1,293,420 |  |
+| licence and README (static files) | 0 | 0 | 0 | 0 | 5,603,940 |  |
+| web/ccore/ in the archive (a public/ccore leftover; none in CI) | 0 | 0 | 0 | 0 | 2,105,493 |  |
+| lab web UI (Vite: JS, CSS, UI fonts; static files) | 0 | 0 | 0 | 0 | 1,302,681 |  |
 | kernel manifold (C++, native only) | 0 | 0 | 0 | 1,120,401 | 0 |  |
 | C++ runtime (libstdc++, libgcc, unwinder) | 0 | 0 | 0 | 574,870 | 0 |  |
-| scene and mesh (triangulation, BMSH) | 9,120 | 161,186 | 122,702 | 171,800 | 0 | bvh earcut hlod mesh mesh_model meshcodec prism_cut scene scene_bmsh tiles xshell |
+| scene and mesh (triangulation, BMSH) | 9,120 | 161,186 | 122,702 | 171,788 | 0 | bvh earcut hlod mesh mesh_model meshcodec prism_cut scene scene_bmsh tiles xshell |
 | IFC read (STEP parser, scene of an IFC) | 3,435 | 149,164 | 115,262 | 134,728 | 0 | ifc_math ifc_psets ifc_read step |
 | drawing D1-D5 (cut, plan, annotations, style, sheets, paper, SVG) | 7,938 | 126,628 | 629 | 122,938 | 0 | draw_annot draw_cut draw_plan draw_sheet draw_style draw_view paper paper_scene sheet_svg toggles |
 | IFC import (IFC -> model) | 1,568 | 126,336 | 0 | 110,619 | 0 | ifc_in |
 | session (calls, tools, platform, view-only) | 7,153 | 101,061 | 88,103 | 117,914 | 0 | calls capabilities platform session tool view_only |
-| linker (headers, dynamic tables, eh_frame_hdr, padding) | 0 | 0 | 0 | 210,787 | 0 |  |
-| model (L1: model, commands, history, library, materials, annotations) | 3,840 | 64,664 | 50,034 | 138,057 | 0 | annot command history library material_class model |
+| linker (headers, dynamic tables, eh_frame_hdr, padding) | 0 | 0 | 0 | 207,083 | 0 |  |
+| model (L1: model, commands, history, library, materials, annotations) | 3,840 | 64,664 | 50,034 | 138,129 | 0 | annot command history library material_class model |
 | verbs (edits by name, verb table) | 3,411 | 88,406 | 0 | 94,736 | 0 | verb_table verbs verbs_views |
-| links and references | 4,852 | 83,427 | 68,814 | 83,717 | 0 | link_cache links links_dxf links_panel links_ref m1links ref_read |
+| links and references | 4,852 | 83,427 | 68,814 | 86,833 | 0 | link_cache links links_dxf links_panel links_ref m1links ref_read |
 | base (L0: arena, buffers, numbers, JSON, CBOR, ids, inflate) | 3,662 | 78,043 | 64,288 | 79,880 | 0 | arena buf cbor fmt guid inflate jobs json_r json_w math strtod |
 | views and visibility (2D views, ranges) | 3,476 | 71,375 | 51,361 | 76,589 | 0 | view view_effective view_range views visibility |
 | history store (H1 read, H2a write) | 4,079 | 60,507 | 222 | 66,291 | 0 | diff merge repo repo_merge repo_write versions |
 | quantities and schedules | 2,234 | 43,662 | 6,394 | 42,419 | 0 | quantity schedules verbs_schedules |
 | .bimble file (read, write, view files) | 2,801 | 21,176 | 15,039 | 56,006 | 0 | file viewfile |
+| files from the page (FS1: the dialog's queries, POST /stage; the settings file, recent files; SET1: the settings, About) | 2,049 | 32,524 | 1,028 | 40,968 | 0 | fs settings settings_file |
 | IFC export (model -> IFC) | 1,324 | 36,896 | 0 | 35,972 | 0 | ifc_out ifc_out_grid |
 | PDF reader (L1) | 1,687 | 36,791 | 0 | 34,808 | 0 | pdf_in |
-| files from the page (FS1: the dialog's queries, POST /stage; the settings file, recent files; SET1: the settings, About) | 1,985 | 28,775 | 1,028 | 40,576 | 0 | fs settings settings_file |
-| merged string literals (wasm <internal>) | 0 | 61,773 | 37,304 | 0 | 0 |  |
+| merged string literals (wasm <internal>) | 0 | 62,048 | 37,304 | 0 | 0 |  |
 | PDF writer (D6) | 812 | 25,740 | 0 | 27,032 | 0 | pdf_out |
 | georef and setting out (SETOUT: markers, north; WAVE1B: reference planes) | 1,408 | 25,396 | 13,875 | 27,040 | 0 | georef refplane refplanes setting_out |
 | DXF reader (L2) | 1,617 | 24,362 | 0 | 22,283 | 0 | dxf_in |
 | concrete tools (CONC1: footings, raft, openings, sleeves) | 1,133 | 22,686 | 6,350 | 22,889 | 0 | concrete verbs_concrete |
 | DXF writer (DXF1) | 942 | 21,917 | 0 | 22,748 | 0 | dxf_out |
-| host server (HTTP, static files, main, platform, fonts) | 3,430 | 0 | 0 | 40,262 | 0 | fonts main platform_native platform_win server static |
+| host server (HTTP, static files, main, platform, fonts) | 3,430 | 0 | 0 | 40,398 | 0 | fonts main platform_native platform_win server static |
 | levels and grids | 948 | 17,793 | 5,172 | 21,128 | 0 | grid verbs_levels |
 | native app: shell (NUI1: Dear ImGui through cimgui, the lab's data) | 9,630 | 17,238 | 13,644 | 16,580 | 0 | app compare core desktop drive feel home icons machine nset page_quantities panels shell slog theme tools view3d viewcube |
 | booleans glue (kernel calls) | 798 | 15,796 | 12,307 | 16,340 | 0 | boolean |
@@ -52,36 +52,36 @@ map (rows sum to the stripped binary exactly; `linker` = what no object owns). L
 | views and sheets from the ribbon (VIEWSHEET: section tool, annotation types) | 154 | 1,409 | 0 | 1,640 | 0 | view_sheet |
 | C runtime start files | 0 | 0 | 0 | 484 | 0 |  |
 | native app: renderer and loader (NUI1: SDL GPU parts, link geometry off the UI thread) | 4,466 | 0 | 0 | 0 | 0 | loader render scene_load tiles_gpu |
-| **total** | 93,721 | 1,587,848 | 725,252 | 3,608,016 | 8,865,071 | |
+| **total** | 93,785 | 1,591,872 | 725,252 | 3,608,016 | 9,012,114 | |
 
 ## Totals and limits
 
 | artefact | bytes | gzip -9 | limit |
 |---|---:|---:|---|
-| ccore.wasm (editor) | 1,406,131 | 576,447 | none yet |
-| ccore-view.wasm (viewer, shipped, after wasm-opt) | 643,169 | 300,063 | 1,000,000 (ADR 0069 as amended; 64.3 % used) |
-| editor, sum of the objects (before wasm-opt) | 1,587,848 | | |
+| ccore.wasm (editor) | 1,409,957 | 577,924 | none yet |
+| ccore-view.wasm (viewer, shipped, after wasm-opt) | 646,045 | 301,196 | 1,000,000 (ADR 0069 as amended; 64.6 % used) |
+| editor, sum of the objects (before wasm-opt) | 1,591,872 | | |
 | viewer, sum of the objects (before wasm-opt) | 725,252 | | |
 | bimble-ccore (native, stripped) | 3,608,016 | | none yet |
-| bimble-ccore-0.1.0-preview.8-aarch64-linux.tar.gz (release archive) | 5,894,724 | | none yet |
-| web build (build:ccore), 27 files | 3,402,721 | 1,424,301 | none yet |
+| bimble-ccore-0.1.0-preview.9-aarch64-linux.tar.gz (release archive) | 5,955,815 | | none yet |
+| web build (build:ccore), 27 files | 3,426,964 | 1,433,289 | none yet |
 
-## Files of the release archive (bimble-ccore-0.1.0-preview.8-aarch64-linux)
+## Files of the release archive (bimble-ccore-0.1.0-preview.9-aarch64-linux)
 
 web/ccore/ appears only when web-ui/public/ccore/ held a copy (copy-ccore.mjs, the lab tests) at build time: the CI archive has none.
 
 | file | bytes | gzip -9 |
 |---|---:|---:|
-| bimble | 5,379,040 | 2,638,261 |
-| bimble-ccore | 3,608,016 | 1,771,934 |
-| web/ccore/ccore.wasm | 1,406,131 | 576,447 |
-| web/assets/index-*.js | 655,056 | 187,932 |
-| web/ccore/ccore-view.wasm | 643,169 | 300,063 |
-| web/assets/glviewport-*.js | 162,659 | 58,205 |
-| web/assets/index-*.css | 101,970 | 14,808 |
+| bimble | 5,510,120 | 2,690,983 |
+| bimble-ccore | 3,608,016 | 1,773,996 |
+| web/ccore/ccore.wasm | 1,409,957 | 577,924 |
+| web/assets/index-*.js | 659,639 | 189,053 |
+| web/ccore/ccore-view.wasm | 646,045 | 301,196 |
+| web/assets/glviewport-*.js | 167,075 | 59,739 |
+| web/assets/index-*.css | 101,970 | 14,810 |
 | web/samples/frame.ifc | 68,059 | 14,224 |
 | web/ccore/frame.json | 49,491 | 3,200 |
-| web/assets/render-*.js | 41,774 | 15,132 |
+| web/assets/render-*.js | 41,774 | 15,131 |
 | web/assets/source-sans-3-latin-ext-400-normal-*.woff2 | 33,024 | 33,057 |
 | web/assets/source-sans-3-latin-ext-600-normal-*.woff2 | 32,704 | 32,732 |
 | web/assets/source-sans-3-latin-ext-400-italic-*.woff2 | 32,208 | 32,236 |
@@ -107,11 +107,11 @@ web/ccore/ appears only when web-ui/public/ccore/ held a copy (copy-ccore.mjs, t
 | licences/OFL-DMMono.txt | 4,937 | 2,003 |
 | licences/OFL-Sora.txt | 4,382 | 1,953 |
 | licences/OFL-SourceSans3.txt | 4,314 | 1,920 |
-| web/assets/device-*.js | 4,185 | 1,951 |
+| web/assets/device-*.js | 4,185 | 1,952 |
 | desktop/icon-128.png | 3,421 | 3,432 |
 | THIRD-PARTY.txt | 2,813 | 1,369 |
+| web/index.html | 2,554 | 1,328 |
 | web/samples/frame.bimbleview | 2,414 | 2,437 |
-| web/index.html | 2,292 | 1,198 |
 | desktop/install.sh | 1,755 | 775 |
 | licences/Ryu-LICENSE-Boost | 1,338 | 770 |
 | licences/DearImGui-LICENSE.txt | 1,083 | 660 |
@@ -120,23 +120,23 @@ web/ccore/ appears only when web-ui/public/ccore/ held a copy (copy-ccore.mjs, t
 | desktop/icon-32.png | 939 | 962 |
 | desktop/ch.bimble.bimble.xml | 926 | 444 |
 | licences/nanosvg-LICENSE.txt | 880 | 499 |
-| README.txt | 779 | 493 |
+| README.txt | 779 | 492 |
 | licences/earcutr-LICENSE | 771 | 495 |
 | desktop/ch.bimble.bimble.desktop | 396 | 274 |
-| **total** | 12,473,087 | 5,883,720 |
+| **total** | 12,620,130 | 5,943,900 |
 
 ## Files of the web build (npm run build:ccore)
 
 | file | bytes | gzip -9 |
 |---|---:|---:|
-| ccore/ccore.wasm | 1,406,131 | 576,447 |
-| assets/index-*.js | 660,103 | 189,170 |
-| ccore/ccore-view.wasm | 643,169 | 300,063 |
-| assets/glviewport-*.js | 167,109 | 59,743 |
+| ccore/ccore.wasm | 1,409,957 | 577,924 |
+| assets/index-*.js | 664,855 | 190,358 |
+| ccore/ccore-view.wasm | 646,045 | 301,196 |
+| assets/glviewport-*.js | 179,898 | 64,934 |
 | assets/index-*.css | 101,886 | 14,805 |
 | samples/frame.ifc | 68,059 | 14,224 |
 | ccore/frame.json | 49,491 | 3,200 |
-| assets/render-*.js | 41,774 | 15,132 |
+| assets/render-*.js | 41,774 | 15,131 |
 | assets/source-sans-3-latin-ext-400-normal-*.woff2 | 33,024 | 33,057 |
 | assets/source-sans-3-latin-ext-600-normal-*.woff2 | 32,704 | 32,732 |
 | assets/source-sans-3-latin-ext-400-italic-*.woff2 | 32,208 | 32,236 |
@@ -156,5 +156,5 @@ web/ccore/ appears only when web-ui/public/ccore/ held a copy (copy-ccore.mjs, t
 | assets/device-*.js | 4,185 | 1,951 |
 | index.html | 3,389 | 1,632 |
 | samples/frame.bimbleview | 2,414 | 2,437 |
-| **total** | 3,402,721 | 1,424,301 |
+| **total** | 3,426,964 | 1,433,289 |
 

@@ -327,14 +327,15 @@ async function main() {
   check("pan: a left drag of (100, 50) px moves the drawing by it", Math.abs(after[0] - before[0] - 100) <= 1.5 && Math.abs(after[1] - before[1] - 50) <= 1.5, `${before} -> ${after}`);
   check("pan: no orbit (still top-down, yaw and pitch kept)", camPan.mode === "plan" && camPan.yaw === camP.yaw && camPan.pitch === camP.pitch);
   const z0 = await screen(12000, 10000, 600);
-  await S("Input.dispatchMouseEvent", { type: "mouseWheel", x: z0[0], y: z0[1], deltaX: 0, deltaY: -300 });
+  // (three notches as three events: one event zooms at most 12 %, docs/spec/navigation.md "Zoom step")
+  for (let k = 0; k < 3; k++) await S("Input.dispatchMouseEvent", { type: "mouseWheel", x: z0[0], y: z0[1], deltaX: 0, deltaY: -100 });
   await settle();
   const z1 = await screen(12000, 10000, 600), camZ = await camera();
   const s0 = Math.abs((await screen(6150, 5000, 600))[0] - (await screen(5850, 5000, 600))[0]);
   check("zoom: the wheel enlarges the drawing", camZ.half < camPan.half * 0.8 && s0 > side * 1.2, `half ${camPan.half} -> ${camZ.half}, square ${side} -> ${s0} px`);
   check("zoom: the point under the pointer stays put", Math.abs(z1[0] - z0[0]) <= 1.5 && Math.abs(z1[1] - z0[1]) <= 1.5, `${z0} -> ${z1}`);
   // Back to a view of the whole plan for placing.
-  await S("Input.dispatchMouseEvent", { type: "mouseWheel", x: z0[0], y: z0[1], deltaX: 0, deltaY: 300 });
+  for (let k = 0; k < 3; k++) await S("Input.dispatchMouseEvent", { type: "mouseWheel", x: z0[0], y: z0[1], deltaX: 0, deltaY: 100 }); // (back by the same three notches)
   await settle();
 
   // ---- place a column in the plan ----

@@ -296,7 +296,7 @@ async function startBrowser() {
   browser = start("chromium", CHROMIUM, ["--headless=new", ...gpuFlags(), "--remote-debugging-port=0",
     `--user-data-dir=${join(tmp, "chromium")}`, "--no-first-run", "--no-default-browser-check", "--lang=en-US", "--window-size=1280,800",
     "--js-flags=--expose-gc", ...(GPU ? webgpuFlags() : []), // GPU1
-    "about:blank"], { env: { ...process.env, HOME } });
+    "--use-mock-keychain", "about:blank"], { env: { ...process.env, HOME } });
   const wsUrl = await waitFor("DevTools line", 60000, () => browser.out.match(/DevTools listening on (ws:\/\/\S+)/)?.[1]);
   cdp = await cdpConnect(wsUrl);
 }

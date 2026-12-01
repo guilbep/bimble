@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { stateRev } from "../bimble"; // VIS2
+import { stateRev, navStatus } from "../bimble"; // VIS2; WEBNAV: walk mode
 import { computed } from "vue";
 import { state, visibility, actions, runAction, pointer, status, placing, openViews, links } from "../bimble";
 import { lang, setLang, t, type Lang } from "../i18n";
@@ -42,6 +42,7 @@ const hintText = (): string => {
   if (h) return t(h as Key);
   const p = placingHint();
   if (p) return t(p);
+  if (navStatus.value.walk !== null) return t("status.walk", { speed: navStatus.value.walk.toFixed(1) }); // WEBNAV: walk mode
   if (actions.value.find((a) => a.name === "draw_section")?.pressed) return t("vs.sectionHint"); // VIEWSHEET: the section tool
   // D2: on paper the reference shows the Dimension tool's hint; Rust has no "sheet tool active" state, so on paper at all.
   if (openViews.value.paper?.on) return t("onpaper.hint");

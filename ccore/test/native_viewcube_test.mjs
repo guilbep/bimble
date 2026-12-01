@@ -197,7 +197,7 @@ async function parity() {
   }
   for (const [dp, f, dm, ds] of [[300, 0.9, 400, 100], [50, 0.9, 400, 100], [500, 0.9, 400, 100], [300, 1.1, 400, 100], [300, 0.9, 0, 100], [399, 0.5, 400, 25]]) {
     ops.push(`zd ${dp} ${f} ${dm} ${ds}`);
-    want.push(f < 1 && dm > 0 && dp < dm ? Math.max(dp * (1 - f), ds) : 0);
+    want.push(typeof nav.zoomDolly === "function" ? nav.zoomDolly(dp, f, dm, ds) : f < 1 && dm > 0 && dp < dm ? Math.max(dp * (1 - f), ds) : 0); // (WEBNAV: gl/nav.ts zoomDolly)
   }
   // cells of equal depth (two faces' cells along their common edge) are in the order the last bit of sin and cos gives them
   // (V8's fdlibm and the C library's differ by an ulp): within a depth (1e-9) they are compared as a set, by direction and place; the
@@ -222,7 +222,7 @@ async function parity() {
   });
   const NAME = { o: "orientation (26 directions)", l: "label (26 directions)", a: "cameraAxes", c: "cells (polygons, directions, depths, order)", h: "hit (80 x 80 points each)",
     t: "startTurn (the shortest way)", k: "turnAt (smoothstep)", ob: "orbitAbout (nav.ts)", z: "zoomAt (nav.ts)", p: "onTargetPlane (nav.ts)", w: "wheelFactor (nav.ts)",
-    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: "the zoom's dolly step (the spec)" };
+    zs: `zoomStep (sequences on one state), against ${zoomFrom}`, zd: `the zoom's dolly step, against ${typeof nav.zoomDolly === "function" ? "gl/nav.ts zoomDolly" : "the spec"}` };
   for (const [k, g] of groups) check(`parity: viewcube.c = ${k === "ob" || k === "z" || k === "p" || k === "w" ? "gl/nav.ts" : k === "zs" || k === "zd" ? "the zoom step" : "viewcube.ts"} ${NAME[k]}, ${g.n} inputs`, g.bad.length === 0, g.bad.slice(0, 3).join(" | "));
   // the Rust references' own tests (viewcube.rs), value for value
   const close = (a, b) => Math.abs(a - b) < 1e-3;
@@ -230,7 +230,80 @@ async function parity() {
   check("viewcube.rs tests: Front (-90 deg, 0), Right (0, 0), Top (-90 deg, > 1.55), front-top edge (-90, 45), corner (-45, 35.26)",
     close(o([0, -1, 0])[0], -Math.PI / 2) && close(o([0, -1, 0])[1], 0) && close(o([1, 0, 0])[0], 0) && close(o([0, 0, 1])[0], -Math.PI / 2) && o([0, 0, 1])[1] > 1.55 &&
     close(o([0, -1, 1])[1], Math.PI / 4) && close(o([1, -1, 1])[0], -Math.PI / 4) && close(o([1, -1, 1])[1], Math.asin(1 / Math.sqrt(3))));
+  zoomTable(nav);
   return { vc, nav };
+}
+
+// WEBNAV (docs/spec/navigation.md "Zoom step"): the lab's zoom step (gl/nav.ts zoomStep, dollyStep, skyPoint, wheelInput, walkTick)
+// on the spec's table, the numbers the app measured with its driver below (zoom_flick: x0.368, x0.333, x2.72, x0.880). The
+// app's nav_zoom_step is not a pure function yet (tools.c, App state): when viewcube.c has it (vc_zoom_step, ticket NAVFEEL),
+// the same rows run through both here, as the other groups.
+function zoomTable(nav) {
+  const flick = (n, steps, ms, speed = 1, t0 = 0) => {
+    const ring = nav.zoomRing();
+    let lf = 0, clamped = 0;
+    for (let i = 0; i < n; i++) { const r = nav.zoomStep(ring, steps, 1, speed, 0.12, 3, t0 + (n > 1 ? (i * ms) / (n - 1) : 0)); lf += r.lf; clamped += r.clamped ? 1 : 0; }
+    return { f: Math.exp(lf), clamped };
+  };
+  const rows = [
+    ["10 notches in 300 ms: x0.368 (the app: x0.368; bounds 0.33 to 0.40)", flick(10, 1, 300), (r) => Math.abs(r.f - Math.exp(-1)) < 1e-12 && r.clamped === 0],
+    ["a touchpad flick of 30 x 3.7 in 500 ms: x1/3, the rate limit (the app: x0.333; x0.0005 without the clamps)", flick(30, 3.7, 500), (r) => Math.abs(r.f - 1 / 3) < 1e-12 && r.clamped === 30],
+    ["10 notches out in 300 ms: x2.72 (the app: x2.72)", flick(10, -1, 300), (r) => Math.abs(r.f - Math.E) < 1e-12],
+    ["one event of 3 notches: x0.88, 12 % of the distance (the app: x0.880)", flick(1, 3, 0), (r) => Math.abs(r.f - 0.88) < 1e-12 && r.clamped === 1],
+    ["zoom_speed x4: one notch is x0.67, clamped to x0.88", flick(1, 1, 0, 4), (r) => Math.abs(r.f - 0.88) < 1e-12],
+    ["zoom_speed x0.25: 10 notches x0.779", flick(10, 1, 300, 0.25), (r) => Math.abs(r.f - Math.exp(-0.25)) < 1e-12],
+    ["zoom_speed out of range (9, NaN): 4 and 0.25", { a: flick(1, 0.1, 0, 9).f, b: flick(1, 1, 0, NaN).f }, (r) => Math.abs(r.a - Math.exp(-0.04)) < 1e-12 && Math.abs(r.b - Math.exp(-0.025)) < 1e-12],
+  ];
+  for (const [name, r, ok] of rows) check(`zoom step (gl/nav.ts, the spec's table): ${name}`, ok(r), JSON.stringify(r));
+  { // step_max outside 0.01..0.9 is 0.12; rate_max at most 1.01 is 3 (the spec's "Details")
+    const a = nav.zoomStep(nav.zoomRing(), 3, 1, 1, 0.95, 3, 0), b = nav.zoomStep(nav.zoomRing(), 3, 1, 1, 0.005, 3, 0), r = nav.zoomRing();
+    for (let i = 0; i < 30; i++) nav.zoomStep(r, 3.7, 3, 1, 0.12, 1, i * 10);
+    const c = r.lf.reduce((x, y) => x + y, 0);
+    check("zoom step: step_max 0.95 and 0.005 are 0.12; rate_max 1 is 3 (the state a plain { t: [], lf: [], n })",
+      Math.abs(a.lf - Math.log(0.88)) < 1e-12 && Math.abs(b.lf - Math.log(0.88)) < 1e-12 && Math.abs(Math.exp(c) - 1 / 3) < 1e-12 && r.n === 30, JSON.stringify({ a, b, c }));
+  }
+  { // the rate: the last second only, each way apart
+    const ring = nav.zoomRing();
+    for (let i = 0; i < 30; i++) nav.zoomStep(ring, 3.7, 3, 1, 0.12, 3, i * 10);
+    const out = nav.zoomStep(ring, -1, 1, 1, 0.12, 3, 300), later = nav.zoomStep(ring, 1, 1, 1, 0.12, 3, 1400);
+    check("zoom step: the rate counts each way apart (out after a full x3 in) and frees after a second", Math.abs(out.lf - 0.1) < 1e-12 && Math.abs(later.lf + 0.1) < 1e-12, JSON.stringify({ out, later }));
+  }
+  check("dolly (zoomDolly, vc_zoom_dolly's arguments): within 400 mm a zoom-in moves max(the step, 100 mm); none beyond or out",
+    nav.zoomDolly(300, 0.905, 400, 100) === 100 && Math.abs(nav.zoomDolly(399, 0.5, 400, 100) - 199.5) < 1e-9 && nav.zoomDolly(401, 0.905, 400, 100) === 0 && nav.zoomDolly(300, 1.1, 400, 100) === 0);
+  check("dolly: within 400 mm a zoom-in steps max(the step, 100 mm x speed); not beyond, not out, not orthographic",
+    nav.dollyStep(300, 0.905, 1, true) === 100 && Math.abs(nav.dollyStep(399, 0.5, 1, true) - 199.5) < 1e-9 && nav.dollyStep(300, 0.905, 2, true) === 200 &&
+    nav.dollyStep(401, 0.905, 1, true) === 0 && nav.dollyStep(300, 1.1, 1, true) === 0 && nav.dollyStep(300, 0.905, 1, false) === 0);
+  {
+    const d = [0.6, 0.8, 0], fwd = [0, 1, 0], p = nav.skyPoint([0, 0, 0], d, fwd, 32000);
+    check("sky: the point at the last pivot's depth along the view on the cursor's ray (never infinity); none away from the view",
+      !!p && Math.abs(p[1] - 32000) < 1e-9 && Math.abs(p[0] - 24000) < 1e-9 && nav.skyPoint([0, 0, 0], [0, -1, 0], fwd, 32000) === null && nav.skyPoint([0, 0, 0], d, fwd, 0) === null);
+  }
+  const W = (e, mode = "zoom", lastPad = -1e9) => nav.wheelInput({ deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, shiftKey: false, ...e }, mode, 0, lastPad);
+  const w1 = W({ deltaY: 100 }), w2 = W({ deltaY: -3.7 }), w3 = W({ deltaY: -5, ctrlKey: true }), w4 = W({ deltaY: 3, deltaMode: 1 }), w5 = W({ deltaY: 100, shiftKey: true }),
+    w6 = W({ deltaY: -3.7 }, "auto"), w7 = W({ deltaY: 100 }, "auto"), w8 = W({ deltaY: 100 }, "zoom", -100), w9 = W({ deltaX: 12, deltaY: 4 }, "pan");
+  check("wheel: a mouse notch (100 px) zooms out one notch; a touchpad's 3.7 px zooms in 0.037 (the owner's rule: every scroll zooms)",
+    w1.kind === 1 && w1.steps === -1 && !w1.pan && w2.kind === 3 && Math.abs(w2.steps - 0.037) < 1e-12 && !w2.pan, JSON.stringify([w1, w2]));
+  check("wheel: Chromium's pinch (Ctrl, deltaY -5) is ln(s)/0.1 = 0.5 notches; Firefox's 3 lines 1.2 notches; Shift pans",
+    w3.kind === 4 && Math.abs(w3.steps - 0.5) < 1e-12 && w4.kind === 1 && Math.abs(w4.steps + 1.2) < 1e-12 && !!w5.pan && w5.pan[1] === -100, JSON.stringify([w3, w4, w5]));
+  check("wheel_mode auto: a touchpad pans, a wheel zooms; a 100 px step within 400 ms of a touchpad's stays the touchpad; pan: both axes",
+    !!w6.pan && !w7.pan && w8.kind === 3 && !!w9.pan && w9.pan[0] === -12 && w9.pan[1] === -4, JSON.stringify([w6, w7, w8, w9]));
+  { // walk: the app's numbers (0.5 m/s, W for 1 s: 500 mm; the ramps cancel), frame-rate independent
+    const walkFor = (bits, secs, fps, speed = 500, shift = false, ctrl = false) => {
+      let cam = { yaw: 0.3, pitch: 0.2, distance: 5000, target: [0, 0, 0] }, v = [0, 0, 0];
+      const e0 = nav.eyeOf(cam), dt = 1 / fps, n = Math.round(secs * fps);
+      for (let i = 0; i < n; i++) ({ cam, v } = nav.walkTick(cam, v, bits, dt, speed, shift, ctrl));
+      for (let i = 0; i < fps; i++) ({ cam, v } = nav.walkTick(cam, v, 0, dt, speed, shift, ctrl)); // let go: the ramp down
+      const e1 = nav.eyeOf(cam);
+      return [e1[0] - e0[0], e1[1] - e0[1], e1[2] - e0[2]];
+    };
+    const a = walkFor(1, 1, 60), b = walkFor(1, 1, 144), c = walkFor(32, 0.8, 30), d = walkFor(8, 0.5, 60, 500, true), e = walkFor(1, 1, 60, 500, false, true);
+    const len = (p) => Math.hypot(...p);
+    check("walk: W for 1 s at 0.5 m/s: 500 mm along the view's horizontal (+-1 mm), the same at 60 and 144 fps; E 0.8 s: 400 mm up; Shift x4, Ctrl x1/4",
+      Math.abs(len(a) - 500) < 1 && Math.abs(a[2]) < 1e-9 && Math.abs(len(b) - 500) < 1 && Math.abs(c[2] - 400) < 1 && Math.abs(len(d) - 1000) < 1 && Math.abs(len(e) - 125) < 1,
+      [a, b, c, d, e].map((p) => len(p).toFixed(2)).join(", "));
+    const cam = { yaw: 0.3, pitch: 0.2, distance: 5000, target: [100, 200, 300] }, l = nav.walkLook(cam, 50, -20), e0 = nav.eyeOf(cam), e1 = nav.eyeOf(l);
+    check("walk: a look drag leaves the eye in place (0.000 mm) and turns 0.004 rad/px", Math.hypot(e1[0] - e0[0], e1[1] - e0[1], e1[2] - e0[2]) < 1e-6 && Math.abs(l.yaw - (0.3 - 0.2)) < 1e-12 && Math.abs(l.pitch - (0.2 - 0.08)) < 1e-12);
+  }
 }
 
 // ---------------------------------------------------------------- 2. and 3. the app ----------------------------------------------------------------

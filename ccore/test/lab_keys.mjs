@@ -115,6 +115,9 @@ async function cdpConnect(wsUrl) {
 // CDP key events: key, code, virtual key code; modifiers 2 = Ctrl, 8 = Shift.
 const KEYDEF = {
   Escape: ["Escape", "Escape", 27], Delete: ["Delete", "Delete", 46],
+  // WEBNAV: the navigation's keys (NAVCUBE's rows, docs/spec/navigation.md)
+  Left: ["ArrowLeft", "ArrowLeft", 37], Right: ["ArrowRight", "ArrowRight", 39], Up: ["ArrowUp", "ArrowUp", 38], Down: ["ArrowDown", "ArrowDown", 40],
+  "+": ["+", "Equal", 187], "=": ["=", "Equal", 187], "-": ["-", "Minus", 189], PageUp: ["PageUp", "PageUp", 33], PageDown: ["PageDown", "PageDown", 34], Home: ["Home", "Home", 36],
   ...Object.fromEntries("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c) => [c, [c.toLowerCase(), `Key${c}`, c.charCodeAt(0)]])),
 };
 
@@ -123,7 +126,7 @@ async function keys(mode, S, evalJs) {
   const raf2 = () => evalJs("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
   /** Presses keys like "Ctrl Shift Z", "E", "Escape" (a real CDP key event; a letter also types its text). */
   const press = async (combo) => {
-    const parts = combo.split(" "), name = parts.at(-1);
+    const parts = combo.replace("Page Up", "PageUp").replace("Page Down", "PageDown").split(" "), name = parts.at(-1);
     const mods = (parts.includes("Ctrl") ? 2 : 0) | (parts.includes("Shift") ? 8 : 0);
     const [key0, code, vk] = KEYDEF[name];
     const key = mods & 8 && key0.length === 1 ? key0.toUpperCase() : key0;
@@ -156,7 +159,9 @@ async function keys(mode, S, evalJs) {
   // ---- the table equals Rust's ----
   const table = await evalJs("JSON.stringify(window.__bbKeys.KEYS)").then(JSON.parse);
   const rust = RUST_KEYS.map((r) => `${r.keys}=${r.action ?? (r.keys === "Ctrl Shift Z" ? "redo" : r.keys === "Delete" ? "delete" : r.keys === "Escape" ? "escape" : r.keys === "P" ? "paper_view" : "?")}`);
-  const ours = table.map((r) => `${r.keys}=${r.action ?? r.effect}`);
+  const NAV = new Set(["orbit_left", "orbit_right", "orbit_up", "orbit_down", "pan_left", "pan_right", "pan_up", "pan_down", "zoom_in", "zoom_out", "home_view", "walk"]);
+  const ours = table.filter((r) => !NAV.has(r.effect)).map((r) => `${r.keys}=${r.action ?? r.effect}`); // (WEBNAV: the navigation's 16 rows apart: no Rust row)
+  check(`${mode}: the navigation's 16 rows (NAVCUBE), each an effect of NAV_EFFECTS`, table.filter((r) => NAV.has(r.effect)).length === 16);
   check(`${mode}: the key table is Rust's 16 shortcuts, the same actions`, JSON.stringify([...ours].sort()) === JSON.stringify([...rust].map((s) => s.replace("Ctrl K=palette", "Ctrl K=palette")).sort()),
     `\n  lab  ${ours.join(", ")}\n  Rust ${rust.join(", ")}`);
   const acts = await B("return b.query('actions');");
@@ -338,6 +343,68 @@ async function keys(mode, S, evalJs) {
     await press("Escape");
     await waitFor(`${mode}: the view`, 3000, async () => (await shell()) === "model.view").catch(() => {});
     check(`${mode}: Esc on a page goes back to the view`, (await shell()) === "model.view", await shell());
+  }
+  // ---- WEBNAV: the navigation's keys (docs/spec/navigation.md): arrows orbit 15 deg, Shift + arrows pan 10 % of the view, + = -
+  // Page Up / Down zoom one notch about the centre, Home the Home view, G walk mode (W held moves the eye; letters suspended;
+  // Escape leaves); never while typing in a field ----
+  {
+    const D = (15 * Math.PI) / 180, near = (a, b, e = 1e-6) => Math.abs(a - b) < e;
+    const settleTurn = async () => { await waitFor(`${mode}: the turn`, 3000, async () => !(await cam()).turning).catch(() => {}); await raf2(); };
+    let c0 = await cam();
+    await press("Left"); await settleTurn();
+    let c1 = await cam();
+    await press("Right"); await settleTurn();
+    const c2 = await cam();
+    await press("Up"); await settleTurn();
+    const c3 = await cam();
+    await press("Down"); await settleTurn();
+    check(`${mode}: Left orbits the yaw by +15 deg, Right back; Up the pitch by +15 deg (animated, about the target)`, near(c1.yaw - c0.yaw, D) && near(c2.yaw, c0.yaw) && near(c3.pitch - c2.pitch, Math.min(D, 1.57 - c2.pitch)) &&
+      JSON.stringify(c1.target) === JSON.stringify(c0.target), `yaw ${c0.yaw.toFixed(4)} -> ${c1.yaw.toFixed(4)} -> ${c2.yaw.toFixed(4)}, pitch ${c2.pitch.toFixed(4)} -> ${c3.pitch.toFixed(4)}`);
+    c0 = await cam();
+    await press("Shift Left");
+    c1 = await cam();
+    check(`${mode}: Shift Left pans (the target moves, the angles and distance kept)`, JSON.stringify(c1.target) !== JSON.stringify(c0.target) && c1.yaw === c0.yaw && c1.distance === c0.distance);
+    for (const k of ["Shift Right", "Shift Up", "Shift Down"]) await press(k);
+    // (each zoom key eases to its exact end over nav_smoothing_ms: the camera read once it has arrived)
+    const eased = async () => { await waitFor(`${mode}: the eased zoom's end`, 3000, async () => !(await evalJs("window.__bbGl.nav.easing"))).catch(() => {}); return cam(); };
+    c0 = await cam();
+    await press("+"); c1 = await eased();
+    await press("-"); await eased();
+    await press("="); const c4 = await eased();
+    await press("Page Down"); await eased(); await press("Page Up"); const c5 = await eased();
+    await press("Shift +");
+    check(`${mode}: + zooms in one notch (x0.905 about the centre), = too, - and Page Down out, Page Up in`, near(c1.distance / c0.distance, Math.exp(-0.1), 1e-9) &&
+      near(c4.distance / c0.distance, Math.exp(-0.1), 1e-9) && near(c5.distance / c0.distance, Math.exp(-0.1), 1e-9), `x${(c1.distance / c0.distance).toFixed(4)}, x${(c4.distance / c0.distance).toFixed(4)}, x${(c5.distance / c0.distance).toFixed(4)}`);
+    await press("Home"); await settleTurn();
+    const ch = await cam();
+    check(`${mode}: Home turns to the Home view (yaw -55 deg + north, pitch 28 deg)`, near(ch.pitch, (28 * Math.PI) / 180, 1e-6));
+    // typing in a field: nothing
+    c0 = await cam();
+    await field(); await press("Left"); await press("+"); await press("G"); await blur();
+    c1 = await cam();
+    check(`${mode}: the navigation's keys typed in a text field do nothing`, JSON.stringify(c1) === JSON.stringify(c0) && !(await evalJs("window.__bbGl.nav.walk")));
+    // walk mode
+    const edges0 = await pressed("edges");
+    await press("G");
+    const w = await evalJs("JSON.stringify(window.__bbGl.nav.walk)").then(JSON.parse);
+    const hint = await evalJs("document.querySelector('[data-bb=status-hint]')?.textContent ?? ''");
+    const e0 = await evalJs("JSON.stringify(window.__bbGl.navEye())").then(JSON.parse);
+    await S("Input.dispatchKeyEvent", { type: "keyDown", key: "w", code: "KeyW", windowsVirtualKeyCode: 87, text: "w" });
+    await new Promise((r) => setTimeout(r, 700));
+    await S("Input.dispatchKeyEvent", { type: "keyUp", key: "w", code: "KeyW", windowsVirtualKeyCode: 87 });
+    await new Promise((r) => setTimeout(r, 400));
+    const e1 = await evalJs("JSON.stringify(window.__bbGl.navEye())").then(JSON.parse);
+    const moved = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]), dz = Math.abs(e1[2] - e0[2]);
+    await press("E"); // suspended while walking
+    const edges1 = await pressed("edges"), w2 = await evalJs("JSON.stringify(window.__bbGl.nav.walk)").then(JSON.parse);
+    await press("Escape");
+    const w3 = await evalJs("JSON.stringify(window.__bbGl.nav.walk)").then(JSON.parse);
+    check(`${mode}: G walks (the status bar says Walk and the speed); W held 0.7 s moves the eye horizontally (speed x 0.7 s, within 10 %); E is suspended; Escape leaves`,
+      !!w && /Walk|Marche/.test(hint) && Math.abs(moved - (w.speed * 0.7)) < 0.1 * w.speed * 0.7 && dz < 1e-6 && edges1 === edges0 && !!w2 && w3 === null,
+      `speed ${w?.speed?.toFixed(0)} mm/s, moved ${moved.toFixed(0)} mm (${dz.toFixed(3)} up), edges ${edges0} -> ${edges1}, hint "${hint.slice(0, 40)}"`);
+    await press("G"); await press("G");
+    check(`${mode}: G again leaves walk mode`, (await evalJs("JSON.stringify(window.__bbGl.nav.walk)").then(JSON.parse)) === null);
+    await press("F");
   }
   // Every row fired once at least, but the inert ones.
   {
