@@ -416,7 +416,8 @@ static void set_opt(App *a, const char *key, const char *json) {
  * and "Reset to default" */
 static const struct { const char *key, *dflt; } NDEF[] = {
     {"anim_ms", "300"}, {"budget_window", "6"}, {"cull_back", "false"}, {"draw_visible", "true"}, {"error_px", "1"}, {"frames_in_flight", "2"}, {"input_quiet_ms", "200"}, {"loaders", "4"}, {"lod", "true"},
-    {"moving_fps", "60"}, {"moving_proxies", "true"}, {"nav_cadence", "true"}, {"nav_hold_ms", "150"}, {"nav_inertia_ms", "0"}, {"nav_late_input", "true"}, {"nav_smoothing_ms", "100"},
+    {"moving_fps", "60"}, {"moving_proxies", "true"}, {"nav_cadence", "true"}, {"nav_hold_ms", "150"}, {"nav_inertia_ms", "0"}, {"nav_jit", "true"}, {"nav_late_input", "true"}, {"nav_smoothing_ms", "100"},
+    {"cube_drag_mode", "\"press\""},
     {"present_mode", "\"mailbox\""}, {"occlusion_cold", "1"}, {"occlusion_group", "2"}, {"occlusion_groups", "true"}, {"occlusion_test", "2"},
     {"pick_quick", "true"}, {"renderer_path", "\"tiles\""}, {"section_cull", "true"}, {"session_log", "true"}, {"shell_mode", "\"off\""}, {"still_ramp", "true"},
     {"still_px", "1"}, {"touchpad_pan", "true"}, {"wheel_mode", "\"zoom\""}, {"zoom_speed", "1"}, {"zoom_step_max", "0.12"}, {"zoom_rate_max", "3"},

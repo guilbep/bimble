@@ -707,10 +707,12 @@ static void frame(App *a) {
         sw_w = a->swap_w ? a->swap_w : a->pw, sw_h = a->swap_h ? a->swap_h : a->ph;
     }
     if (app_target(a, sw_w, sw_h) != 0) { SDL_SubmitGPUCommandBuffer(cmd); a->quit = 1; return; }
+    feel_jit(a); /* NAVFEEL2 nav_jit: GPU-bound while moving, the input is read when the frame on the GPU is about to end */
     if (feel_late()) { /* NAVFEEL: the input that came during the wait, then the camera's moves sampled now (late latching) */
         app_pump(a);
         if (a->screen_kind == SCR_MAIN) anim_tick(a), nav_walk_tick(a), feel_tick(a);
     }
+    a->t_late = app_now();
     app_fence_peek(a);
     double t_acq = app_now();
     a->st_acquire = t_acq - t_logic;
@@ -1054,7 +1056,7 @@ static int selftest_window(void) {
 
 static void usage(void) {
     fprintf(stderr, "usage: bimble [--en|--fr] [--dark] [file]\n"
-                    "       bimble --offscreen [--size WxH] [--scale k] [--script file | --preset orbit-zoom] [--out dir]\n"
+                    "       bimble --offscreen [--size WxH|laptop-tiled|laptop-half] [--scale k] [--script file | --preset orbit-zoom] [--out dir]\n"
                     "              [--shot file.png] [--quit-after n] [file]\n"
                     "              [--resize-script WxH,WxH,...]\n"
                     "       options: --edges lines|screen|none, --no-hlod, --loaders n, --config-dir dir, --link-folder dir,\n"
@@ -1096,6 +1098,8 @@ int main(int argc, char **argv) {
     a->draw_key = -1, a->links_synced = -1, a->truth_missing = -1;
     const char *model = NULL, *shot = NULL, *link_folder = NULL, *conf = NULL;
     double sim_hz = 0;
+    float size_scale = 0;
+    int scale_given = 0;
     int sim_images = 3, sim_mailbox = 0;
     int loaders = 4, loaders_given = 0, dark = 0, lang = -1; /* NUI3: 4 (2 before): a large project complete in about half the time (the A/B: the ticket's report) */
     for (int i = 1; i < argc; i++) {
@@ -1109,8 +1113,16 @@ int main(int argc, char **argv) {
         else if (!strcmp(x, "--display-images") && v) sim_images = atoi(v), i++;
         else if (!strcmp(x, "--display-mailbox")) sim_mailbox = 1;
         else if (!strcmp(x, "--compare") && v) i++; /* compare.c */
-        else if (!strcmp(x, "--size") && v) { if (sscanf(v, "%ux%u", &a->lw, &a->lh) != 2) usage(); i++; }
-        else if (!strcmp(x, "--scale") && v) a->scale = (float)atof(v), i++;
+        else if (!strcmp(x, "--size") && v) {
+            /* NAVFEEL2: named sizes, so offscreen numbers match a real window: laptop-tiled is a 14-inch laptop's screen (1512 x 982
+             * logical at scale 2) with the window tiled across it: 1488 x 926, a 3D view of 2384 x 1356 px; laptop-half the
+             * window NAVFEEL measured (968 x 668, a 3D view of 1344 x 840 px) */
+            if (!strcmp(v, "laptop-tiled")) a->lw = 1488, a->lh = 926, size_scale = 2;
+            else if (!strcmp(v, "laptop-half")) a->lw = 968, a->lh = 668, size_scale = 2;
+            else if (sscanf(v, "%ux%u", &a->lw, &a->lh) != 2) usage();
+            i++;
+        }
+        else if (!strcmp(x, "--scale") && v) a->scale = (float)atof(v), scale_given = 1, i++;
         else if (!strcmp(x, "--offscreen")) a->offscreen = 1;
         else if (!strcmp(x, "--en")) lang = 1;
         else if (!strcmp(x, "--fr")) lang = 0;
@@ -1132,6 +1144,7 @@ int main(int argc, char **argv) {
         else if (x[0] == '-') usage();
         else model = x;
     }
+    if (size_scale && !scale_given) a->scale = size_scale; /* a named size's scale unless --scale said */
     if (a->scale < 0.5f || a->scale > 4) { fprintf(stderr, "bimble: --scale %.2f: from 0.5 to 4\n", a->scale); return 2; }
     if (a->lw < 64 || a->lh < 64 || a->lw > 8192 || a->lh > 8192) { /* a small window still works: the view keeps a sliver */
         fprintf(stderr, "bimble: --size %ux%u: each side from 64 to 8192 logical px\n", a->lw, a->lh);

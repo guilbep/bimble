@@ -298,7 +298,15 @@ int nav_press(App *a, float x, float y, int button) {
             return 1;
         }
     if (!on_square(&n, x, y)) return 0;
-    if (button == SDL_BUTTON_LEFT) a->cube_drag = 1, a->cube_moved = 0, a->cube_x0 = a->cube_lx = x, a->cube_y0 = a->cube_ly = y;
+    if (button == SDL_BUTTON_LEFT) {
+        int d[3];
+        a->cube_drag = 1, a->cube_moved = 0, a->cube_x0 = a->cube_lx = x, a->cube_y0 = a->cube_ly = y;
+        a->cube_ring = !nav_hit(a, &n, x, y, d); /* NAVFEEL2 cube_drag_mode press: the press decides orbit or turn for the drag */
+        for (int k = 0; k < 4; k++) { /* a compass letter is the ring's, also where its disc (7.5 px) lies over the cube */
+            float lx, ly;
+            if (nav_letter_at(a, k, &lx, &ly) && hypotf(x - lx, y - ly) <= 7.5f * n.s) a->cube_ring = 1;
+        }
+    }
     return 1; /* the cube's square takes every press (the lab's canvas over the view) */
 }
 int nav_motion(App *a, float x, float y) {
@@ -312,9 +320,16 @@ int nav_motion(App *a, float x, float y) {
     a->cube_lx = x, a->cube_ly = y;
     a->anim_on = 0; /* the hand takes over from a turn */
     int d[3];
-    /* on the ring (beside the cube): turn about the vertical; on the cube: orbit (viewcube.rs `show`: where the pointer is now) */
-    if (!nav_hit(a, &n, x, y, d)) vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_RING_RAD_PX, 0, NULL), feel_drag_sample(a, dx * n.s, 0, 4);
-    else vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, dx * VC_ORBIT_RAD_PX, dy * VC_ORBIT_RAD_PX, NULL), feel_drag_sample(a, dx * n.s, dy * n.s, 3);
+    /* on the ring (beside the cube): turn about the vertical; on the cube: orbit. NAVFEEL2 cube_drag_mode: "press" (the
+     * default) keeps what the press was on for the whole drag; "pointer" decides at each event where the pointer is now
+     * (viewcube.rs `show`, the lab's): a drag that started on the cube switched to a yaw-only turn, 25 % faster, whenever the
+     * pointer crossed the cube's outline (the cube turns under it), and back */
+    const char *cm = nset_get("cube_drag_mode");
+    int pointer = cm && !strcmp(cm, "\"pointer\"");
+    int ring = vc_cube_drag_ring(pointer, !a->cube_ring, pointer ? nav_hit(a, &n, x, y, d) : 0);
+    double tx, ty;
+    vc_cube_drag_turn(ring, dx, dy, &tx, &ty);
+    vc_orbit_about(a->cam.target, &a->cam.yaw, &a->cam.pitch, tx, ty, NULL), feel_drag_sample(a, dx * n.s, ring ? 0 : dy * n.s, ring ? 4 : 3);
     a->moving = 1, a->last_move = app_now(), a->dirty = 1;
     return 1;
 }

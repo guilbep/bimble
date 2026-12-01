@@ -217,3 +217,8 @@ double vc_zoom_dolly(double dist_pivot, double factor, double dolly_mm, double d
     double st = dist_pivot * (1 - factor);
     return st > dolly_step_mm ? st : dolly_step_mm;
 }
+
+int vc_cube_drag_ring(int mode_pointer, int pressed_on_cube, int now_on_cube) { return mode_pointer ? !now_on_cube : !pressed_on_cube; }
+void vc_cube_drag_turn(int ring, double dx_px, double dy_px, double *dx_rad, double *dy_rad) {
+    *dx_rad = dx_px * (ring ? VC_RING_RAD_PX : VC_ORBIT_RAD_PX), *dy_rad = ring ? 0 : dy_px * VC_ORBIT_RAD_PX;
+}

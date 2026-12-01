@@ -513,6 +513,10 @@ void nv_tileset_queued(nv_tileset *ts, uint32_t tile, int q) {
 
 /* a tile's arrays into its page's ranges: one transfer buffer, one command buffer (any thread). 0 ok. */
 static uint64_t up_bytes, up_n; /* NUI3: bytes uploaded since the last frame collected (BIMBLE_TILES_DEBUG) */
+static uint64_t up_total_bytes, up_total_n; /* NAVFEEL2: since the start (a frame's line: the uploads while it was on the GPU) */
+void nv_tiles_upload_totals(uint64_t *n, uint64_t *bytes) {
+    *n = __atomic_load_n(&up_total_n, __ATOMIC_RELAXED), *bytes = __atomic_load_n(&up_total_bytes, __ATOMIC_RELAXED);
+}
 static int upload(SDL_GPUDevice *dev, nv_gtile *g, const void *data[NBUF], const size_t bytes[NBUF]) {
     for (int b = 0; b < NBUF; b++) g->n[b] = (uint32_t)((bytes[b] + UNIT[b] - 1) / UNIT[b]);
     g->page = page_alloc(dev, g->n, g->off);
@@ -522,6 +526,7 @@ static int upload(SDL_GPUDevice *dev, nv_gtile *g, const void *data[NBUF], const
     if (!tot) return 0;
     if (tot > 0xF0000000u) return -1;
     __atomic_add_fetch(&up_bytes, tot, __ATOMIC_RELAXED), __atomic_add_fetch(&up_n, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&up_total_bytes, tot, __ATOMIC_RELAXED), __atomic_add_fetch(&up_total_n, 1, __ATOMIC_RELAXED);
     SDL_GPUTransferBufferCreateInfo tci = {.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = (Uint32)tot};
     SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev, &tci);
     if (!tb) return -1;
