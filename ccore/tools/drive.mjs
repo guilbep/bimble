@@ -307,7 +307,8 @@ export class Drive {
     this.sid = sessionId;
     this.cdp.on((m) => this.onEvent(m));
     for (const d of ["Runtime", "Page", "Network"]) await this.S(`${d}.enable`);
-    await this.S("Emulation.setDeviceMetricsOverride", { width: cw, height: ch, deviceScaleFactor: Number(o.dpr), mobile: false });
+    await this.S("Emulation.setDeviceMetricsOverride", { width: cw, height: ch, deviceScaleFactor: Number(o.dpr), mobile: !!o.touch });
+    if (o.touch) await this.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }); // (WEBNAV: a phone's fingers)
     await this.S("Page.addScriptToEvaluateOnNewDocument", { source: INSTR });
     this.tNav = Date.now();
     await this.S("Page.navigate", { url: `http://localhost:${this.vite}/?native=1&gl=1&port=${this.port}&token=${this.token}${o.panel ? "&perf=1" : ""}${o.query ? `&${o.query}` : ""}` });
@@ -391,6 +392,36 @@ export class Drive {
       if (i < n - 1) await sleep(ms / Math.max(1, n - 1));
     }
     await Promise.all(sent);
+  }
+  /** WEBNAV: fingers (Input.dispatchTouchEvent; `touch: true` at the Drive's start): type touchStart|touchMove|touchEnd|touchCancel,
+   *  points [[x, y, id], ...] client px (touchEnd and touchCancel: none; a finger left out of a touchMove is lifted). */
+  touch(type, points = []) {
+    return this.S("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y, id]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })) });
+  }
+  /** WEBNAV: one finger dragged by (dx, dy) over ms (60 Hz moves, not awaited: as the OS sends them) from the canvas's centre. */
+  async fingerDrag(dx, dy, ms) {
+    const b = await this.canvasBox(), x0 = b.x + b.w / 2, y0 = b.y + b.h / 2, steps = Math.max(1, Math.round(ms / 16.7)), t0 = Date.now(), sent = [];
+    await this.touch("touchStart", [[x0, y0, 1]]);
+    for (let i = 1; i <= steps; i++) {
+      const wait = t0 + i * 16.7 - Date.now();
+      if (wait > 0) await sleep(wait);
+      sent.push(this.touch("touchMove", [[x0 + (dx * i) / steps, y0 + (dy * i) / steps, 1]]));
+    }
+    await Promise.all(sent);
+    await this.touch("touchEnd");
+  }
+  /** WEBNAV: two fingers about the canvas's centre, `span` px apart, spread by `scale` and moved by (dx, dy) over ms. */
+  async pinch(scale, dx, dy, ms, span = 120) {
+    const b = await this.canvasBox(), cx = b.x + b.w / 2, cy = b.y + b.h / 2, steps = Math.max(1, Math.round(ms / 16.7)), t0 = Date.now(), sent = [];
+    const at = (k) => { const h = (span * (1 + (scale - 1) * k)) / 2, mx = cx + dx * k, my = cy + dy * k; return [[mx - h, my, 1], [mx + h, my, 2]]; };
+    await this.touch("touchStart", at(0));
+    for (let i = 1; i <= steps; i++) {
+      const wait = t0 + i * 16.7 - Date.now();
+      if (wait > 0) await sleep(wait);
+      sent.push(this.touch("touchMove", at(i / steps)));
+    }
+    await Promise.all(sent);
+    await this.touch("touchEnd");
   }
   async click(x, y) {
     await this.mouse("mouseMoved", x, y);

@@ -1038,6 +1038,8 @@ export interface SettingsValues {
   /** WEBNAV (docs/spec/navigation.md "Motion"), shared with the app: a wheel notch's easing (ms, 100; 0: at once), inertia after
    *  a drag (ms, 0: off), the turns' time (ms, 300; 0: a jump), a gesture's hold after its last move (ms, 150). */
   nav_smoothing_ms?: number; nav_inertia_ms?: number; anim_ms?: number; nav_hold_ms?: number;
+  /** WEBNAV: a drag on the view cube keeps what the press was on ("press", the default) or follows the pointer ("pointer"). */
+  cube_drag_mode?: "press" | "pointer";
 }
 /** `query settings`. */
 export interface UserSettings {

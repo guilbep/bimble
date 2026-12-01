@@ -62,11 +62,22 @@ A setting that a user made is kept.
 
 | Gesture | Action |
 |---|---|
-| One finger drag | Orbit (a plan: pan) |
-| Two fingers | Pan by their midpoint, and pinch zoom about their midpoint, in one gesture |
-| Tap | Pick |
-| Double-tap | Fit all |
+| One finger drag | Orbit (a plan: pan). It starts after 10 lab px (a finger's tap moves more than a mouse's click) |
+| Two fingers | Pan by their midpoint, and pinch zoom about their midpoint, in one gesture. The pivot is the point under the midpoint when the second finger lands |
+| A finger lifted or added | The gesture is anchored again where the fingers are: the view never jumps. One finger left goes on as a one-finger drag |
+| Tap (moved under 10 lab px) | Pick |
+| Double-tap (within 350 ms and 30 lab px) | Fit the tapped element, else fit all (a plan: fit the plan) |
 | Long press (500 ms, moved under 8 px) | Context menu |
+| The system takes the gesture (`pointercancel`) | The gesture ends as a lift, never as a tap |
+
+A touch-screen pinch is direct manipulation: the model follows the fingers. So the zoom's per-event and per-second
+clamps ("Zoom step") do not apply to it; the distance limits do. A touch screen has no kinetic stream to tame.
+
+On a touch screen (a coarse pointer), the view cube is 150 px and its buttons 44 px high. A tap on the cube takes the
+whole face under the finger (its edge and corner cells too): a face is at least 45 px, an edge band 8 px.
+
+The lab draws at most `render_dpr_max` (default 2) device pixels per lab px (a phone at dpr 3 draws 2.25 times the
+pixels of dpr 2). It is a lab setting (Performance › Optimisations), not the app's.
 
 ## Zoom step
 
@@ -144,6 +155,8 @@ The cube is viewcube.ts and viewcube.rs:
 
 Under the cube: Home, Fit all, Fit sel. (while something is selected), and Walk (G). A plan or a section has no cube
 and no Home: Fit all stays.
+In the lab, Fit sel. fits the selected elements' boxes from the page's mesh (the same boxes the core reads; the app calls
+`cc_session_selection_bounds`).
 
 ## Walk mode (G; Escape leaves)
 
@@ -164,3 +177,6 @@ The walk speed is in mm per second:
 - The default is 1.4 m/s at a building's scale: the scene's box diagonal / 60, within 0.5 m/s and 20 m/s.
 - Movement is time-based (it uses dt). It starts and stops over a 150 ms ramp.
 - The near plane is 10 mm, so the eye can stand in a room. There is no collision: one walks through walls.
+- In the lab, Alt also slows to ×¼: a browser closes its tab on Ctrl + W and a page cannot stop it.
+- On a touch screen there is no walk control yet. It would be a joystick on the screen's left for W A S D and a drag on
+  the right for the look.
