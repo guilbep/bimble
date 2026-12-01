@@ -225,6 +225,7 @@ fn derive(dir: &Path) -> Files {
     schedule_session_files(&m, &mut files); // Q2
     materials_files(dir, &mut files); // MAT1
     merge_case_files(&m, &mut files); // H2b
+    slab1_files(&m, &mut files); // SLAB1
     files
 }
 
@@ -4486,4 +4487,126 @@ fn merge_case_files(frame: &Model, files: &mut Files) {
         }
         files.insert(format!("history/merge/{name}.txt"), t.into_bytes());
     }
+}
+
+// ---------------------------------------------------------------- polygon slab (ticket SLAB1)
+
+/// `place/polygon.txt`: polygon slabs placed by clicks, as the viewer's `Editor` does
+/// (edit.rs `click` and `close_polygon`: a click within 100 mm of the first point closes once
+/// there are 3 points, Enter closes; `verbs::new_slab` makes the slab; a slab is raised by the
+/// top offset). On `frame.json`, the storey at elevation 0, default sizes, no material named.
+/// One record per case:
+///   `case <name>`, `top_offset <mm>`, `clicks <JSON [[x, y], …]>` (world plan mm), `then
+///   <enter|none>`, then `ok <commands JSON>` (the new element's id as `<new-1>`) or
+///   `err <text>` (the points stay), then `points <n>` (the points left after the case).
+fn slab1_files(frame: &Model, files: &mut Files) {
+    const CLOSE_MM: f64 = 100.0; // edit.rs CLOSE_MM
+    let storey = frame
+        .storeys
+        .values()
+        .find(|s| s.elevation == 0.0)
+        .expect("a storey at 0")
+        .id;
+    let sizes = bimble_api::verbs::Sizes::default();
+    type Case = (&'static str, f64, Vec<[f64; 2]>, bool);
+    let five = vec![
+        [1000.0, 500.0],
+        [5000.0, 500.0],
+        [5000.0, 3000.0],
+        [3000.0, 4000.0],
+        [1000.0, 3000.0],
+    ];
+    let mut five_close = five.clone();
+    five_close.push([1030.0, 540.0]);
+    let mut five_cw = five.clone();
+    five_cw.reverse();
+    let l_shape = vec![
+        [0.0, 0.0],
+        [6000.0, 0.0],
+        [6000.0, 2000.0],
+        [2000.0, 2000.0],
+        [2000.0, 5000.0],
+        [0.0, 5000.0],
+        [0.0, 0.0],
+    ];
+    let cases: Vec<Case> = vec![
+        ("five-ccw-click-closes", 0.0, five_close.clone(), false),
+        ("five-cw-enter", 0.0, five_cw, true),
+        ("l-shape-6", 0.0, l_shape, false),
+        ("five-top-offset", -50.0, five_close, false),
+        (
+            "bow-tie",
+            0.0,
+            vec![[0.0, 0.0], [2000.0, 2000.0], [2000.0, 0.0], [0.0, 2000.0]],
+            true,
+        ),
+        ("two-points", 0.0, vec![[0.0, 0.0], [3000.0, 0.0]], true),
+        (
+            "near-first-with-two",
+            0.0,
+            vec![[0.0, 0.0], [3000.0, 0.0], [50.0, 50.0]],
+            true,
+        ),
+        (
+            "too-small",
+            0.0,
+            vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+            true,
+        ),
+        (
+            "repeated-corner",
+            0.0,
+            vec![[0.0, 0.0], [3000.0, 0.0], [3000.0, 0.0], [0.0, 3000.0]],
+            true,
+        ),
+    ];
+    let place = |pts: &[[f64; 2]], top: f64| -> Result<String, String> {
+        let mut cmds = bimble_api::verbs::new_slab(frame, storey, pts, &sizes, None)?;
+        let mut id = String::new();
+        for c in &mut cmds {
+            if let Command::AddElement(e) = c {
+                e.placement.origin[2] += top;
+                id = e.id.as_str().to_string();
+            }
+        }
+        let json = serde_json::to_string(&cmds).unwrap();
+        Ok(json.replace(&id, "<new-1>"))
+    };
+    let mut t = String::new();
+    for (name, top, clicks, enter) in cases {
+        writeln!(t, "case {name}").unwrap();
+        writeln!(t, "top_offset {}", serde_json::to_string(&top).unwrap()).unwrap();
+        writeln!(t, "clicks {}", serde_json::to_string(&clicks).unwrap()).unwrap();
+        writeln!(t, "then {}", if enter { "enter" } else { "none" }).unwrap();
+        let mut points: Vec<[f64; 2]> = Vec::new();
+        let mut result: Option<Result<String, String>> = None;
+        for p in &clicks {
+            let first = points.first().copied();
+            if points.len() >= 3
+                && first.is_some_and(|f| (f[0] - p[0]).hypot(f[1] - p[1]) <= CLOSE_MM)
+            {
+                let r = place(&points, top);
+                if r.is_ok() {
+                    points.clear();
+                }
+                result = Some(r);
+                continue;
+            }
+            points.push(*p);
+        }
+        if enter && !points.is_empty() {
+            let r = place(&points, top);
+            if r.is_ok() {
+                points.clear();
+            }
+            result = Some(r);
+        }
+        match result {
+            Some(Ok(j)) => writeln!(t, "ok {j}").unwrap(),
+            Some(Err(e)) => writeln!(t, "err {e}").unwrap(),
+            None => writeln!(t, "none").unwrap(),
+        }
+        writeln!(t, "points {}", points.len()).unwrap();
+    }
+    files.insert("place/polygon.txt".into(), t.into_bytes());
 }
