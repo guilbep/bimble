@@ -28,6 +28,8 @@ the repository root unless a line says otherwise.
 - **The boolean kernel (manifold), once:** `ccore/deps.sh` (minutes; into `ccore/out/deps/`, not
   committed). Without it the core builds and runs, but openings are drawn uncut.
 - **The lab's packages:** `cd web-ui && npm ci`.
+- **On macOS:** `make tools`, `make deps`, `brew install fswatch llvm lld`, and Google Chrome
+  (`ccore/README.md`, the macOS paragraph).
 
 Check: `make doctor` prints what is found and what is missing.
 
