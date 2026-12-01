@@ -179,7 +179,8 @@ async function main() {
       await sleep(50);
       const c3 = await cam();
       await T("touchMove", [[mid[0] - h1 + 40, mid[1] + 24, 1], [at2[0] + 1, at2[1], 2]]);
-      await sleep(50);
+      // (the move's turn read once it is there: 50 ms was not enough on a two-core runner)
+      await waitFor("the 1 px move's turn", 3000, async () => (await cam()).yaw !== c3.yaw).catch(() => {});
       const c4 = await cam(), nt = await nav();
       check("a finger lifted mid-gesture: the view does not jump (the same camera; the next 1 px move orbits 0.008 rad)",
         JSON.stringify(c3.target) === JSON.stringify(cl.target) && c3.yaw === cl.yaw && c3.distance === cl.distance && Math.abs(c3.yaw - c4.yaw - 0.008) < 1e-6 && nt.touch.mode === "one",
