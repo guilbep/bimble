@@ -16,7 +16,7 @@
 // failed".
 import { join } from "node:path";
 import { CCORE, lab, sleep } from "./lib/lab.mjs";
-import { adapter, readTimes, verdict, watchSource } from "./lib/input_time.mjs";
+import { adapter, readTimes, verdict, watchSource, PAGE_LIMIT_MS } from "./lib/input_time.mjs";
 import { GPU_DONE } from "../tools/drive.mjs";
 import { powerState } from "../tools/power.mjs";
 
@@ -96,7 +96,7 @@ try {
   await wheel(100);
   const t2 = await readTimes(L.evalJs);
   const v2 = verdict(t2, gpu);
-  check(`the page's own 250 ms of script counted in its part (over the limit, as it must be): ${v2.line}`, typeof v2.page_ms === "number" && v2.page_ms >= 250 && !v2.pageOk);
+  check(`the page's own 250 ms of script counted in its part (over the limit, as it must be): ${v2.line}`, typeof v2.page_ms === "number" && v2.page_ms >= 250 && v2.page_ms > PAGE_LIMIT_MS); // (the number, not pageOk: a shared runner's limit is wider)
 } catch (e) {
   console.error(e);
   failed++;
