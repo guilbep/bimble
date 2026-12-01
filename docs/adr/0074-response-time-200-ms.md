@@ -223,3 +223,19 @@ Power: every measuring tool prints the power source and profile (`ccore/tools/po
 and its summaries and `--compare`, `frames.mjs`, `perf.mjs`, `ux.mjs`, `bench/lab_loop.mjs`, `lab_inputs_links.mjs`) with
 a warning on battery: the same build answered a hide in 219-269 ms on battery and 141-147 ms on mains. Two runs taken in
 different power states are not compared.
+
+## A shared CI runner reports the page's part; a known machine asserts it (1 Dec 2026)
+
+Decided by the owner on 1 Dec 2026, on Claude's proposal.
+
+Facts: on GitHub's runners (two cores, SwiftShader) the browser lab failed 3 runs of 5 on the preview.9 code, each time
+one case in a different suite. Two were the page's 200 ms: 214.9 ms (`lab_inputs_links`, a click 60 ms after Escape) and
+208.0 ms (`lab_open_url`, the opening card at 10x slower). preview.8 failed the same way at 426.2 ms (a wheel). The third
+was not a time (`lab_links_3d`, 7,118 pixels differ after "shown again") and stays a failure to explain.
+
+Decision: `lib/input_time.mjs` asserts the page's 200 ms on a known machine (the local gate, any hardware GPU). On a
+shared runner with a software rasteriser (`GITHUB_ACTIONS=true`) it prints the time, marks it `OVER 200`, and fails only
+above 1,000 ms. `LAB_STRICT_200=1` asserts 200 ms there too.
+
+Cost: GitHub CI no longer stops a change that takes the page from 150 to 300 ms. The local gate does, and it must run on
+mains before a release (`ccore/ci/run.sh full`).
