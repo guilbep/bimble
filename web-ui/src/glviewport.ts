@@ -5016,6 +5016,7 @@ export function glViewport(base: string | MeshSource, token = "", resume: Viewpo
     if (lastPtrType === "touch") return; // WEBNAV: a finger's double tap is the touch gesture's (touchEnd), never twice
     const r = canvas.getBoundingClientRect();
     if (plan && annotationAt(e.clientX - r.left, e.clientY - r.top)) return;
+    endEase(), stopInertia(); // (a zoom still easing would undo the fit at its end: ended first, as Fit all does)
     turn = null;
     if (plan) fitPlan();
     else fit();

@@ -44,10 +44,10 @@ the conditions of each number are listed under the list.
   (Ctrl N: the browser keeps it). The Rust answers were dumped from a development build that
   reports `bimble 0.18.1`, not from v0.19.0.
   6 controls still shown are not served by the C core; the report lists them.
-- **Size** [3]: 93,721 lines of C; the viewer wasm 643,169 bytes (300,063 gzip, 64.3 % of
-  its 1,000,000-byte limit), the editor wasm 1,406,131 bytes (576,447 gzip), the native program
-  3,608,016 bytes (stripped), the Linux aarch64 release archive 5,894,724 bytes.
-  That archive was built on the dev machine with a stale `web/ccore/` copy inside (2,098,791 bytes
+- **Size** [3]: 93,785 lines of C; the viewer wasm 646,045 bytes (301,196 gzip, 64.6 % of
+  its 1,000,000-byte limit), the editor wasm 1,409,957 bytes (577,924 gzip), the native program
+  3,608,016 bytes (stripped), the Linux aarch64 release archive 5,955,815 bytes.
+  That archive was built on the dev machine with a stale `web/ccore/` copy inside (2,105,493 bytes
   before compression) that the CI archive does not have.
 - **Speed** [4]: Lighthouse performance (desktop / mobile, median of 3 runs): 80 / 75 for the
   current build served locally on the dev machine under load (load average 17.89 at the start);
