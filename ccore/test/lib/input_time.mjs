@@ -9,7 +9,9 @@
 // page_ms: from the input event's timeStamp to the moment the page has done its part: the `page`
 //   expression is true, checked after every DOM change (MutationObserver), after the input's own
 //   events (pointerup, click, keyup...) and in every animation frame (a canvas drawn in a frame
-//   callback counts in that callback). Asserted <= 200 ms, always.
+//   callback counts in that callback). Asserted <= 200 ms, but on a shared CI runner with a software rasteriser
+//   (GITHUB_ACTIONS=true; ADR 0074, 1 Dec 2026): there it is printed, marked OVER 200 and fails only above 1,000 ms, since
+//   one run in two failed one case by 8 to 240 ms, in a different suite each time. LAB_STRICT_200=1 asserts 200 ms there too.
 // presented_ms: from the same timeStamp to the first animation frame whose callbacks see the
 //   `presented` expression true (the frame then goes to the compositor; what lab tests measured
 //   before). Asserted <= 200 ms on a hardware GPU; on a software rasteriser (SwiftShader, llvmpipe:
@@ -31,7 +33,9 @@
 
 import { rendererInfo } from "./chromium.mjs";
 
-export const PAGE_LIMIT_MS = 200, PRESENTED_LIMIT_MS = 200, SOFTWARE_PRESENTED_LIMIT_MS = 1000;
+export const PAGE_LIMIT_MS = 200, PRESENTED_LIMIT_MS = 200, SOFTWARE_PRESENTED_LIMIT_MS = 1000, SHARED_PAGE_LIMIT_MS = 1000;
+/** A shared CI runner (GitHub Actions): its timings are not a known machine's. */
+export const sharedRunner = () => process.env.GITHUB_ACTIONS === "true" && process.env.LAB_STRICT_200 !== "1";
 
 /** The page's WebGL renderer and whether it is a software rasteriser (lib/chromium.mjs: LAB_GPU picks it). */
 export const adapter = async (evalJs) => { const r = await rendererInfo(evalJs); return { renderer: r.renderer, software: !r.hardware }; };
@@ -116,12 +120,15 @@ export function verdict({ page_ms: wall, presented_ms, starved_ms = null }, gpu)
   // (a software rasteriser: the compositor's starvation is the GPU process's, not the page's; see the header)
   const starved = gpu.software && typeof wall === "number" && typeof starved_ms === "number" ? Math.min(starved_ms, wall) : 0;
   const page_ms = typeof wall === "number" ? wall - starved : wall;
-  const pageOk = typeof page_ms === "number" && page_ms <= PAGE_LIMIT_MS;
+  const pageLimit = gpu.software && sharedRunner() ? SHARED_PAGE_LIMIT_MS : PAGE_LIMIT_MS;
+  const pageOk = typeof page_ms === "number" && page_ms <= pageLimit;
+  const pageRule = pageLimit === PAGE_LIMIT_MS ? `<= ${PAGE_LIMIT_MS}`
+    : `${typeof page_ms === "number" && page_ms > PAGE_LIMIT_MS ? `OVER ${PAGE_LIMIT_MS}, ` : ""}shared runner: reported, fails above ${pageLimit}`;
   const limit = gpu.software ? SOFTWARE_PRESENTED_LIMIT_MS : PRESENTED_LIMIT_MS;
   const presOk = typeof presented_ms === "number" && presented_ms <= limit;
   const rule = gpu.software
     ? `software rasteriser (${gpu.renderer.slice(0, 40)}): presented time reported, not asserted at ${PRESENTED_LIMIT_MS} ms (fails above ${SOFTWARE_PRESENTED_LIMIT_MS})`
     : `hardware GPU: presented time asserted at ${PRESENTED_LIMIT_MS} ms`;
   const wallNote = starved > 0.05 ? ` (wall ${f(wall)}, of which ${f(starved)} the main thread idle with no frame signal: the GPU process's)` : "";
-  return { ok: pageOk && presOk, pageOk, presOk, page_ms, line: `page ${f(page_ms)} (<= ${PAGE_LIMIT_MS})${wallNote}, presented ${f(presented_ms)}; ${rule}` };
+  return { ok: pageOk && presOk, pageOk, presOk, page_ms, line: `page ${f(page_ms)} (${pageRule})${wallNote}, presented ${f(presented_ms)}; ${rule}` };
 }
