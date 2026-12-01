@@ -74,9 +74,11 @@ deps_import() {
     mkdir -p "$d/lib" "$d/include/manifold"
     cp "${libs[@]}" "$d/lib/"
     cp "$s"/bindings/c/include/manifold/*.h "$d/include/manifold/"
-    # One shared library for tcc (the static ones were built with -fPIC). Not on macOS nor
-    # Windows (WIN1): no tcc there.
-    if [[ $CC_OS != Darwin && $CC_OS != Windows ]]; then
+    # One shared library for tcc (the static ones were built with -fPIC). Not on Windows (WIN1): no tcc there.
+    if [[ $CC_OS == Darwin ]]; then
+        clang++ -dynamiclib -o "$d/lib/libmanifoldc.dylib" -install_name @rpath/libmanifoldc.dylib \
+            -Wl,-force_load,"$d/lib/libmanifoldc.a" "$d/lib/libmanifold.a" "$d/lib/libClipper2.a"
+    elif [[ $CC_OS != Windows ]]; then
         clang++ -shared -o "$d/lib/libmanifoldc.so" -Wl,--whole-archive "$d/lib/libmanifoldc.a" -Wl,--no-whole-archive \
             "$d/lib/libmanifold.a" "$d/lib/libClipper2.a" -lm
     fi
@@ -109,7 +111,9 @@ kernel_setup() {
     [[ $CC_OS == Darwin || $CC_OS == Windows ]] && cxx=-lc++ # WIN1: MSYS2 CLANG64's C++ library is libc++
     KFLAGS=(-DCC_HAVE_MANIFOLD -isystem "$abs/include") HAVE_KERNEL=1
     KLINK_CLANG=("$abs/lib/libmanifoldc.a" "$abs/lib/libmanifold.a" "$abs/lib/libClipper2.a" "$cxx" -lm)
-    [[ $CC_OS == Darwin || $CC_OS == Windows ]] || KLINK_TCC=("-L$abs/lib" -lmanifoldc "-Wl,-rpath=$abs/lib")
+    # (tcc links the shared library: Linux's .so, macOS's .dylib when deps.sh made it; Windows has no tcc)
+    [[ -f $d/lib/libmanifoldc.so || -f $d/lib/libmanifoldc.dylib ]] && KLINK_TCC=("-L$abs/lib" -lmanifoldc "-Wl,-rpath=$abs/lib")
+    return 0
 }
 
 deps_main() {

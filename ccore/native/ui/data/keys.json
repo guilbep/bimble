@@ -130,6 +130,7 @@
   "action": null,
   "effect": "orbit_left",
   "context": "3d",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -138,6 +139,7 @@
   "action": null,
   "effect": "orbit_right",
   "context": "3d",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -146,6 +148,7 @@
   "action": null,
   "effect": "orbit_up",
   "context": "3d",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -154,6 +157,7 @@
   "action": null,
   "effect": "orbit_down",
   "context": "3d",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -163,6 +167,7 @@
   "action": null,
   "effect": "pan_left",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -172,6 +177,7 @@
   "action": null,
   "effect": "pan_right",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -181,6 +187,7 @@
   "action": null,
   "effect": "pan_up",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -190,6 +197,7 @@
   "action": null,
   "effect": "pan_down",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -198,6 +206,7 @@
   "action": null,
   "effect": "zoom_in",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -207,6 +216,7 @@
   "action": null,
   "effect": "zoom_in",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -215,6 +225,7 @@
   "action": null,
   "effect": "zoom_in",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -223,6 +234,7 @@
   "action": null,
   "effect": "zoom_out",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -231,6 +243,7 @@
   "action": null,
   "effect": "zoom_in",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -239,6 +252,7 @@
   "action": null,
   "effect": "zoom_out",
   "context": "view",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -247,6 +261,7 @@
   "action": null,
   "effect": "home_view",
   "context": "3d",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  },
  {
@@ -255,6 +270,7 @@
   "action": null,
   "effect": "walk",
   "context": "3d",
+  "only": "app",
   "rust": "none: NAVCUBE (docs/spec/navigation.md)"
  }
 ]
