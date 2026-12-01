@@ -4154,6 +4154,9 @@ export function glViewport(base: string | MeshSource, token = "", resume: Viewpo
   let marked = false, markClear: ReturnType<typeof setTimeout> | 0 = 0;
   const loadMark = (bytes: number) => { marked = true; try { sessionStorage.setItem(LOAD_MARK, JSON.stringify({ at: Date.now(), mb: Math.round(bytes / 1048576), dpr: devicePixelRatio })); } catch { /* none */ } };
   const loadMarkClear = () => { marked = false; try { sessionStorage.removeItem(LOAD_MARK); } catch { /* none */ } };
+  // (a reload or a navigation during the load is the user's, not a killed tab: the page hears pagehide then, and a tab the
+  // system kills for its memory does not. Without this, a reload within 3 s of a load asked "Open anyway")
+  on(window, "pagehide", loadMarkClear);
   // ---- navigation (ticket NAV1, gl/nav.ts): the pivots of the wheel and of an orbit drag ----
   const camNow = (): OrbitCam & { half: number } => ({ yaw, pitch, distance, target: [...target], half });
   const setCam = (c: OrbitCam) => { yaw = c.yaw; pitch = c.pitch; distance = c.distance; target = c.target; };
