@@ -136,8 +136,8 @@ lib_and_tests() { # <dir> <cc> <flags...>
 # build.sh host (see the header). Cache keys: sha1 of the file, of every header (and the vendored
 # ryu sources, included by fmt.c) and of the flags; objects out/hostmix/o2/<name>.<key>.o.
 HOST_SRCS=("${LIB[@]}" "${SESSION[@]}" "${HOST[@]}")
-TCC_FLAGS=(-g -Wall -DRYU_ONLY_64_BIT_OPS "$VDEF" ${KFLAGS[@]+"${KFLAGS[@]}"})
-O2_FLAGS=(-std=c11 -O2 -g0 -ffp-contract=off -DRYU_ONLY_64_BIT_OPS -Wall -Wno-unused-function "$VDEF" ${KFLAGS[@]+"${KFLAGS[@]}"})
+TCC_FLAGS=(-g -Wall -DRYU_ONLY_64_BIT_OPS "$VDEF" ${KFLAGS[@]+"${KFLAGS[@]}"} ${PLATFORM_CFLAGS[@]+"${PLATFORM_CFLAGS[@]}"})
+O2_FLAGS=(-std=c11 -O2 -g0 -ffp-contract=off -DRYU_ONLY_64_BIT_OPS -Wall -Wno-unused-function "$VDEF" ${KFLAGS[@]+"${KFLAGS[@]}"} ${PLATFORM_CFLAGS[@]+"${PLATFORM_CFLAGS[@]}"})
 # clang on aarch64 makes atomics (src/jobs.h) calls to libgcc's outline helpers
 # (__aarch64_cas8_relax...), which the tcc link has not: inline them.
 [[ $(uname -m) == aarch64 ]] && O2_FLAGS+=(-mno-outline-atomics)
@@ -148,7 +148,8 @@ host_keys() { # prints "<key> <file>" per source
     while read -r sum f; do echo "${sum:0:16}$hh $f"; done < <(sha1_each "${HOST_SRCS[@]}")
 }
 host_mixed() {
-    if [[ ${HOST_MIX:-1} == 0 ]]; then
+    # macOS: tcc's objects are ELF and clang's Mach-O, so no mix there: every file by tcc, in one call.
+    if [[ ${HOST_MIX:-1} == 0 || $CC_OS == Darwin ]]; then
         mkdir -p out/tcc
         step "host bimble-ccore (tcc, one call)" tcc "${TCC_FLAGS[@]}" "${INC[@]}" -Ihost "${HOST_SRCS[@]}" ${KLINK_TCC[@]+"${KLINK_TCC[@]}"} -o out/tcc/bimble-ccore
         return
@@ -226,13 +227,21 @@ host_asan() {
 # The wasm builds. VIEW_LIB: the library without VIEW_DENY.
 VIEW_LIB=()
 for f in "${LIB[@]}"; do [[ " ${VIEW_DENY[*]} " == *" $f "* ]] || VIEW_LIB+=("$f"); done
+# The wasm32 compiler: clang. Apple's has no wasm32 target: on macOS Homebrew's (brew install llvm lld), wasm-ld on PATH.
+WCLANG=clang
+if [[ $CC_OS == Darwin ]]; then
+    for hb in /opt/homebrew/opt /usr/local/opt; do
+        [[ -x $hb/llvm/bin/clang ]] && WCLANG=$hb/llvm/bin/clang
+        [[ -x $hb/lld/bin/wasm-ld ]] && PATH=$hb/lld/bin:$PATH
+    done
+fi
 WASM_FLAGS=(--target=wasm32 -std=c11 -ffreestanding -nostdlib -Wall -Werror -Wno-unused-function
     -DRYU_ONLY_64_BIT_OPS -isystem src/freestanding "${INC[@]}" "$VDEF") # SET1: $VDEF, query about's build
 wasm_build() { # <out name> <opt> [-D...] <library files...>: one clang call, the session layer added
     local out=$1 opt=$2
     shift 2
     mkdir -p out/wasm
-    step "clang wasm32 link" clang "${WASM_FLAGS[@]}" "$opt" -Wl,--no-entry "$@" src/wasm_stub.c \
+    step "clang wasm32 link" "$WCLANG" "${WASM_FLAGS[@]}" "$opt" -Wl,--no-entry "$@" src/wasm_stub.c \
         "${SESSION[@]}" -o "out/wasm/$out"
 }
 wasm_sizes() {
@@ -248,11 +257,11 @@ wasm_size_table() {
     rm -rf "$d" && mkdir -p "$d"
     for f in "${files[@]}" src/wasm_stub.c "${SESSION[@]}"; do
         o="$d/$(basename "${f%.c}").o"
-        clang "${WASM_FLAGS[@]}" "$opt" ${defs[@]+"${defs[@]}"} -c "$f" -o "$o" &
+        "$WCLANG" "${WASM_FLAGS[@]}" "$opt" ${defs[@]+"${defs[@]}"} -c "$f" -o "$o" &
         objs+=("$o")
     done
     wait
-    clang --target=wasm32 -nostdlib "$opt" -Wl,--no-entry -Wl,-Map=$d/map.txt "${objs[@]}" -o $d/size.wasm
+    "$WCLANG" --target=wasm32 -nostdlib "$opt" -Wl,--no-entry -Wl,-Map=$d/map.txt "${objs[@]}" -o $d/size.wasm
     printf '%s: %d bytes, gzip -9 %d bytes\n' "${1:-full}" "$(wc -c < $d/size.wasm)" "$(gzip -9 -c $d/size.wasm | wc -c)"
     printf '| %-20s | %7s | %7s | %7s |\n|---|---:|---:|---:|\n' file total code data
     awk 'function hex(s,  i, n) { for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1; return n }
@@ -498,11 +507,11 @@ case "${1:-}" in
             "ci/binaryen.sh installs the pinned one, or set WASM_OPT)" >&2
         exit 1
     fi
-    echo "  $(clang --version | head -n 1); $("$wopt" --version)"
+    echo "  $("$WCLANG" --version | head -n 1); $("$wopt" --version)"
     # clang's own wasm-opt run off (when it knows the flag); the target_features section kept, so
     # wasm-opt reads the features the code uses (bulk memory...) instead of assuming none.
     nowo=()
-    clang --target=wasm32 --no-wasm-opt -fsyntax-only -x c /dev/null 2> /dev/null && nowo=(--no-wasm-opt)
+    "$WCLANG" --target=wasm32 --no-wasm-opt -fsyntax-only -x c /dev/null 2> /dev/null && nowo=(--no-wasm-opt)
     wasm_build ccore-view.wasm "$VIEW_OPT" ${nowo[@]+"${nowo[@]}"} -Wl,--keep-section=target_features \
         -DCC_VIEW_ONLY "${VIEW_LIB[@]}"
     step "wasm-opt $VIEW_OPT" "$wopt" "$VIEW_OPT" out/wasm/ccore-view.wasm -o out/wasm/ccore-view.wasm

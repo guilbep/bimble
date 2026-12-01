@@ -99,11 +99,18 @@ side by side (`.github/workflows/ccore.yml`: `ccore-linux`, `ccore-san`, `ccore-
 from source by `ci/tcc.sh`, manifold by `deps.sh`, both cached) and `clang` on macOS
 (`ccore-macos`). Times and what blocks macOS and Windows: `results/ci.md`.
 
-macOS (ticket MAC1): clang only. The scripts run under macOS's own bash 3.2 and BSD tools
-(`portable.sh`). `build.sh native` and `release`, `deps.sh`, `test/run.sh`, `test/host.sh`
-(`HOST_BUILD=native`) and `ci/run.sh clang` work there; tcc, `build.sh tcc|host|wasm*` (Apple clang
-has no `wasm-ld`) and `dev.sh` (`inotifywait`, `setsid`) are not ported: the edit loop and the wasm
-builds stay on Linux. The lab tests take their browser from `CHROMIUM` (`test/ports.mjs`).
+macOS (ticket MAC1, then 1 Dec 2026): the scripts run under macOS's own bash 3.2 and BSD tools
+(`portable.sh`). The fast loop works on an Apple Silicon Mac.
+
+1. Run `make tools`. It installs tcc at the pin and wasm-opt into `~/.local`. The Makefile puts both on its `PATH`.
+2. Run `make deps`. It builds the kernel, with a `.dylib` that tcc links.
+3. Run `brew install fswatch`. It is the watcher of `dev.sh` on macOS, in place of `inotifywait`.
+4. Run `brew install llvm lld`. Apple clang has no wasm32 target, so `build.sh wasm*` takes Homebrew's clang and `wasm-ld`.
+
+Then `make build`, `test`, `san`, `gate`, `release`, `wasm`, `lab-build` and `dev` work. On macOS,
+`build.sh host` compiles every file by tcc, because tcc writes ELF objects and clang writes Mach-O.
+The lab tests take their browser from `CHROMIUM`, else Google Chrome (`test/ports.mjs`). The browser
+suites (`ci/run.sh lab`) are not a gate on macOS yet.
 
 The float goldens (`golden/floats/*.txt`) were written by a standalone Rust crate that pins the
 Rust release's serde_json version. It is on the branch `oracle/rust` (`ccore/golden/floats/`): to
