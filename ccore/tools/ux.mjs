@@ -394,7 +394,7 @@ async function startBrowser() {
   const gb = await waitMemory();
   log(`memory available ${gb.toFixed(1)} GB; starting Chromium`);
   browser = start("chromium", CHROMIUM, ["--headless=new", ...gpuFlags(), "--remote-debugging-port=0", // REAL1: LAB_GPU (test/lib/chromium.mjs)
-    `--user-data-dir=${join(tmp, "chromium")}`, "--no-first-run", "--no-default-browser-check", "--lang=en-US", "--window-size=1280,800", "about:blank"],
+    `--user-data-dir=${join(tmp, "chromium")}`, "--no-first-run", "--no-default-browser-check", "--lang=en-US", "--window-size=1280,800", "--use-mock-keychain", "about:blank"],
     { env: { ...process.env, HOME } });
   const wsUrl = await waitFor("DevTools line", 60000, () => browser.out.match(/DevTools listening on (ws:\/\/\S+)/)?.[1]);
   cdp = await cdpConnect(wsUrl);
