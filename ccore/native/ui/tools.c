@@ -302,6 +302,10 @@ int nav_press(App *a, float x, float y, int button) {
         int d[3];
         a->cube_drag = 1, a->cube_moved = 0, a->cube_x0 = a->cube_lx = x, a->cube_y0 = a->cube_ly = y;
         a->cube_ring = !nav_hit(a, &n, x, y, d); /* NAVFEEL2 cube_drag_mode press: the press decides orbit or turn for the drag */
+        for (int k = 0; k < 4; k++) { /* a compass letter is the ring's, also where its disc (7.5 px) lies over the cube */
+            float lx, ly;
+            if (nav_letter_at(a, k, &lx, &ly) && hypotf(x - lx, y - ly) <= 7.5f * n.s) a->cube_ring = 1;
+        }
     }
     return 1; /* the cube's square takes every press (the lab's canvas over the view) */
 }
