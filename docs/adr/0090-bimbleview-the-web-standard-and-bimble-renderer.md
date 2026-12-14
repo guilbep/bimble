@@ -60,7 +60,7 @@ inflates gzip itself (`DecompressionStream`).
 
 ## Measured (14 Dec 2026, this repository's fixtures)
 
-- `bimble-renderer.js`: 32,148 bytes, 12,114 gzipped (rolldown, minified). Against the lab's viewer path above
+- `bimble-renderer.js`: 32,166 bytes, 12,120 gzipped (rolldown, minified). Against the lab's viewer path above
   (366,130 gzipped for the wasm and the viewport chunk, without Vue and the store): 30 times fewer bytes. The two do
   not do the same work: the lab's path reads IFC and has the lab's tools.
 - `golden/ifc/frame.ifc`: 68,059 bytes, 14,224 gzipped. `bimble-ccore convert` writes 3,439 bytes from it (2,828 with
@@ -71,7 +71,7 @@ inflates gzip itself (`DecompressionStream`).
 - Native and wasm conversions give the same bytes on a model with no opening and no boolean result. The wasm has no
   boolean kernel: it draws those elements uncut and its report line says "openings uncut" (`opening.ifc`: 32 triangles
   native, 12 in wasm). A native build without the kernel equals the wasm byte for byte.
-- `lab_renderer` (headless Chrome, SwiftShader): 41 checks; `renderer_viewfile` (node): 41 checks; `convert_test`
+- `lab_renderer` (headless Chrome, SwiftShader): 44 checks; `renderer_viewfile` (node): 41 checks; `convert_test`
   (node): 83 checks; `ifc_view` (C, tcc and ASan with UBSan): 353 checks.
 
 ## Not measured, not done

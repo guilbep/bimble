@@ -119,6 +119,7 @@ const apply = (m: M4, p: V3): [number, number, number, number] => [
 export interface Box { lo: V3; hi: V3 }
 const emptyBox = (): Box => ({ lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] });
 function grow(b: Box, x: number, y: number, z: number) {
+  if (!Number.isFinite(x + y + z)) return; // a coordinate that is not a number (the format allows it) frames nothing
   if (x < b.lo[0]) b.lo[0] = x; if (y < b.lo[1]) b.lo[1] = y; if (z < b.lo[2]) b.lo[2] = z;
   if (x > b.hi[0]) b.hi[0] = x; if (y > b.hi[1]) b.hi[1] = y; if (z > b.hi[2]) b.hi[2] = z;
 }

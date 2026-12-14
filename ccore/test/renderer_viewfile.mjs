@@ -16,11 +16,11 @@
 // The module is TypeScript read by node as it is (type stripping, node 24). Prints "N passed, M failed".
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { openViewFile, readViewFile, inflate, ViewFileError } = await import(join(CCORE, "../renderer/src/viewfile.ts"));
+const { openViewFile, readViewFile, inflate, ViewFileError } = await import(pathToFileURL(join(CCORE, "../renderer/src/viewfile.ts")).href);
 
 let passed = 0, failed = 0;
 const check = (ok, what) => { if (ok) passed++; else { failed++; console.log(`FAIL ${what}`); } };

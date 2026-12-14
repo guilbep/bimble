@@ -16,6 +16,8 @@
 //   The wheel: without the focus the camera stays and the page's default is kept; after a click in
 //     the viewer the wheel zooms about the pointer; wheel="none" never.
 //   Keys: an arrow turns, F fits, Escape clears the selection.
+//   Touch (emulated): one finger turns by its move past the tap distance; two fingers spreading from 100
+//     to 200 px halve the distance; a tap picks.
 //   Errors: a missing file, an IFC (the text says to convert it) and a damaged file each give `error`
 //     and a text in the element; a second viewer in the same page loads another file.
 //   A lost WebGL context restored draws the model again, the camera and the selection kept.
@@ -135,15 +137,18 @@ try {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
+  /** Two of the page's frames: what an event changed is drawn, and a hover's pick (once a frame) is made. A fixed
+   *  wait read the state too early on a slow runner (lab_touch, 14 Dec 2026). */
+  const frame = () => js("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
   const mouse = (type, x, y, o = {}) => S("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseMoved" && !o.held ? 0 : 1, clickCount: type === "mouseMoved" ? 0 : 1, ...o });
-  const click = async (x, y) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 }); await sleep(60); };
+  const click = async (x, y) => { await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 }); await frame(); };
   const drag = async (x, y, dx, dy, steps = 8) => {
     await mouse("mouseMoved", x, y); await mouse("mousePressed", x, y);
     for (let i = 1; i <= steps; i++) { await mouse("mouseMoved", x + (dx * i) / steps, y + (dy * i) / steps, { held: true, buttons: 1 }); await sleep(16); }
-    await mouse("mouseReleased", x + dx, y + dy, { buttons: 0 }); await sleep(60);
+    await mouse("mouseReleased", x + dx, y + dy, { buttons: 0 }); await frame();
   };
-  const wheel = async (x, y, deltaY) => { await S("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY }); await sleep(80); };
-  const key = async (k, code, vk) => { for (const type of ["rawKeyDown", "keyUp"]) await S("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: vk }); await sleep(60); };
+  const wheel = async (x, y, deltaY) => { await S("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY }); await frame(); };
+  const key = async (k, code, vk) => { for (const type of ["rawKeyDown", "keyUp"]) await S("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: vk }); await frame(); };
   /** The page's picture: { width, height, at(x, y) -> [r, g, b] } (an 8-bit RGB or RGBA PNG, not interlaced). */
   const shot = async (save) => {
     const b = Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64");
@@ -183,7 +188,7 @@ try {
   check(load?.elements === 72 && load?.triangles === 864, `load: ${JSON.stringify(load)} (want 72 elements, 864 triangles)`);
   check(await js("ev.progress") > 0, "progress events while the file arrives");
   check(await js(`${V}.elements.length === 72 && ${V}.elements[0].globalId.length === 22 && /^Ifc/.test(${V}.elements[0].ifcClass)`), "elements: 72, each with its GlobalId and IFC class");
-  await sleep(200);
+  await frame();
   const first = await shot(process.env.RENDERER_SHOT);
   const bg = share(first, [247, 247, 245], 0, 0, 800, 500), ink = share(first, [26, 26, 28], 0, 0, 800, 500, 40);
   const faces = 1 - bg - ink;
@@ -198,7 +203,7 @@ try {
   check(await js(`${V}.stats.width === 800 && ${V}.stats.height === 500`), `the drawing buffer is the box: ${await js(`${V}.stats.width + ' x ' + ${V}.stats.height`)} (want 800 x 500)`);
   await js(`${V}.style.width = '400px', ${V}.style.height = '300px'`);
   await waitFor("the new size", 5000, () => js(`${V}.stats.width === 400 && ${V}.stats.height === 300`));
-  await sleep(100);
+  await frame();
   const small = await shot();
   check(share(small, [247, 247, 245], 0, 0, 400, 300) < 0.95 && share(small, [255, 255, 255], 410, 0, 800, 300) > 0.99, "after the resize the model is drawn in the new box, the page's white beside it");
   await metrics(3);
@@ -209,10 +214,10 @@ try {
   await js(`${V}.style.width = '800px', ${V}.style.height = '500px'`);
   await waitFor("the first size again", 5000, () => js(`${V}.stats.width === 800 && ${V}.stats.height === 500`));
   await js(`${V}.style.display = 'none'`);
-  await sleep(150);
+  await frame();
   const fh = await js(`${V}.stats.frames`);
   await js(`${V}.select(${V}.elements[0].globalId), ${V}.fit()`);
-  await sleep(150);
+  await frame();
   check(await js(`${V}.stats.frames`) === fh, "a hidden element (no box) draws nothing");
   await js(`${V}.style.display = '', ${V}.select(null)`);
   await waitFor("a frame once shown again", 5000, async () => (await js(`${V}.stats.frames`)) > fh);
@@ -220,7 +225,7 @@ try {
   // ---- the pointer ----
   const column = await js(`${V}.elements.find((e) => e.ifcClass === 'IfcColumn').globalId`);
   await js(`${V}.isolate(${JSON.stringify(column)}), ${V}.fit(${JSON.stringify(column)})`);
-  await sleep(150);
+  await frame();
   const at = await js(`${V}.project(${JSON.stringify(column)})`);
   check(at?.visible && Math.abs(at.x - 400) < 3 && Math.abs(at.y - 250) < 3, `project(): the fitted element's centre is the box's centre (${JSON.stringify(at)})`);
   await js("ev.pick = []");
@@ -229,7 +234,7 @@ try {
   check(pick?.globalId === column && pick?.element?.ifcClass === "IfcColumn" && Array.isArray(pick?.point), `pick on the isolated column: ${JSON.stringify(pick)?.slice(0, 200)}`);
   check(Math.abs(pick?.x - at.x) < 1 && Math.abs(pick?.y - at.y) < 1 && pick?.clientX === at.x, "pick tells where the pointer is in the viewer");
   check(JSON.stringify(await js(`${V}.selection`)) === JSON.stringify([column]), "the click selects the element");
-  await sleep(100);
+  await frame();
   const sel = await shot();
   check(share(sel, [215, 172, 182], 300, 150, 500, 350, 40) > 0.05, `the selection colour is in the picture (${(100 * share(sel, [215, 172, 182], 300, 150, 500, 350, 40)).toFixed(1)} % of the middle)`);
   await js("ev.pick = []");
@@ -240,10 +245,10 @@ try {
   await click(at.x, at.y);
   check((await js("ev.pick.length")) === 1 && (await js(`${V}.selection.length`)) === 0, "a cancelled pick selects nothing");
   await js("window.cancelPick = false, ev.hover = []");
-  await mouse("mouseMoved", 30, 30), await sleep(60);
-  await mouse("mouseMoved", at.x, at.y), await sleep(60);
-  await mouse("mouseMoved", at.x + 1, at.y + 1), await sleep(60);
-  await mouse("mouseMoved", 30, 30), await sleep(60);
+  await mouse("mouseMoved", 30, 30), await frame();
+  await mouse("mouseMoved", at.x, at.y), await frame();
+  await mouse("mouseMoved", at.x + 1, at.y + 1), await frame();
+  await mouse("mouseMoved", 30, 30), await frame();
   const hover = await js("ev.hover");
   check(JSON.stringify(hover) === JSON.stringify([null, column, null]), `hover: off the element, once on it, off it again (${JSON.stringify(hover)})`);
   await js(`${V}.show()`);
@@ -289,13 +294,40 @@ try {
   await key("Escape", "Escape", 27);
   check((await js(`${V}.selection.length`)) === 0, "Escape clears the selection");
 
+  // ---- touch ----
+  await S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+  const T = (type, pts = []) => S("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+  await js(`${V}.fit()`);
+  cam = await js(`${V}.camera`);
+  await T("touchStart", [[400, 250, 1]]);
+  for (let k = 1; k <= 6; k++) await T("touchMove", [[400 + 5 * k, 250, 1]]);
+  await T("touchEnd");
+  await frame();
+  now = await js(`${V}.camera`);
+  check(Math.abs(cam.yaw - now.yaw - 0.16) < 0.005, `one finger: a drag of 30 px turns by the 20 px past the tap distance (0.16 rad): ${(cam.yaw - now.yaw).toFixed(4)}`);
+  cam = now;
+  await T("touchStart", [[350, 250, 1], [450, 250, 2]]);
+  for (let k = 1; k <= 5; k++) await T("touchMove", [[350 - 10 * k, 250, 1], [450 + 10 * k, 250, 2]]);
+  await T("touchEnd");
+  await frame();
+  now = await js(`${V}.camera`);
+  check(Math.abs(now.distance / cam.distance - 0.5) < 0.02 && now.yaw === cam.yaw && now.pitch === cam.pitch, `two fingers: a pinch from 100 to 200 px halves the distance, the angles kept (x${(now.distance / cam.distance).toFixed(3)})`);
+  await js(`${V}.isolate(${JSON.stringify(column)}), ${V}.fit(${JSON.stringify(column)}), ev.pick = []`);
+  await frame();
+  await T("touchStart", [[400, 250, 1]]);
+  await T("touchEnd");
+  await frame();
+  check((await js("ev.pick[0]?.globalId")) === column, "a tap picks the element under the finger");
+  await js(`${V}.show(), ${V}.select(null), ${V}.fit()`);
+  await S("Emulation.setTouchEmulationEnabled", { enabled: false });
+
   // ---- a lost context ----
   await js(`${V}.select(${JSON.stringify(column)})`);
   cam = await js(`${V}.camera`);
   await js(`window.lose = ${V}.shadowRoot.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); lose.loseContext()`);
-  await sleep(200);
+  await frame();
   await js("lose.restoreContext()");
-  await waitFor("the restored picture", 10000, async () => { await sleep(150); const s = await shot(); return share(s, [247, 247, 245], 0, 0, 800, 500) < 0.95; });
+  await waitFor("the restored picture", 10000, async () => { await frame(); const s = await shot(); return share(s, [247, 247, 245], 0, 0, 800, 500) < 0.95; });
   check(JSON.stringify(await js(`${V}.camera`)) === JSON.stringify(cam) && JSON.stringify(await js(`${V}.selection`)) === JSON.stringify([column]), "a restored context: the model drawn again, the camera and the selection kept");
 
   // ---- errors, and a second viewer ----
@@ -312,7 +344,7 @@ try {
   await waitFor("the second viewer", 10000, () => js("window.second"));
   check((await js("second.elements")) === 72 && (await js(`${V}.elements.length`)) === 11 && (await js("document.getElementById('w').stats.width")) === 300, "a second viewer in the page holds its own file and its own size");
   await js("document.getElementById('w').remove()");
-  await sleep(100);
+  await frame();
 
   const bad = consoleLines.filter((l) => /^(error|warning)/.test(l));
   check(errors.length === 0, `no uncaught page error (${errors.slice(0, 3).join(" | ")})`);

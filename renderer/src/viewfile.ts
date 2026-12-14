@@ -1,7 +1,8 @@
 // The .bimbleview reader in JavaScript (ADR 0090): the second reader of the format, beside the C one
 // (ccore/src/viewfile.c read_raw, read_meta, read_elem; the mesh codec is ccore/src/meshcodec.c). The
 // layout is docs/spec/bimbleview.md. A file is untrusted input: every length is checked against the
-// bytes that are left, every index against what was read, floats are finite, text is valid UTF-8,
+// bytes that are left, every index against what was read, the origin, elevations and placements are
+// finite (a mesh's coordinates are not checked, as the specification says), text is valid UTF-8,
 // the inflated size is bounded. A damaged file throws a ViewFileError and never allocates more than
 // a small multiple of its own size. The checks and their order follow the C reader's
 // (ccore/test/renderer_viewfile.mjs reads the golden files and damaged copies of them).
@@ -95,6 +96,8 @@ class Rd {
     const v = this.dv.getFloat32(this.take(4), true);
     return Number.isFinite(v) ? v : bad("number not finite");
   }
+  /** A mesh coordinate: any float (the format keeps a mesh raw when a coordinate is not finite). */
+  coord(): number { return this.dv.getFloat32(this.take(4), true); }
   f64(): number {
     const v = this.dv.getFloat64(this.take(8), true);
     return Number.isFinite(v) ? v : bad("number not finite");
@@ -117,14 +120,13 @@ function mesh(r: Rd): ViewMesh {
   if (nv * (mode ? 3 : 12) + ni + 2 * ne + 2 * nn > r.left) bad("mesh: cut short");
   const pos = new Float32Array(3 * nv), idx = new Uint32Array(ni), edges = new Float32Array(6 * ne);
   const lo = [0, 0, 0];
-  if (mode) for (let k = 0; k < 3; k++) lo[k] = r.f32();
+  if (mode) for (let k = 0; k < 3; k++) lo[k] = r.coord();
   const point = (o: Float32Array, p: number, prev: number[]) => {
     for (let k = 0; k < 3; k++) {
       if (mode) {
         prev[k] = prev[k]! + r.zig();
-        const v = Math.fround(lo[k]! + prev[k]! * STEP);
-        o[p + k] = Number.isFinite(v) ? v : bad("mesh: number not finite");
-      } else o[p + k] = r.f32();
+        o[p + k] = Math.fround(lo[k]! + prev[k]! * STEP);
+      } else o[p + k] = r.coord();
     }
   };
   const prev = [0, 0, 0];
