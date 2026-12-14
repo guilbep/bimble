@@ -30,21 +30,20 @@ A custom element needs its closing tag: `<bimble-renderer />` does not work in H
 
 ## Convert an IFC file
 
-The component does not read IFC. Convert the file with the Bimble command line, on your computer or
-in your build:
+The component does not read IFC. Convert the file once, on your computer or in your build. The
+package brings the converter of Bimble as a wasm that Node runs:
 
 ```
-bimble-ccore convert building.ifc building.bimbleview
+npx bimble-convert building.ifc building.bimbleview
 ```
 
-`bimble-ccore` is in the release archives of [Bimble](https://github.com/guilbep/bimble/releases).
-The format is specified in `docs/spec/bimbleview.md` of that repository.
+That is the command in a project where `bimble-renderer` is installed. Anywhere else:
+`npx -p bimble-renderer bimble-convert building.ifc building.bimbleview`.
 
-Without the archive, the package brings the same converter as a wasm that Node runs:
-
-```
-npx -p bimble-renderer bimble-convert building.ifc building.bimbleview
-```
+The native command line of Bimble does the same, `bimble-ccore convert building.ifc
+building.bimbleview`. It is in the source of [Bimble](https://github.com/guilbep/bimble) (`DEV.md`
+says how to build it), not yet in a release archive. The format is specified in
+`docs/spec/bimbleview.md` of that repository.
 
 The two differ in one thing. `bimble-ccore` cuts openings out of walls and slabs. The Node converter
 has no boolean kernel: it draws those elements uncut and says so in its report line. No page

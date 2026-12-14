@@ -331,7 +331,7 @@ try {
   check(JSON.stringify(await js(`${V}.camera`)) === JSON.stringify(cam) && JSON.stringify(await js(`${V}.selection`)) === JSON.stringify([column]), "a restored context: the model drawn again, the camera and the selection kept");
 
   // ---- errors, and a second viewer ----
-  for (const [src, want] of [["missing.bimbleview", /HTTP 404/], ["model.ifc", /bimble-ccore convert/], ["damaged.bimbleview", /not a valid \.bimbleview/]]) {
+  for (const [src, want] of [["missing.bimbleview", /HTTP 404/], ["model.ifc", /npx bimble-convert model\.ifc/], ["damaged.bimbleview", /not a valid \.bimbleview/]]) {
     await js(`ev.error = [], ${V}.src = ${JSON.stringify(src)}`);
     await waitFor(`the error of ${src}`, 10000, () => js("ev.error.length"));
     const text = await js("ev.error[0]"), shown = await js(`${V}.shadowRoot.querySelector('p').textContent`);

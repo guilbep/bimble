@@ -17,7 +17,7 @@
 // - the node tool writes what the module answers; cut and damaged input is an error text, not a trap.
 // Prints "N passed, M failed"; exits non-zero on a failure.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -263,6 +263,13 @@ try {
   const tm = LINE.exec(r.stdout);
   check("convert_wasm.mjs: exit 0, the command's line, openings uncut", r.status === 0 && !!tm && tm[7] === " openings uncut", r.stdout + r.stderr);
   check("convert_wasm.mjs: the file is the module's answer", existsSync(join(work, "tool.bimbleview")) && same(readFileSync(join(work, "tool.bimbleview")), convert(readFileSync(frame), { wasm: WASM }).bytes));
+  // As npm installs the command: a link to the script (bimble-renderer 0.1.0 did nothing through it, exit 0).
+  if (process.platform !== "win32") {
+    const link = join(work, "bimble-convert");
+    symlinkSync(TOOL, link);
+    r = spawnSync(process.execPath, [link, frame, join(work, "link.bimbleview")], { encoding: "utf8", env: { ...process.env, BIMBLE_CONVERT_WASM: WASM } });
+    check("the tool runs through a link (node_modules/.bin)", r.status === 0 && LINE.test(r.stdout) && existsSync(join(work, "link.bimbleview")), `status ${r.status} "${r.stdout.trim()}"`);
+  }
   r = spawnSync(process.execPath, [TOOL, join(work, "junk.ifc"), join(work, "junk.out")], { encoding: "utf8", env: { ...process.env, BIMBLE_CONVERT_WASM: WASM } });
   check("convert_wasm.mjs, not an IFC: exit 1, the core's text, no file", r.status === 1 && /junk\.ifc: parse: line 1: /.test(r.stderr) && !existsSync(join(work, "junk.out")), r.stderr);
   r = spawnSync(process.execPath, [TOOL, join(work, "nope.ifc")], { encoding: "utf8" });

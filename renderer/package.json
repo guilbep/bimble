@@ -1,6 +1,6 @@
 {
   "name": "bimble-renderer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A web component that shows a building model (a .bimbleview file converted from IFC) in 3D: WebGL2, no wasm, about 12 kB gzipped.",
   "license": "MIT",
   "author": "Guilbert Pierre",

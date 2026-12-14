@@ -281,7 +281,7 @@ export class BimbleRenderer extends Base {
       for (const p of parts) bytes.set(p, o), o += p.length;
       if (abort.signal.aborted) return;
       // "ISO-10303-21": an IFC as it is. This component does not read IFC (ADR 0090).
-      if (bytes[0] === 0x49 && bytes[1] === 0x53 && bytes[2] === 0x4f && bytes[3] === 0x2d) throw new Error(`${src} is an IFC file. Convert it first: bimble-ccore convert model.ifc model.bimbleview`);
+      if (bytes[0] === 0x49 && bytes[1] === 0x53 && bytes[2] === 0x4f && bytes[3] === 0x2d) throw new Error(`${src} is an IFC file. Convert it first: npx bimble-convert model.ifc model.bimbleview`);
       this.#file = bytes;
       this.#selected.clear(), this.#hidden.clear(), this.#hovered = -1;
       const f = await this.#show(true);

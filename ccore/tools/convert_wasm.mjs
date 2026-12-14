@@ -7,7 +7,7 @@
 // BIMBLE_CONVERT_WASM, or bimble-convert.wasm beside this script (a package). It has no boolean
 // kernel: openings and boolean results are drawn uncut (the report line ends with "openings uncut");
 // the native command cuts them. A file over 1 GiB is refused (wasm32, ifc_read.h).
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -81,4 +81,7 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+// Run as a program: also through a link, as npm installs a package's command (node_modules/.bin): Node gives
+// this module its real path, and the link's path in argv.
+const invoked = (() => { try { return realpathSync(process.argv[1]); } catch { return ""; } })();
+if (invoked === realpathSync(fileURLToPath(import.meta.url))) process.exit(main(process.argv.slice(2)));
