@@ -1497,3 +1497,21 @@ detail, or of format 6, is converted again. Tests: `settings_test.c`, `viewfile_
 `ccore/src/boolean.c` (`cc_boolean_merge_coplanar`), `ccore/tools/ifc_dump.c` (`--detail`); tests
 `ccore/test/ifc_read_test.c` (`details`, `opening_beside`), `ccore/test/boolean_test.c`
 (`merge_tests`), `ccore/test/quantity_test.c` (`ifc_detail_volumes`).
+
+## 41. IFC to a `.bimbleview` in one command, with the property sets (ticket CONVERT)
+
+**Rust.** No command converts an IFC to a `.bimbleview`: the viewer shares the scene it shows
+(`ribbon.rs:575`) and `bimble pack` writes a model's. A shared file ends with its last `ELEM` chunk.
+
+**C.** `bimble-ccore convert` and the converter wasm (`cc_ifc_to_view`) write the scene of
+`cc_ifc_read` (its default detail, section 40) with `cc_viewfile_write_meta` (with `--no-psets`
+the writer's stream and nothing more), then one more section: `PRPZ`, the elements' property sets packed (section 39's table, `cc_psets_pack`;
+`PROP` when the packer refuses it), until now written to link caches only. Rust's reader skips an
+unknown section, so the file is a valid `.bimbleview` for it. No `SRCE`, `HLOD` or `TILE`. The
+whole stream is one gzip member by default. The files of `share_for_viewing` and every golden keep
+their bytes. The C reader opens the file as any view file; it serves the sets only from a raw file
+that is a link (`cc_viewfile_read` clears `has_psets` for a gzipped file).
+
+**Where.** `ccore/src/ifc_view.c`, `ccore/src/wasm_convert.c`, `ccore/host/main.c`
+(`convert_main`), `ccore/tools/convert_wasm.mjs`; the format: `docs/spec/bimbleview.md`; tests
+`ccore/test/ifc_view_test.c`, `ccore/test/convert_test.mjs`.

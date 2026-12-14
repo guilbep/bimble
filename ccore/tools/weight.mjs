@@ -35,6 +35,7 @@ const FEATURES = [
   ["base (L0: arena, buffers, numbers, JSON, CBOR, ids, inflate)", "arena buf fmt strtod json_r json_w cbor math guid inflate jobs"],
   ["model (L1: model, commands, history, library, materials, annotations)", "model command history library material_class annot"],
   ["IFC read (STEP parser, scene of an IFC)", "step ifc_read ifc_math ifc_psets"],
+  ["IFC to .bimbleview (CONVERT: the convert command and the converter wasm)", "ifc_view wasm_convert"],
   ["IFC import (IFC -> model)", "ifc_in"],
   ["IFC export (model -> IFC)", "ifc_out ifc_out_grid"],
   [".bimble file (read, write, view files)", "file viewfile"],

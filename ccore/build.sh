@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds ccore: build.sh tcc | host | native | wasm | release. Output in ccore/out/<mode>/. Prints ms per step.
+# Builds ccore: build.sh tcc | host | native | wasm | wasm-view | wasm-convert | release. Output in ccore/out/<mode>/. Prints ms per step.
 #   tcc    debug library (libccore.a), test binaries and the host (bimble-ccore), for the edit loop
 #   host   only the host (no archive, no tests): dev.sh's loop. Every source whose clang -O2 object
 #          for its exact content (and the headers') is cached in out/hostmix/ is linked from it; the
@@ -23,6 +23,10 @@
 #          finds one, and says nothing: the size depended on what was installed (426 KB on the first
 #          CI runner, 352 KB on the dev machine, ticket K2). So the link asks clang not to
 #          (--no-wasm-opt, clang 20 and later) and the step is explicit, timed and versioned.
+#   wasm-convert  the converter wasm (ticket CONVERT): out/wasm/bimble-convert.wasm, IFC bytes in and
+#          .bimbleview bytes out (src/ifc_view.h, exports in src/wasm_convert.c), CONVERT_LIB only (no
+#          session, no verbs, no drawings), VIEW_OPT, then wasm-opt as wasm-view (required). No boolean
+#          kernel: openings uncut (test: node test/convert_test.mjs; run: node tools/convert_wasm.mjs)
 #   release  the release archive (ticket R1, ADR 0069 rule 2): the host with clang -O2 and
 #          the boolean kernel static (fails without it), the lab built by Vite (web-ui/, needs
 #          node_modules), then out/release/bimble-ccore-<VERSION>-<arch>-<os>.tar.gz holding
@@ -65,6 +69,12 @@ VIEW_DENY+=(src/dxf_in.c) # L2: reading a DXF is link_dxf, an edit, as link_pdf
 VIEW_DENY+=(src/verbs_views.c) # SEC1: view_add, view_remove, view_edit are verbs (the table is not in the viewer)
 VIEW_DENY+=(src/verbs_schedules.c) # QTY1: schedule_add, schedule_edit, schedule_remove are verbs
 VIEW_OPT=-Os
+# The converter wasm (wasm-convert): every file whose code it runs, and no other. wasm-ld drops the
+# functions nothing reaches and reports only what live code misses, so a new dependency of the chain
+# fails the link with its symbol: add its file here. (Each one is needed: the link fails without it.)
+CONVERT_LIB=(src/wasm_convert.c src/ifc_view.c src/ifc_read.c src/ifc_psets.c src/step.c src/viewfile.c src/meshcodec.c)
+CONVERT_LIB+=(src/inflate.c src/scene.c src/model.c src/georef.c src/boolean.c src/earcut.c src/material_class.c)
+CONVERT_LIB+=(src/ifc_math.c src/math.c src/jobs.c src/arena.c src/buf.c src/fmt.c src/strtod.c src/json_w.c)
 VIEW_MAX=1000000 # Pierre, 25 Nov 2026: up to 1-2 MB is acceptable for the viewer; watch performance (Lighthouse), not bytes
 HOST=(host/*.c)
 # The version (`bimble-ccore --version`, the release archive's name): ccore/VERSION, one line.
@@ -499,25 +509,35 @@ case "${1:-}" in
     echo "build.sh wasm -> out/wasm/ccore.wasm"
     wasm_build ccore.wasm -O2 "${LIB[@]}"
     wasm_sizes ccore.wasm ;;
-  wasm-view)
-    echo "build.sh wasm-view -> out/wasm/ccore-view.wasm"
+  wasm-view | wasm-convert)
+    # wasm-opt is required for both; clang's own wasm-opt run off (when it knows the flag); the
+    # target_features section kept, so wasm-opt reads the features the code uses (bulk memory...)
+    # instead of assuming none.
+    wname=ccore-view.wasm
+    [[ $1 == wasm-convert ]] && wname=bimble-convert.wasm
+    echo "build.sh $1 -> out/wasm/$wname"
     wopt=${WASM_OPT:-wasm-opt}
     if ! command -v "$wopt" > /dev/null; then
-        echo "FAIL $wopt (binaryen) not found: ccore-view.wasm needs it for its budget (ADR 0069;" \
+        echo "FAIL $wopt (binaryen) not found: $wname needs it for its size (ADR 0069;" \
             "ci/binaryen.sh installs the pinned one, or set WASM_OPT)" >&2
         exit 1
     fi
     echo "  $("$WCLANG" --version | head -n 1); $("$wopt" --version)"
-    # clang's own wasm-opt run off (when it knows the flag); the target_features section kept, so
-    # wasm-opt reads the features the code uses (bulk memory...) instead of assuming none.
     nowo=()
     "$WCLANG" --target=wasm32 --no-wasm-opt -fsyntax-only -x c /dev/null 2> /dev/null && nowo=(--no-wasm-opt)
-    wasm_build ccore-view.wasm "$VIEW_OPT" ${nowo[@]+"${nowo[@]}"} -Wl,--keep-section=target_features \
-        -DCC_VIEW_ONLY "${VIEW_LIB[@]}"
-    step "wasm-opt $VIEW_OPT" "$wopt" "$VIEW_OPT" out/wasm/ccore-view.wasm -o out/wasm/ccore-view.wasm
-    wasm_sizes ccore-view.wasm
-    bytes=$(wc -c < out/wasm/ccore-view.wasm)
-    if ((bytes > VIEW_MAX)); then
+    if [[ $1 == wasm-convert ]]; then
+        # not wasm_build: no session layer. wasm_stub.c: the allocator and the libc.
+        mkdir -p out/wasm
+        step "clang wasm32 link" "$WCLANG" "${WASM_FLAGS[@]}" "$VIEW_OPT" -Wl,--no-entry ${nowo[@]+"${nowo[@]}"} \
+            -Wl,--keep-section=target_features -DCC_WASM_CONVERT "${CONVERT_LIB[@]}" src/wasm_stub.c -o "out/wasm/$wname"
+    else
+        wasm_build "$wname" "$VIEW_OPT" ${nowo[@]+"${nowo[@]}"} -Wl,--keep-section=target_features \
+            -DCC_VIEW_ONLY "${VIEW_LIB[@]}"
+    fi
+    step "wasm-opt $VIEW_OPT" "$wopt" "$VIEW_OPT" "out/wasm/$wname" -o "out/wasm/$wname"
+    wasm_sizes "$wname"
+    bytes=$(wc -c < "out/wasm/$wname")
+    if [[ $1 == wasm-view ]] && ((bytes > VIEW_MAX)); then
         echo "FAIL ccore-view.wasm is $bytes bytes, over the budget of $VIEW_MAX (ADR 0069)" >&2
         exit 1
     fi ;;
@@ -532,6 +552,6 @@ case "${1:-}" in
   native-app)
     echo "build.sh native-app -> out/app/bimble"
     native/build.sh app ;;
-  *) echo "usage: $0 tcc|host|native|asan|wasm|wasm-view|wasm-size [view]|release|native-app" >&2; exit 2 ;;
+  *) echo "usage: $0 tcc|host|native|asan|wasm|wasm-view|wasm-convert|wasm-size [view]|release|native-app" >&2; exit 2 ;;
 esac
 printf '  %-28s %5d ms\n' "total" $(($(ms) - t_start))

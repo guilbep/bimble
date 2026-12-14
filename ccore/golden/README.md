@@ -320,6 +320,9 @@ what the viewer's share and `bimble pack` write (ADR 0040).
 As for `bin/`, a C writer must give the `.raw` bytes exactly; its gzip may differ, compare after
 inflating.
 
+The complete specification for an outside implementer, with the sections C adds and the reader's
+checks: `docs/spec/bimbleview.md`.
+
 Format (`viewfile.rs`, version 1). Little-endian; varint = unsigned LEB128; str = varint byte
 length + UTF-8; f64 and f32 are written with `-0.0` as `0.0`.
 
