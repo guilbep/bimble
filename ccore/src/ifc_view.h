@@ -14,7 +14,8 @@
  * opens as any view file; its PRPZ section's head is checked and the sets are then not served
  * (cc_viewfile_read: has_psets is cleared for a gzipped file, the offsets being the stream's, not
  * the file's). A raw file (opts.raw) opens the same and keeps the section's place in the file
- * (has_psets, psets_packed): a link of it serves each element's sets (session/m1links.c).
+ * (has_psets, psets_packed): a link of it serves each element's sets (session/m1links.c;
+ * test/convert_test.mjs links both files in the native host).
  *
  * The same text gives the same bytes on any thread count (ifc_read.h) and in every build with the
  * same kernel; a build without the kernel (wasm) draws openings uncut and says so in the scene's

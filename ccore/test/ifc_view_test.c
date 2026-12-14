@@ -263,9 +263,8 @@ static void hostile(void) {
     size_t header = data ? (size_t)(data - text) : 0, refused = 0, converted = 0, with_element = 0;
     int all = 1, head_refused = 1, never_more = 1;
     for (size_t k = 0; k < n; k++) {
-        char *c = malloc(k + 1); /* its own block: ASan sees a read past the cut */
+        char *c = malloc(k ? k : 1); /* a block of exactly the bytes, no terminator (the wasm's caller gives none): ASan sees any read past the cut */
         memcpy(c, text, k);
-        c[k] = 0;
         all = clean(c, k, &ok, &ne) && all;
         if (ok) converted++, with_element += ne > 0;
         else refused++;
@@ -284,8 +283,8 @@ static void hostile(void) {
     size_t bad = 0;
     for (size_t k = 0; k < n; k++) {
         static const char with[3] = {0, '(', '\''};
-        char *c = malloc(n + 1);
-        memcpy(c, text, n + 1);
+        char *c = malloc(n); /* no terminator here either */
+        memcpy(c, text, n);
         c[k] = with[k % 3];
         all = clean(c, n, &ok, &ne) && all;
         bad += !ok;

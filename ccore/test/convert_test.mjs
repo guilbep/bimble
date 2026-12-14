@@ -7,17 +7,24 @@
 // - native against wasm on the synthetic fixtures: a fixture with no opening and no boolean result
 //   gives the same bytes (raw, and gzipped after inflating); one with an opening gives the same bytes
 //   only when the native build has no kernel (the report line says "openings uncut"); with the kernel
-//   the native file has the same elements and GlobalIds, more triangles, and no "not cut" warning,
-//   and the measured counts are asserted;
+//   the native file has the same elements and GlobalIds, other geometry bytes and fewer warnings, and
+//   the measured counts are asserted (an opening: more triangles when cut; a boolean result that takes
+//   nothing away: the same geometry, the files differ by the warning only);
+// - the existing readers on a converted file: the lab's module (out/wasm/ccore.wasm, host_open then
+//   host_mesh) opens the gzipped and the raw file to the same picture as the IFC itself; the native
+//   host links the raw file and answers an element's property sets from its PRPZ section, and for
+//   the gzipped file answers none ("none read");
 // - the node tool writes what the module answers; cut and damaged input is an error text, not a trap.
 // Prints "N passed, M failed"; exits non-zero on a failure.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { convert, defaultOut, wasmPath } from "../tools/convert_wasm.mjs";
+import { hostEnv } from "./lib/host_env.mjs";
+import { port } from "./ports.mjs";
 
 const CCORE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BIN = process.env.HOST_BIN ?? join(CCORE, "out/tcc/bimble-ccore");
@@ -40,7 +47,7 @@ function parse(raw) {
   const varint = () => { let x = 0, s = 1; for (;;) { const b = raw[at++]; x += (b & 0x7f) * s; if (b < 0x80) return x; s *= 128; } };
   const skip = () => { const n = varint(); at += n; }; // (not `at += varint()`: the left side is read first)
   const str = () => { const n = varint(); const t = Buffer.from(raw.subarray(at, at + n)).toString("utf8"); at += n; return t; };
-  const out = { kinds: [], ids: [], warnings: [], elements: 0, shapes: 0 };
+  const out = { kinds: [], ids: [], warnings: [], elem: [], elements: 0, shapes: 0 };
   if (Buffer.from(raw.subarray(0, 8)).toString("latin1") !== "BIMBLEVW" || v.getUint32(8, true) !== 1) throw new Error("not a view file of version 1");
   while (at < raw.length) {
     const kind = Buffer.from(raw.subarray(at, at + 4)).toString("latin1"), len = Number(v.getBigUint64(at + 4, true));
@@ -55,6 +62,7 @@ function parse(raw) {
       for (let n = varint(); n > 0; n--) str(), at += 8;
       for (let n = varint(); n > 0; n--) out.warnings.push(str());
     } else if (kind === "ELEM") {
+      out.elem.push(Buffer.from(raw.subarray(at, end)));
       for (let n = varint(); n > 0; n--) skip();
       for (let n = varint(); n > 0; n--) {
         out.ids.push(str()), str();
@@ -65,6 +73,35 @@ function parse(raw) {
     at = end;
   }
   return out;
+}
+
+
+/** The property sets the IFC gives the product with this GlobalId, as the core's JSON text: read from the STEP
+ *  text here (single values only: enough for golden/ifc/frame.ifc), not by the core. */
+function convertSets(ifcBytes, gid) {
+  const text = Buffer.from(ifcBytes).toString("latin1");
+  const ent = new Map([...text.matchAll(/^#(\d+)\s*=\s*([A-Z0-9]+)\((.*)\);\s*$/gm)].map((m) => [m[1], { type: m[2], args: m[3] }]));
+  const prod = [...ent].find(([, e]) => e.args.startsWith(`'${gid}'`))?.[0];
+  const sets = [];
+  for (const [, e] of ent) {
+    if (e.type !== "IFCRELDEFINESBYPROPERTIES") continue;
+    const m = /\(([#\d,\s]*)\),\s*#(\d+)$/.exec(e.args);
+    if (!m || !m[1].split(",").map((s) => s.trim().slice(1)).includes(prod)) continue;
+    const ps = ent.get(m[2]);
+    if (!ps || ps.type !== "IFCPROPERTYSET") throw new Error(`convertSets: ${ps?.type}`);
+    const pm = /^'[^']*',[^,]*,'([^']*)',[^,]*,\(([#\d,\s]*)\)$/.exec(ps.args);
+    const properties = pm[2].split(",").map((s) => {
+      const p = ent.get(s.trim().slice(1));
+      const q = /^'([^']*)',[^,]*,([A-Z]+)\((.*)\),/.exec(p.args);
+      let value = q[3];
+      if (value.startsWith("'")) value = value.slice(1, -1);
+      else if (q[2] === "IFCBOOLEAN") value = value === ".T." ? "true" : value === ".F." ? "false" : "unknown";
+      else value = Number.isInteger(Number(value)) ? `${Number(value)}.0` : String(Number(value)); // a number as serde_json prints an f64 (ifc_psets.h)
+      return { name: q[1], value };
+    });
+    sets.push({ name: pm[1], properties, type: "IfcPropertySet" });
+  }
+  return JSON.stringify(sets);
 }
 
 try {
@@ -117,7 +154,10 @@ try {
   const PLAIN = ["golden/ifc/frame.ifc", "golden/ifc/frame2.ifc", "golden/ifc/frame.ifc2x3.ifc", "golden/ifc/fixtures/mapped_item.ifc",
     "golden/ifc/fixtures/faceted_brep.ifc", "golden/ifc/fixtures/circle_column.ifc", "golden/ifc_c/fixtures/revolved.ifc"];
   // an IfcRelVoidsElement or an IfcBooleanResult in these: [file, elements, triangles cut (native, kernel), triangles uncut (wasm)], measured 14 Dec 2026
-  const CUT = [["golden/ifc/fixtures/opening.ifc", 1, 32, 12], ["golden/ifc_c/fixtures/opening_beside.ifc", 2, 44, 24]];
+  const CUT = [["golden/ifc/fixtures/opening.ifc", 1, 32, 12], ["golden/ifc_c/fixtures/opening_beside.ifc", 2, 44, 24],
+    // boolean results that take nothing away (TESS1: the operand kept as given): the same geometry bytes both ways; the
+    // files differ only by the wasm's warning in META
+    ["golden/ifc_c/fixtures/deep_nesting.ifc", 1, 12, 12]];
   const both = (rel, flags) => {
     const src = join(CCORE, rel), out = join(work, "n.out");
     const n = native(...flags, src, out);
@@ -148,9 +188,73 @@ try {
       check(`${name}: no kernel in the native build: the same bytes as the wasm`, same(a.nat, a.w.bytes));
     } else {
       check(`${name}: the kernel cuts: the native bytes differ from the wasm's`, !same(a.nat, a.w.bytes));
-      check(`${name}: the native file has more triangles (cut faces) than the wasm's`, natTris > a.w.triangles, `${natTris} / ${a.w.triangles}`);
+      const ne = (x) => Buffer.concat(x.elem);
+      check(`${name}: the geometry bytes (ELEM) ${cut === uncut ? "are the same: the files differ by the warning only" : "differ"}`, same(ne(pn), ne(pw)) === (cut === uncut));
       check(`${name}: native: ${cut} triangles (cut)`, natTris === cut, String(natTris));
       check(`${name}: the native file has fewer warnings`, pn.warnings.length < pw.warnings.length, JSON.stringify(pn.warnings));
+    }
+  }
+
+
+  // ---- the existing readers on a converted file ----
+  {
+    const ifc = readFileSync(frame);
+    const gz = convert(ifc, { wasm: WASM }).bytes, raw = convert(ifc, { raw: true, wasm: WASM }).bytes;
+    writeFileSync(join(work, "linkraw.bimbleview"), raw), writeFileSync(join(work, "linkgz.bimbleview"), gz);
+    // the lab's module: `action open` on the page's bytes (wasm_api.h host_open), then the mesh the viewport draws
+    const lab = join(CCORE, "out/wasm/ccore.wasm");
+    if (!existsSync(lab)) check("the lab's module is built (ccore/build.sh wasm)", false, lab);
+    else {
+      const X = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(lab)), {}).exports;
+      const res = X.cc_alloc(12);
+      const put = (b) => { const q = X.cc_alloc(b.length || 1); new Uint8Array(X.memory.buffer).set(b, q); return [q, b.length]; };
+      const answer = (status) => {
+        const dv = new DataView(X.memory.buffer), ptr = dv.getUint32(res, true), len = dv.getUint32(res + 4, true);
+        const bytes = new Uint8Array(X.memory.buffer).slice(ptr, ptr + len);
+        X.cc_free(ptr);
+        return { status, bytes, text: Buffer.from(bytes).toString("utf8") };
+      };
+      const norev = (b) => { const c = Buffer.from(b); c.writeUInt32LE(0, 8); return c; }; // BMSH: the rev at byte 8 (links_test.mjs)
+      const open = (name, bytes) => answer(X.host_open(1, ...put(Buffer.from(name)), ...put(bytes), res));
+      const mesh = () => answer(X.host_mesh(0, res));
+      const state = () => JSON.parse(answer(X.call(...put(Buffer.from("query")), ...put(Buffer.from("state")), ...put(Buffer.from("")), res)).text);
+      const oi = open("frame.ifc", ifc), mi = mesh();
+      const og = open("frame.bimbleview", gz), mg = mesh(), sg = state();
+      const or = open("frameraw.bimbleview", raw), mr = mesh();
+      check("the lab's module opens the gzipped file, read-only", og.status === 200 && sg.file === "frame.bimbleview" && sg.editable === false, `${og.status} ${og.text} ${JSON.stringify(sg)}`);
+      check("the lab's module opens the raw file", or.status === 200, `${or.status} ${or.text}`);
+      check("its mesh of the gzipped file = of the raw file (the rev field aside), not empty", mg.status === 200 && mr.status === 200 && mg.bytes.length > 1000 && same(norev(mg.bytes), norev(mr.bytes)), `${mg.bytes.length} / ${mr.bytes.length}`);
+      check("its mesh has the size of the mesh of the IFC opened as it is", oi.status === 200 && mi.bytes.length === mg.bytes.length, `${mi.bytes.length} / ${mg.bytes.length}`);
+      const bad = open("cut.bimbleview", gz.subarray(0, gz.length - 9));
+      check("a cut converted file: refused with the reader's text", bad.status === 400 && /bimbleview/.test(bad.text), `${bad.status} ${bad.text}`);
+    }
+    // the native host: the raw file linked, an element's sets read from its PRPZ section in the file
+    const P = port("convert_test"), TOKEN = "convert-test-token";
+    const h = spawn(BIN, [String(P), join(CCORE, "golden/frame.json")], { env: hostEnv({ BIMBLE_TOKEN: TOKEN, CCORE_SEED: "1" }), stdio: ["ignore", "ignore", "pipe"] });
+    let log = "";
+    h.stderr.on("data", (d) => (log += d));
+    try {
+      for (let i = 0; i < 400 && !log.includes("listening") && h.exitCode === null; i++) await new Promise((r) => setTimeout(r, 10));
+      if (!log.includes("listening")) throw new Error(`the host did not start: ${log}`);
+      const call = async (op, name, body) => { const r = await fetch(`http://127.0.0.1:${P}/${op}/${name}?t=${TOKEN}`, { method: "POST", body: JSON.stringify(body) }); return { status: r.status, text: await r.text() }; };
+      const id = parse(raw).ids[0];
+      const want = convertSets(ifc, id);
+      for (const [file, served] of [["linkraw.bimbleview", true], ["linkgz.bimbleview", false]]) {
+        const l = await call("action", "link_model", { path: join(work, file) });
+        let e = { status: 0, text: "" };
+        for (let i = 0; i < 200; i++) { // (a link is read by a job: asked until it answers)
+          e = await call("query", "element", { link: file, id });
+          if (e.status === 200) break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        const j = e.status === 200 ? JSON.parse(e.text) : {};
+        check(`the host links ${file} and answers its element ${id}`, l.status === 200 && e.status === 200, `${l.status} ${l.text} / ${e.status} ${e.text.slice(0, 200)}`);
+        if (served) check("raw: the element's property sets are served from PRPZ, the IFC's", JSON.stringify(j.property_sets) === want && want.length > 2 && j.property_sets_note === null, `${JSON.stringify(j.property_sets)} / ${want} / ${j.property_sets_note}`);
+        else check("gzipped: no property sets served (the reader's rule), and it says so", JSON.stringify(j.property_sets) === "[]" && j.property_sets_note === "none read", `${JSON.stringify(j.property_sets)} / ${j.property_sets_note}`);
+      }
+    } finally {
+      h.kill("SIGTERM");
+      await new Promise((r) => (h.exitCode !== null ? r() : h.on("exit", r)));
     }
   }
 

@@ -304,8 +304,9 @@ Checks:
     exactly its stated size.
 11. In `PROP`: `n` equals HEAD's elements, `end` never goes down, and the last end is inside the section.
 
-The reader does not check: that mesh coordinates are finite (a raw mesh can hold any `f32`), the
-stored triangle count, the order of the string table, that a GlobalId is unique or well formed,
+The reader does not check: that mesh coordinates are finite or small (a raw mesh can hold any
+`f32`; in a quantized mesh `lo` is any `f32` and the deltas are any 64-bit numbers, so a decoded
+coordinate can be huge, infinite or not a number), the stored triangle count, the order of the string table, that a GlobalId is unique or well formed,
 the winding of triangles. A viewer must not trust them.
 
 ## 6. Versions and unknown sections
@@ -332,7 +333,8 @@ Source: `read_raw` and `set_msg` in `ccore/src/viewfile.c`. These are facts of t
   reader checks the head and remembers the place of the section. Bimble then reads an element's
   sets from the file when the file is a link. In a gzipped file the reader checks the head and
   does not serve the sets: the place is in the inflated stream, not in the file. The scene opens
-  the same in both cases.
+  the same in both cases (`ccore/test/convert_test.mjs` runs both: a link of the raw file answers
+  the sets, a link of the gzipped file answers none and says "none read").
 
 ## 7. What is not in version 1
 
