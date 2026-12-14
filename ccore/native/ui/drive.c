@@ -260,7 +260,7 @@ static int feel_step(App *a, const char *op, const char *arg, double now) {
         double shift = 0; /* the rests so far: the hand holds the button still */
         for (int i = 1; i <= n; i++) {
             double k = (double)i / n;
-            if (run_ms > 0 && rest_ms > 0 && i > 1 && fmod((i - 1) * every, run_ms) + every > run_ms && fmod((i - 1) * every, run_ms) <= run_ms) shift += rest_ms;
+            if (run_ms > 0 && rest_ms > 0 && floor(i * every / run_ms) > floor((i - 1) * every / run_ms)) shift += rest_ms; /* a run ended: the rest */
             gen_mouse(a, t + 0.5 + i * every + shift, SDL_EVENT_MOUSE_MOTION, x + (float)(ddx * a->scale * k), y + (float)(ddy * a->scale * k), 0, 0);
         }
         gen_mouse(a, t + 1 + n * every + shift, SDL_EVENT_MOUSE_BUTTON_UP, x + ddx * a->scale, y + ddy * a->scale, btn, 0);

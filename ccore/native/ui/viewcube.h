@@ -97,4 +97,12 @@ vc_zoom_out vc_zoom_step(vc_zoom_state *s, double steps, int kind, double zoom_s
  * the pivot (out, or farther, or off: dolly_mm 0). */
 double vc_zoom_dolly(double dist_pivot, double factor, double dolly_mm, double dolly_step_mm);
 
+/* ---- NAVFEEL2: a drag on the view cube (docs/spec/navigation.md "The view cube"). Which turn a move of the drag makes: the
+ * ring's (about the vertical, VC_RING_RAD_PX a px, x only) or the cube's orbit (VC_ORBIT_RAD_PX a px, x and y). mode_pointer 0
+ * ("press", the default): what the press was on decides for the whole drag; 1 ("pointer", viewcube.ts and viewcube.rs `show`):
+ * where the pointer is now decides at each move. Returns 1 for the ring. ---- */
+int vc_cube_drag_ring(int mode_pointer, int pressed_on_cube, int now_on_cube);
+/* the turn of one move (dx, dy logical px): yaw and pitch increments as vc_orbit_about takes them (dx, dy radians) */
+void vc_cube_drag_turn(int ring, double dx_px, double dy_px, double *dx_rad, double *dy_rad);
+
 #endif

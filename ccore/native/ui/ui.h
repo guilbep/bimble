@@ -104,7 +104,7 @@ typedef struct { double t; double ms; char what[48]; } InputTime;
 typedef struct { double t_poll, q_fence, q_acquire, q_sleep, handler, t_frame; } InQueue; /* t_frame: the first frame started after it */
 typedef struct { SDL_GPUFence *f; int drew3d, pick, moving; double t_ui, t_recui, input_t; char input_what[48]; int pick_add; double st[5];
                  double t0, t_submit, fence_wait; InQueue iq; uint64_t tris; int qpick, full; nv_camera cam; int probe;
-                 uint64_t seq; int gest, camchg, stale; double acq_wait; float mx, my; double yaw, pitch, dist; float cut; uint64_t tri_live; double t_seen; } Pend; /* t_seen: its fence first seen passed (app_fence_peek) */ /* NAVFEEL: seq..tri_live (feel.c) */ /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
+                 uint64_t seq; int gest, camchg, stale; double acq_wait; float mx, my; double yaw, pitch, dist; float cut; uint64_t tri_live; double t_seen; double t_late; uint64_t up_n, up_b; uint32_t tiles_res; } Pend; /* t_seen: its fence first seen passed (app_fence_peek) */ /* NAVFEEL: seq..tri_live (feel.c) */ /* qpick: a pick from the last frame's ids (NUI4) */ /* st: that frame's logic, acquire, UI build, 3D record, UI record */
 
 struct App {
     /* the process */
@@ -335,6 +335,8 @@ struct App {
     int g_kind;                  /* NAVFEEL: the gesture running (feel.c's id), 0 none */
     double sim_hz;               /* NAVFEEL: offscreen --display-hz: a simulated display (0: none) */
     int mailbox;                 /* NAVFEEL: the window presents by mailbox (present_mode; else vsync, FIFO) */
+    double t_late;               /* NAVFEEL2: when the frame being built read its input (the late pump) */
+    int cube_ring;               /* NAVFEEL2: the cube's drag turns about the vertical (pressed beside the cube, cube_drag_mode press) */
     int truth_missing, truth_ties, truth_small; /* truth_small: of the missing, those with 8 pixels or fewer (edge-on slivers) */           /* the truth test: element ids missing from this frame with occlusion (-1: not tested) */
 };
 
@@ -502,7 +504,8 @@ void feel_stop(App *a);
 int feel_inertia(void);
 void feel_sim_init(App *a, double hz, int images, int mailbox);
 double feel_sim_acquire(App *a);
-double feel_pace(App *a);                         /* mailbox: one frame start a display period */
+double feel_pace(App *a);
+double feel_jit(App *a);                          /* NAVFEEL2 nav_jit: the input read when the GPU's frame is about to end */                         /* mailbox: one frame start a display period */
 int feel_mailbox(App *a);                          /* the window presents by mailbox (present_mode) */
 void feel_acquired(App *a, double t_before, double t_after);
 void feel_pend(App *a, Pend *p, int drew3d, double acq_wait);
