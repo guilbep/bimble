@@ -32,6 +32,7 @@ void cc_settings_default(cc_settings *s) { /* settings.rs:43-58 */
     s->link_chord_mm = 2.0, s->link_max_deg = 18.0;
     strcpy(s->wheel_mode, "zoom"), s->zoom_speed = 1.0; /* WEBNAV */
     s->nav_smoothing_ms = 100, s->nav_inertia_ms = 0, s->anim_ms = 300, s->nav_hold_ms = 150; /* WEBNAV: the spec's "Motion" */
+    strcpy(s->cube_drag_mode, "press"); /* WEBNAV: the cube's drag keeps what the press was on */
 }
 
 #ifndef CC_VIEW_ONLY /* the viewer-only wasm has no settings (the 400 KB budget): the stubs at the end */
@@ -50,6 +51,7 @@ static const char *const EDGE_MODES[] = {"screen", "lines", "none"}; /* VIS1: th
 #define NRENDERERS (sizeof RENDERERS / sizeof RENDERERS[0])
 static const char *const LINK_DETAILS[] = {"exact", "standard", "light", "custom"}; /* TESS1: cc_ifc_detail's order */
 #define NLINK_DETAILS (sizeof LINK_DETAILS / sizeof LINK_DETAILS[0])
+static const char *const CUBE_DRAG_MODES[] = {"press", "pointer"}; /* WEBNAV: the default first */
 static const char *const WHEEL_MODES[] = {"zoom", "pan", "auto"}; /* WEBNAV: docs/spec/navigation.md, the default first */
 #define NWHEEL_MODES (sizeof WHEEL_MODES / sizeof WHEEL_MODES[0])
 #define ZOOM_SPEED_MIN 0.25
@@ -262,6 +264,7 @@ void cc_settings_of(const JrVal *v, cc_settings *s) { /* settings.rs:70-125 from
     if ((f = field(v, "session_log")) && f->type == JR_BOOL) s->session_log = f->b; /* VIS2 */
     if ((f = field(v, "pick_copy")) && f->type == JR_BOOL) s->pick_copy = f->b; /* VIS2 */
     if ((k = known(WHEEL_MODES, NWHEEL_MODES, field(v, "wheel_mode"))) >= 0) strcpy(s->wheel_mode, WHEEL_MODES[k]); /* WEBNAV */
+    if ((k = known(CUBE_DRAG_MODES, 2, field(v, "cube_drag_mode"))) >= 0) strcpy(s->cube_drag_mode, CUBE_DRAG_MODES[k]);
     if ((f = field(v, "zoom_speed")) && f->type == JR_NUM && finite(f->num))
         s->zoom_speed = f->num < ZOOM_SPEED_MIN ? ZOOM_SPEED_MIN : f->num > ZOOM_SPEED_MAX ? ZOOM_SPEED_MAX : f->num;
     for (int i = 0; i < 4; i++) /* WEBNAV: the spec's "Motion", clamped */
@@ -373,6 +376,10 @@ int cc_settings_set(cc_settings *s, const JrVal *body, Buf *why) {
         } else if (jr_key_is(m, "open_app")) { /* GPU2 */
             if (v->type != JR_BOOL) buf_puts(why, "`open_app`: true or false");
             else t.open_app = v->b;
+        } else if (jr_key_is(m, "cube_drag_mode")) { /* WEBNAV */
+            int k = known(CUBE_DRAG_MODES, 2, v);
+            if (k < 0) buf_puts(why, "`cube_drag_mode`: press or pointer");
+            else strcpy(t.cube_drag_mode, CUBE_DRAG_MODES[k]);
         } else if (jr_key_is(m, "wheel_mode")) { /* WEBNAV */
             int k = known(WHEEL_MODES, NWHEEL_MODES, v);
             if (k < 0) buf_puts(why, "`wheel_mode`: zoom, pan or auto");
@@ -389,7 +396,7 @@ int cc_settings_set(cc_settings *s, const JrVal *body, Buf *why) {
         else {
             buf_puts(why, "unknown field `");
             buf_append(why, m->key, m->key_n < 64 ? m->key_n : 64);
-            buf_puts(why, "`, expected one of `anim_ms`, `coordinates`, `cull_back`, `draw_visible`, `edge_mode`, `gpu_cull`, `link_chord_mm`, `link_detail`, `link_gpu_mb`, `link_max_deg`, `memory_share`, `moving_fps`, `moving_proxies`, `nav_hold_ms`, `nav_inertia_ms`, `nav_smoothing_ms`, `open_app`, `pick_copy`, `refill_offscreen`, `renderer`, `session_log`, `shell_mode`, `still_px`, `text_size`, "
+            buf_puts(why, "`, expected one of `anim_ms`, `coordinates`, `cube_drag_mode`, `cull_back`, `draw_visible`, `edge_mode`, `gpu_cull`, `link_chord_mm`, `link_detail`, `link_gpu_mb`, `link_max_deg`, `memory_share`, `moving_fps`, `moving_proxies`, `nav_hold_ms`, `nav_inertia_ms`, `nav_smoothing_ms`, `open_app`, `pick_copy`, `refill_offscreen`, `renderer`, `session_log`, `shell_mode`, `still_px`, `text_size`, "
                           "`theme`, `ui_font`, `user_email`, `user_name`, `wheel_mode`, `zoom_speed`");
         }
     }
@@ -424,6 +431,7 @@ static void values(JsonW *w, const cc_settings *s, char *const *recent, size_t n
         if (k == 2 && with_renderer) jw_key(w, "link_chord_mm"), jw_f64(w, s->link_chord_mm); /* TESS1 */
         if (k == 2 && with_renderer) jw_key(w, "link_detail"), jw_str(w, s->link_detail); /* TESS1: before link_gpu_mb */
         if (k == 1 && with_renderer) { /* VIS1: sorted between coordinates and gpu_cull */
+            jw_key(w, "cube_drag_mode"), jw_str(w, s->cube_drag_mode); /* WEBNAV: before cull_back */
             jw_key(w, "cull_back"), jw_bool(w, s->cull_back);
             jw_key(w, "draw_visible"), jw_bool(w, s->draw_visible);
             jw_key(w, "edge_mode"), jw_str(w, s->edge_mode);
@@ -497,6 +505,7 @@ typedef struct {
     int has_pick_copy; /* VIS2: the text has a "pick_copy" member */
     int has_wheel_mode, has_zoom_speed; /* WEBNAV */
     int has_motion[4]; /* WEBNAV: MOTION's names in the text */
+    int has_cube_drag; /* WEBNAV */
     char *text;
     size_t n;
 } Now;
@@ -542,6 +551,7 @@ static int now_read(cc_session *s, Now *c) {
         c->has_wheel_mode = v->type == JR_OBJ && field(v, "wheel_mode") != NULL; /* WEBNAV */
         c->has_zoom_speed = v->type == JR_OBJ && field(v, "zoom_speed") != NULL;
         for (int i = 0; i < 4; i++) c->has_motion[i] = v->type == JR_OBJ && field(v, MOTION[i].name) != NULL;
+        c->has_cube_drag = v->type == JR_OBJ && field(v, "cube_drag_mode") != NULL;
         if (!u->in_mem && v->type != JR_OBJ) snprintf(u->note, sizeof u->note, "the settings are not a JSON object: the defaults");
         else if (!u->in_mem) u->note[0] = 0;
     } else if (c->text && c->n && !u->in_mem) /* settings.rs: broken JSON reads as the defaults */
@@ -602,6 +612,7 @@ int cc_settings_query(cc_session *s, Buf *out) {
     for (size_t k = 0; k < NFIELDS; k++) {
         if (k == 0) jw_key(&w, "anim_ms"), jw_bool(&w, 1); /* WEBNAV */
         if (k == 5) for (int i = 1; i < 4; i++) jw_key(&w, MOTION[i].name), jw_bool(&w, 1);
+        if (k == 1) jw_key(&w, "cube_drag_mode"), jw_bool(&w, 1); /* WEBNAV */
         if (k == 1) jw_key(&w, "cull_back"), jw_bool(&w, 1), jw_key(&w, "draw_visible"), jw_bool(&w, 1), jw_key(&w, "edge_mode"), jw_bool(&w, 1); /* VIS1: the WebGL2 3D view */
         if (k == 2) jw_key(&w, "link_chord_mm"), jw_bool(&w, 1); /* TESS1: the links' conversion */
         if (k == 2) jw_key(&w, "link_detail"), jw_bool(&w, 1);
@@ -672,7 +683,9 @@ int cc_settings_text_query(cc_session *s, Buf *out) {
  * members kept (a text with no "recent" gets the session's list, as Rust writes it). */
 static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
     Buf vals[NFIELDS];
-    cc_settings_member m[NFIELDS + 21]; /* the lab fields: GPU1, SIZE3, TESS1, GPU2, VIS1, SHELL1, VIS2, WEBNAV */
+    cc_settings_member m[NFIELDS + 22]; /* the lab fields: GPU1, SIZE3, TESS1, GPU2, VIS1, SHELL1, VIS2, WEBNAV */
+    char cdj[12]; /* WEBNAV: cube_drag_mode's JSON */
+    snprintf(cdj, sizeof cdj, "\"%s\"", v->cube_drag_mode);
     char mj[4][16]; /* WEBNAV: MOTION's values */
     for (int i = 0; i < 4; i++) snprintf(mj[i], sizeof mj[i], "%u", motion_value(v, i));
     char ej[16], sj[32]; /* VIS1: edge_mode's and still_px's JSON */
@@ -711,6 +724,8 @@ static int write_members(cc_session *s, const Now *c, const cc_settings *v) {
         /* VIS2: pick_copy, once set off or already in the text (sorted: after open_app) */
         if (k == 5 && (!v->pick_copy || c->has_pick_copy)) m[nm++] = (cc_settings_member){"pick_copy", v->pick_copy ? "true" : "false", v->pick_copy ? 4u : 5u};
         /* VIS1: the 3D view's optimisations, each once set from its default or already in the text (sorted) */
+        /* WEBNAV: cube_drag_mode, once set or in the text (sorted: before cull_back) */
+        if (k == 1 && (strcmp(v->cube_drag_mode, "press") || c->has_cube_drag)) m[nm++] = (cc_settings_member){"cube_drag_mode", cdj, strlen(cdj)};
         if (k == 1 && (v->cull_back || c->has_vis1[1])) m[nm++] = (cc_settings_member){"cull_back", v->cull_back ? "true" : "false", v->cull_back ? 4u : 5u};
         /* VIS2: draw_visible, once set off or already in the text (sorted: after coordinates) */
         if (k == 1 && (!v->draw_visible || c->has_draw_visible)) m[nm++] = (cc_settings_member){"draw_visible", v->draw_visible ? "true" : "false", v->draw_visible ? 4u : 5u};

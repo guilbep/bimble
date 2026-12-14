@@ -15,6 +15,7 @@ import { optimisations, type Optimisation } from "../optimisations"; // the owne
 import { currentPanel } from ".";
 import { adapterNames, chooseRenderer, gpuSide, warmRenderer, howToWebgpu, perfCompare, perfComparing, perfRecord, perfReport, perfSnapshot, perfWait, renderer, whyPlain, type FrameStats, type PerfSnapshot } from "../perf";
 import { linkGpu } from "../gl/linkmem"; // SIZE3 (C)
+import { diagnosticsText } from "../gl/navlog"; // WEBNAV: the navigation's last 60 s (the owner's phone)
 
 const snap = shallowRef<PerfSnapshot>(perfSnapshot());
 const names = shallowRef(false);
@@ -44,6 +45,21 @@ async function copy() {
     shownReport.value = text;
   }
   (window as unknown as { __bbPerfCopied?: string }).__bbPerfCopied = text; // the lab test reads what was copied
+}
+/** WEBNAV: "Copy diagnostics": the last 60 s of the 3D view's inputs, gestures, context losses and frames, and the device;
+ *  text only, nothing of the model; to the clipboard (or shown below when the clipboard is refused). No network. */
+async function copyDiagnostics() {
+  const g = window.__bbGl;
+  const text = diagnosticsText([`3D view: frames ${g?.frames ?? 0}, contexts lost ${g?.contextLost ?? 0}, restored ${g?.contextRestored ?? 0}; touch ${JSON.stringify(g?.nav.touch ?? null)}; zooms ${g?.nav.zooms ?? 0} (${g?.nav.clamped ?? 0} clamped, ${g?.nav.dollies ?? 0} dolly steps)`]);
+  shownReport.value = null;
+  try {
+    await navigator.clipboard.writeText(text);
+    note.value = t("perf.diagCopied", { n: text.split("\n").length });
+  } catch {
+    note.value = t("perf.copyFailed");
+    shownReport.value = text;
+  }
+  (window as unknown as { __bbDiagCopied?: string }).__bbDiagCopied = text; // (the lab test reads what was copied)
 }
 // GPU2: the renderer switch (live; remembered in the setting `renderer`): what is asked, what draws, why not
 const choose = (a: "webgl2" | "webgpu") => { const err = chooseRenderer(a); if (err) note.value = err; };
@@ -167,6 +183,7 @@ function record() {
       <button class="btn s" type="button" :disabled="snap.recording || !!comparing" data-bb="perf-record" @click="record">{{ t('perf.record') }}</button>
       <button class="btn s" type="button" :disabled="snap.recording || !!comparing || perfComparing()" data-bb="perf-compare" :title="t('perf.compareTitle')" @click="compare">{{ t('perf.compare') }}</button>
       <button class="btn p" type="button" data-bb="perf-copy" @click="copy">{{ t('perf.copy') }}</button>
+      <button class="btn s" type="button" data-bb="perf-diag" :title="t('perf.diagTitle')" @click="copyDiagnostics">{{ t('perf.diag') }}</button>
     </div>
     <div v-if="note" class="note" role="status" data-bb="perf-note">{{ note }}</div>
     <textarea v-if="shownReport" class="inp mono" readonly rows="10" :value="shownReport" data-bb="perf-report"></textarea>

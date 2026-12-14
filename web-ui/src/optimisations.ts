@@ -109,6 +109,26 @@ registerOptimisation(setting("refill_offscreen", {
   hint: { fr: "WebGL2 : après un mouvement, l'image est complétée hors écran et montrée entière.", en: "WebGL2: after a move the picture is completed offscreen and shown whole." },
 }));
 
+// ---- WEBNAV: the drawing buffer's pixel ratio capped (a phone at dpr 3 draws 2.25 times the pixels of dpr 2: its GPU time and
+// memory; the lab's page value, not a core setting: the native app has its own scale). 0: the device's ratio (off). ----
+const DPR_KEY = "bimble.render_dpr_max";
+let dprMax: number | null = null;
+/** The cap on the 3D view's drawing buffer's device pixel ratio (2 by default; 0: none). */
+export function renderDprMax(): number {
+  if (dprMax === null) { try { const v = localStorage.getItem(DPR_KEY); dprMax = v === null ? 2 : Math.max(0, Number(v) || 0); } catch { dprMax = 2; } }
+  return dprMax;
+}
+/** The ratio the 3D view draws at: the device's, at most the cap. */
+export const drawDpr = (): number => { const d = (typeof devicePixelRatio === "number" && devicePixelRatio > 0) ? devicePixelRatio : 1, c = renderDprMax(); return c > 0 ? Math.min(d, c) : d; };
+registerOptimisation({
+  key: "render_dpr_max", kind: "choice", default: 2, off: 0,
+  label: { fr: "Résolution 3D maximale", en: "3D resolution cap" },
+  hint: { fr: "Le rapport de pixels du dessin 3D au plus (un téléphone à 3 : 2,25 fois les pixels de 2) ; inactif : celui de l'écran.", en: "The 3D drawing's pixel ratio at most (a phone at 3: 2.25 times the pixels of 2); off: the screen's." },
+  choices: [{ value: 1, label: { fr: "1", en: "1" } }, { value: 1.5, label: { fr: "1,5", en: "1.5" } }, { value: 2, label: { fr: "2", en: "2" } }, { value: 0, label: { fr: "inactif", en: "off" } }],
+  get: () => renderDprMax(),
+  set: (v) => { dprMax = Math.max(0, Number(v) || 0); try { localStorage.setItem(DPR_KEY, String(dprMax)); } catch { /* this session only */ } dispatchEvent(new Event("resize")); return null; },
+});
+
 /** The report's lines: each row's value, and its default when it differs. */
 export function optimisationLines(): string[] {
   return rows.map((o) => {

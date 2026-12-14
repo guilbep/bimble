@@ -203,7 +203,10 @@ export function perfOpening(): void { openAt = performance.now(), openMesh = fir
 export function perfPreview(): void { if (previewAt === null && openMesh === null) previewAt = performance.now(); }
 
 /** Watches the viewport canvas's inputs (once). */
+const perfWatched = new WeakSet<HTMLElement>();
 export function perfInputs(canvas: HTMLElement): void {
+  if (perfWatched.has(canvas)) return; // (WEBNAV: once a canvas: a viewport rebuilt after a lost context calls it again)
+  perfWatched.add(canvas);
   let down: { x: number; y: number; moved: boolean } | null = null;
   const note = (what: string, at: number) => { if (!pending) pending = { what, at }; };
   canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, moved: false }; note(`press (button ${e.button})`, e.timeStamp); }, true);
