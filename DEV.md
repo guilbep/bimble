@@ -358,6 +358,19 @@ it serves, and the page never guesses (FAKE1, `web-ui/src/shell/capability.ts`).
 - `ccore/tools/ifc_dump`: built by `build.sh tcc|native`, dumps what C reads or imports from any
   IFC file (`ccore/README.md`).
 
+### IFC to `.bimbleview` for a web page (ticket CONVERT, 14 Dec 2026)
+
+`bimble-ccore convert [--no-psets] [--raw] IN.ifc [OUT.bimbleview]` writes the view file of an IFC (`ccore/src/ifc_view.c`,
+pure: the display reader, the view file writer, the property sets in a last section `PRPZ`; gzipped unless `--raw`; OUT
+defaults to IN with its extension replaced). It prints one line (`convert: bytes … out_bytes … ms … elements … shapes …
+triangles …`) and exits 1 with the core's text on a failure. Openings are cut as in an open of the same IFC when the
+build has the kernel; a build without it adds `openings uncut` to the line. `ccore/build.sh wasm-convert` builds
+`ccore/out/wasm/bimble-convert.wasm` (the same function behind `cc_alloc`, `cc_free` and `convert`, `CONVERT_LIB` only, no
+session, no kernel: openings uncut; it needs wasm-opt) and `node ccore/tools/convert_wasm.mjs IN.ifc [OUT.bimbleview]`
+runs it in Node with no dependency. Tests: `ccore/test/run.sh ifc_view` and, after both builds,
+`node ccore/test/convert_test.mjs` (native against wasm, byte for byte where the IFC has no opening). The format:
+`docs/spec/bimbleview.md`.
+
 ### 3D timings on the machine's GPU, not SwiftShader (spike NAT1, ticket REAL1, 26 Nov 2026)
 
 Headless Chromium as the lab tests start it by default draws WebGL2 with **SwiftShader** (a CPU

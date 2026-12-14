@@ -26,6 +26,8 @@
  *                             Linux, the flags that give WebGPU there (--use-angle=vulkan
  *                             --enable-features=Vulkan --enable-unsafe-webgpu: Chromium 153 on Asahi
  *                             gives WebGPU no adapter without them); none found: the opening above
+ *   bimble-ccore convert [--no-psets] [--raw] IN.ifc [OUT.bimbleview]
+ *                             CONVERT: the IFC as a .bimbleview for a web page (src/ifc_view.h), then exit
  *   bimble-ccore --version    prints ccore/VERSION (build.sh passes it as CC_RELEASE_VERSION)
  *   FS1, in both modes:      --root <dir> (repeatable): a folder the page's file dialog may list
  *                             beside the home folder and the model's folder (fs.h, the path rule);
@@ -70,6 +72,7 @@
 #include "settings_file.h" /* FS1 */
 #include "settings.h"      /* GPU2: open_app */
 #include "link_cache.h"    /* LINKF: link-convert */
+#include "ifc_view.h"      /* CONVERT: convert */
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h> /* _NSGetExecutablePath: macOS has no /proc/self/exe */
@@ -663,6 +666,71 @@ static int link_convert_main(int argc, char **argv) {
     return bad;
 }
 
+/* CONVERT: bimble-ccore convert [--no-psets] [--raw] IN.ifc [OUT.bimbleview]: the IFC as a view file
+ * (src/ifc_view.h: what an open of IN draws, openings cut when this build has the kernel; the property
+ * sets in a last section unless --no-psets; gzipped unless --raw). OUT defaults to IN with its extension
+ * replaced by .bimbleview. One line: the input's bytes, the output's, the conversion's ms (read and write
+ * of the files not counted), elements, shared shapes, triangles drawn (a shared shape counted once per
+ * element), and "openings uncut" in a build without the kernel. Exit 1 with the core's text on a failure,
+ * 2 on bad arguments. */
+static int convert_main(int argc, char **argv) {
+    static const char usage[] = "usage: bimble-ccore convert [--no-psets] [--raw] IN.ifc [OUT.bimbleview]\n";
+    const cc_platform *pf = cc_platform_native();
+    cc_ifc_view_opts o = {0, 0};
+    int i = 1;
+    for (; i < argc && !strncmp(argv[i], "--", 2); i++) {
+        if (!strcmp(argv[i], "--no-psets")) o.no_psets = 1;
+        else if (!strcmp(argv[i], "--raw")) o.raw = 1;
+        else return fputs(usage, stderr), 2;
+    }
+    if (argc - i < 1 || argc - i > 2) return fputs(usage, stderr), 2;
+    const char *in = argv[i], *out = argc - i == 2 ? argv[i + 1] : NULL;
+    char def[4096];
+    if (!out) { /* IN's extension (after the last separator; not a leading dot) replaced */
+        const char *sep = cc_path_last_sep(in), *name = sep ? sep + 1 : in, *dot = strrchr(name, '.');
+        size_t stem = dot && dot != name ? (size_t)(dot - in) : strlen(in);
+        if ((size_t)snprintf(def, sizeof def, "%.*s.bimbleview", (int)stem, in) >= sizeof def) {
+            fprintf(stderr, "%s: path too long\n", in);
+            return 1;
+        }
+        out = def;
+    }
+    if (!strcmp(in, out)) {
+        fprintf(stderr, "%s: the output would replace the input\n", out);
+        return 1;
+    }
+    char *text = NULL;
+    size_t n = 0;
+    int rs = pf->read_file(pf->ctx, in, CC_IFC_MAX_FILE_BYTES, &text, &n);
+    if (rs != CC_PF_OK) {
+        fprintf(stderr, "%s: %s\n", in,
+                rs == CC_PF_NOT_FOUND ? "cannot open" : rs == CC_PF_TOO_LARGE ? "too large" : rs == CC_PF_IO ? "read error" : "out of memory");
+        return 1;
+    }
+    Buf b;
+    buf_init(&b);
+    cc_ifc_view_stats st;
+    cc_error err;
+    double t0 = pf->now_ms(pf->ctx);
+    int rc = cc_ifc_to_view(text, n, &o, &b, &st, &err);
+    double ms = pf->now_ms(pf->ctx) - t0;
+    free(text);
+    if (rc) {
+        fprintf(stderr, "%s: %s\n", in, err.msg);
+        buf_free(&b);
+        return 1;
+    }
+    if (pf->write_file(pf->ctx, out, b.p, b.len)) {
+        fprintf(stderr, "%s: cannot write\n", out);
+        buf_free(&b);
+        return 1;
+    }
+    printf("convert: bytes %llu out_bytes %llu ms %.0f elements %zu shapes %zu triangles %llu%s\n", (unsigned long long)n,
+           (unsigned long long)b.len, ms, st.elements, st.shapes, (unsigned long long)st.triangles, st.kernel ? "" : " openings uncut");
+    buf_free(&b);
+    return 0;
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     {
@@ -683,6 +751,7 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && !strcmp(argv[1], "open")) return open_main(argv[0], argc - 1, argv + 1);
     if (argc > 1 && !strcmp(argv[1], "link-convert")) return link_convert_main(argc - 1, argv + 1); /* LINKF */
+    if (argc > 1 && !strcmp(argv[1], "convert")) return convert_main(argc - 1, argv + 1); /* CONVERT */
     /* Flags first, then the positional port and model. */
     Serve sv;
     memset(&sv, 0, sizeof sv);
@@ -709,7 +778,8 @@ int main(int argc, char **argv) {
     unsigned port;
     if (!ps) {
         fprintf(stderr, "usage: bimble-ccore <port> [model] (or BIMBLE_SERVE=<port>, CCORE_MODEL=<model>)\n"
-                        "       bimble-ccore open [--port N] [--no-browser] [model]\n");
+                        "       bimble-ccore open [--port N] [--no-browser] [model]\n"
+                        "       bimble-ccore convert [--no-psets] [--raw] IN.ifc [OUT.bimbleview]\n");
         return 2;
     }
     if (!parse_port(ps, &port)) {

@@ -4,7 +4,7 @@
 #   fast  the gate of every ticket: build.sh tcc, test/run.sh (tcc), test/run.sh (clang with
 #         ASan and UBSan), build.sh wasm, test/wasm_run.mjs, test/host.sh (host_test, lab_boot).
 #   unit  all but the sanitizers and the Chromium lab suites (the job ccore-linux): the gate's
-#         builds, test/run.sh with tcc, wasm_run, host.sh, build.sh wasm-view and
+#         builds, test/run.sh with tcc, wasm_run, host.sh, build.sh wasm-view, wasm-convert and
 #         release, the weight table (tools/weight.mjs, ticket SIZE1), every test/*.mjs suite but
 #         lab_* (a new test/<name>.mjs is picked up without an
 #         edit here; dev_test last: it rebuilds out/tcc/bimble-ccore through dev.sh); before them
@@ -197,6 +197,8 @@ native_suites() {
 unit_rest() {
     # The viewer-only wasm and its 400 KB budget (ADR 0069), for test/wasm_view_run.mjs below.
     suite build-wasm-view ./build.sh wasm-view
+    # CONVERT: the converter wasm (IFC -> .bimbleview, no session), for test/convert_test.mjs below.
+    suite build-wasm-convert ./build.sh wasm-convert
     # The release archive (ticket R1), for test/release_test.mjs below.
     suite build-release ./build.sh release
     # SIZE1: the weight table (results/weight.md) from the builds above; its change is printed.

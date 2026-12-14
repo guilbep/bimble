@@ -25,11 +25,11 @@ independent tasks on pthreads natively (serial in wasm), with one global, the th
 |---|---|---|
 | L0 base | arena, buffers, JSON, CBOR, inflate, number formatting and parsing, GlobalIds, maths, parallel jobs | `src/arena`, `buf`, `json_r`, `json_w`, `cbor`, `inflate`, `fmt`, `strtod`, `guid`, `math`, `jobs`, `src/freestanding/` |
 | L1 model | model, validate, canonical, Commands, History | `src/model`, `command`, `history`, `library` |
-| L2 io / geom | file (v1, v2), STEP, IFC in and out; scene | `src/file`, `step`, `ifc_in`, `ifc_out`, `scene`, `earcut` |
+| L2 io / geom | file (v1, v2), STEP, IFC in and out; scene; IFC to a view file | `src/file`, `step`, `ifc_in`, `ifc_out`, `scene`, `earcut`, `ifc_view` |
 | L3 api | verbs, query | `src/verbs`, `query` |
 | L4 store | journal, repo, remote | `src/repo` (the history store, read only: ticket H1), `diff` (`version::diff`) |
 | L5 session | call router, sessions (handles: `cc_session *`), selection, placing, scene and /mesh caches, session file, platform interface | `session/calls`, `session`, `mesh`, `mesh_model`, `platform`, `versions` (the history queries), `settings_file` (the recent files, FS1), `settings` (the user's settings, About: SET1) |
-| L6 carriers | wasm module, HTTP host (native platform, `main`), MCP over stdio, later cli | `src/wasm_api.c` (+ `wasm_stub.c`), `host/server.c`, `host/static.c`, `host/platform_native.c`, `host/main.c`, `host/mcp.c`, `host/fs.c` (the page's file dialog, `POST /stage`: FS1); the native Linux app `bimble` (`native/`: ADR 0084, NUI1; SDL3, its GPU, threads) |
+| L6 carriers | wasm module, HTTP host (native platform, `main`), MCP over stdio, later cli | `src/wasm_api.c` (+ `wasm_stub.c`), `src/wasm_convert.c` (the converter wasm), `host/server.c`, `host/static.c`, `host/platform_native.c`, `host/main.c`, `host/mcp.c`, `host/fs.c` (the page's file dialog, `POST /stage`: FS1); the native Linux app `bimble` (`native/`: ADR 0084, NUI1; SDL3, its GPU, threads) |
 
 A process holds any number of sessions (`cc_session_new(platform)`); the native host serves one
 (`main.c` creates it and passes it to `server.c` in `cc_host_config`), the wasm module's `host_*`
@@ -42,6 +42,7 @@ Build (from the repo root; output goes to `ccore/out/`, which git ignores):
     ccore/build.sh release  # the Linux release archive (see "Release")
     ccore/build.sh wasm     # clang freestanding wasm32, no libc
     ccore/build.sh wasm-view  # the viewer-only wasm32 (ADR 0069), fails over 1,000,000 bytes
+    ccore/build.sh wasm-convert # the converter wasm32: IFC bytes in, .bimbleview bytes out (DEV.md section 6)
     ccore/build.sh native-app # the native Linux app, out/app/bimble (ADR 0084; DEV.md section 2b)
 
 The viewer-only wasm (`out/wasm/ccore-view.wasm`, ticket W1) is the wasm build without the files in
@@ -130,6 +131,7 @@ signed ad hoc; `MACOSX_DEPLOYMENT_TARGET`, default 11.0; `CMAKE_OSX_ARCHITECTURE
 (`ci/run.sh full` builds and runs both).
 
     ./bimble-ccore open [--port N] [--no-browser] [--web dir] [--session[=file]] [model]
+    ./bimble-ccore convert [--no-psets] [--raw] IN.ifc [OUT.bimbleview]
     ./bimble-ccore --version
 
 `open` reads the files under `<exe dir>/web/` (or `--web`) once at start (`host/static.c`: regular
