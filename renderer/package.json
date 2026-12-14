@@ -15,9 +15,10 @@
   "exports": {
     ".": { "types": "./dist/types/renderer/src/index.d.ts", "default": "./dist/bimble-renderer.js" }
   },
+  "bin": { "bimble-convert": "./dist/convert.mjs" },
   "files": ["dist", "README.md"],
   "scripts": {
     "build": "node build.mjs --check",
-    "prepublishOnly": "node build.mjs --check"
+    "prepublishOnly": "node build.mjs --check --package"
   }
 }

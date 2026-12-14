@@ -35,7 +35,8 @@ inflates gzip itself (`DecompressionStream`).
 2. **The conversion is a command**, `bimble-ccore convert model.ifc [model.bimbleview]`: a pure function of the core
    (IFC text in, view file bytes out) behind the host's file reading. The same function is built as a small wasm that
    Node runs (`ccore/build.sh wasm-convert`, `ccore/tools/convert_wasm.mjs`), for a developer who has npm and no
-   release archive. That wasm is a build tool: no page downloads it.
+   release archive; the npm package carries it as the command `bimble-convert`. That wasm is a build tool: no page
+   downloads it.
 3. **`bimble-renderer` (`renderer/`) is a custom element that reads only `.bimbleview`**, with JavaScript and WebGL2:
    no wasm, no dependency at run time, no Vue, no global state (several viewers in a page). An IFC given as `src` is
    refused with a text that names the convert command.
@@ -62,8 +63,16 @@ inflates gzip itself (`DecompressionStream`).
 - `bimble-renderer.js`: 32,148 bytes, 12,114 gzipped (rolldown, minified). Against the lab's viewer path above
   (366,130 gzipped for the wasm and the viewport chunk, without Vue and the store): 30 times fewer bytes. The two do
   not do the same work: the lab's path reads IFC and has the lab's tools.
-- `web/samples/frame.ifc`: 68,059 bytes, 14,224 gzipped; `frame.bimbleview` (the same model): 2,414 bytes.
-- `lab_renderer` (headless Chrome, SwiftShader): 41 checks; `renderer_viewfile` (node): 35 checks.
+- `golden/ifc/frame.ifc`: 68,059 bytes, 14,224 gzipped. `bimble-ccore convert` writes 3,439 bytes from it (2,828 with
+  `--no-psets`) in 3 ms (clang -O2); the converter wasm in Node writes the same bytes in 16 ms, the module's compile
+  included. Seven fixtures are in ticket CONVERT's table (`docs/journal/2026-12-14-renderer.md`).
+- `bimble-convert.wasm`: 177,585 bytes, 92,154 gzipped (22 C files, no session, no verbs, no drawings; it imports
+  nothing). The estimate made before it was built, from `weight.md`'s rows, was about 125,000 gzipped.
+- Native and wasm conversions give the same bytes on a model with no opening and no boolean result. The wasm has no
+  boolean kernel: it draws those elements uncut and its report line says "openings uncut" (`opening.ifc`: 32 triangles
+  native, 12 in wasm). A native build without the kernel equals the wasm byte for byte.
+- `lab_renderer` (headless Chrome, SwiftShader): 41 checks; `renderer_viewfile` (node): 41 checks; `convert_test`
+  (node): 83 checks; `ifc_view` (C, tcc and ASan with UBSan): 353 checks.
 
 ## Not measured, not done
 
@@ -73,7 +82,12 @@ inflates gzip itself (`DecompressionStream`).
   copy; a drift between the two renderers is not yet caught by a test.
 - No real phone and no real GPU ran the component: the suite runs on a CPU rasteriser.
 - Format version 1 holds no tiles and no levels of detail. A model too large for one buffer needs a version 2.
-- Property sets: a converted file can carry them in an appended section; the component does not read them yet.
+- Property sets: a converted file carries them in an appended section (`PRPZ`). The component skips it. The C reader
+  serves them from a raw file (`convert --raw`) through a link, and not from a gzipped one.
+- A truncated IFC is not always refused: the IFC reader is lenient, so a file cut inside its DATA section converts
+  with what is whole (2,522 of 2,753 cuts of `opening.ifc`), as an open of the same file does. Refusing an IFC with no
+  `END-ISO-10303-21;` would be a new rule: not decided.
+- `ccore/results/weight.md` is not regenerated with the new objects: the tool needs the Linux release link map.
 - The package is not published to npm.
 
 ## Consequences

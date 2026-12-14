@@ -40,6 +40,16 @@ bimble-ccore convert building.ifc building.bimbleview
 `bimble-ccore` is in the release archives of [Bimble](https://github.com/guilbep/bimble/releases).
 The format is specified in `docs/spec/bimbleview.md` of that repository.
 
+Without the archive, the package brings the same converter as a wasm that Node runs:
+
+```
+npx -p bimble-renderer bimble-convert building.ifc building.bimbleview
+```
+
+The two differ in one thing. `bimble-ccore` cuts openings out of walls and slabs. The Node converter
+has no boolean kernel: it draws those elements uncut and says so in its report line. No page
+downloads this wasm.
+
 ## Size and resize
 
 The element is a block, 400 px high until your CSS gives it a size. The picture follows the box: a

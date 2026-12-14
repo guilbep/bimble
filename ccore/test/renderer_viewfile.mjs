@@ -9,7 +9,10 @@
 //   - damaged input: the raw stream cut at every length, and with every byte turned over, either
 //     reads or throws a ViewFileError: no other exception, no hang, no crash; a cut file never reads;
 //   - version 2 is refused with a text that names the version; an IFC and an empty file are refused;
-//   - a gzip stream cut short, and one that inflates past the bound, are refused.
+//   - a gzip stream cut short, and one that inflates past the bound, are refused;
+//   - what `bimble-ccore convert` (out/tcc, or $HOST_BIN) and the converter wasm in Node write from
+//     golden/ifc/frame.ifc reads as 72 elements and 864 triangles with the GlobalIds and classes of the
+//     model's own view file (the appended property sets are skipped); opening.ifc reads as one element.
 // The module is TypeScript read by node as it is (type stripping, node 24). Prints "N passed, M failed".
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -67,6 +70,33 @@ for (const [name, elements, shapes] of [["frame", 72, 1], ["frame2", 11, 1]]) {
   let cut = "";
   try { await openViewFile(gz.subarray(0, gz.length - 9)); } catch (e) { cut = e instanceof ViewFileError ? e.message : `other: ${e}`; }
   check(cut.startsWith("not a valid .bimbleview"), `${name}: a gzip stream cut short is refused ("${cut}")`);
+}
+
+// ---- files the convert command writes (bimble-ccore convert, and the converter wasm in Node): read here ----
+{
+  const { execFileSync } = await import("node:child_process");
+  const { existsSync, mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const BIN = process.env.HOST_BIN ?? join(CCORE, "out/tcc/bimble-ccore"), WASM = join(CCORE, "out/wasm/bimble-convert.wasm");
+  const tmp = mkdtempSync(join(tmpdir(), "ccore-renderer_viewfile-"));
+  const golden = await openViewFile(bytes("frame.bimbleview"));
+  for (const [how, have, run] of [
+    ["bimble-ccore convert", existsSync(BIN), (i, o) => execFileSync(BIN, ["convert", i, o], { stdio: "pipe" })],
+    ["convert_wasm.mjs", existsSync(WASM), (i, o) => execFileSync(process.execPath, [join(CCORE, "tools/convert_wasm.mjs"), i, o], { stdio: "pipe" })],
+  ]) {
+    if (!have) { check(false, `${how}: not built (ccore/build.sh tcc, ccore/build.sh wasm-convert)`); continue; }
+    const out = join(tmp, "frame.bimbleview");
+    run(join(CCORE, "golden/ifc/frame.ifc"), out);
+    const v = await openViewFile(new Uint8Array(readFileSync(out)));
+    check(v.elements.length === 72 && tris(v) === 864, `${how}: frame.ifc reads as ${v.elements.length} elements, ${tris(v)} triangles (want 72, 864; its property sets section skipped)`);
+    const ids = (x) => x.elements.map((e) => `${e.globalId} ${e.ifcClass}`).sort().join("\n");
+    check(ids(v) === ids(golden), `${how}: the GlobalIds and classes are those of the model's own view file`);
+    run(join(CCORE, "golden/ifc/fixtures/opening.ifc"), out);
+    const o = await openViewFile(new Uint8Array(readFileSync(out)));
+    // (the wasm has no boolean kernel: the wall uncut, 12 triangles; the host cuts it when its kernel is built)
+    check(o.elements.length === 1 && (how === "convert_wasm.mjs" ? tris(o) === 12 : tris(o) >= 12), `${how}: opening.ifc reads as 1 element, ${tris(o)} triangles`);
+  }
+  rmSync(tmp, { recursive: true, force: true });
 }
 
 // a gzip that inflates to more than 64 times its size (viewfile.c MAX_EXPANSION), and a size cap

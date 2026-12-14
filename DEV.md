@@ -371,6 +371,14 @@ runs it in Node with no dependency. Tests: `ccore/test/run.sh ifc_view` and, aft
 `node ccore/test/convert_test.mjs` (native against wasm, byte for byte where the IFC has no opening). The format:
 `docs/spec/bimbleview.md`.
 
+`renderer/` is the npm package `bimble-renderer` (ADR 0090): the custom element `<bimble-renderer src="model.bimbleview">`,
+JavaScript and WebGL2, no wasm. `node renderer/build.mjs --check` type-checks it, builds `renderer/dist/bimble-renderer.js`
+and its declarations with web-ui's tools (rolldown, TypeScript: run `npm ci` in `web-ui/` first) and fails over the budget
+of 30,000 bytes gzipped; `--package` also needs the converter wasm, which the package carries as the command
+`bimble-convert`. `node renderer/demo.mjs [port] [file.bimbleview]` serves a page to try it by hand. Its suites:
+`node ccore/test/renderer_viewfile.mjs` (the JavaScript reader: the golden view files, converted files, damaged input) and
+`CCORE_PORT_BASE=auto node ccore/test/lab_renderer.mjs` (headless Chromium).
+
 ### 3D timings on the machine's GPU, not SwiftShader (spike NAT1, ticket REAL1, 26 Nov 2026)
 
 Headless Chromium as the lab tests start it by default draws WebGL2 with **SwiftShader** (a CPU
