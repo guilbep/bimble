@@ -138,6 +138,8 @@ static struct {
     int id, kinds, ended;
     double t0, t_end;
     int n3d, nui, nstill, nstale, missed, changes;
+    int nhitch, npause;   /* NAVFEEL2: gaps with an input waiting (hitches: `missed` their refreshes) / without (pauses) */
+    double long_pause;
     float lat[4096], ivl[4096];
     int nlat, nivl;
     double last_present;
@@ -147,7 +149,10 @@ static int gid;
 static int gkinds[64]; /* the kinds (bits of FG_*) of the last gestures, by id (the timeline's column) */
 static char glog[8][360]; /* the last gestures' lines (the report) */
 static int nglog;
-static struct { int n; double lat_sum, worst_ivl; int missed, stale, still; } gtot;
+static struct { int n; double lat_sum, worst_ivl; int missed, stale, still, hitches, pauses; } gtot;
+static int budget_changed; /* the moving budget changed at the frame being done */
+static int nframe_lines; /* NAVFEEL2: the slow frames' lines in the session log (at most FRAME_LINES) */
+#define FRAME_LINES 200
 
 static void g_finish(App *a);
 void feel_move(App *a, int kind) {
@@ -177,13 +182,15 @@ static void g_finish(App *a) {
         if (g.kinds & 1 << k) snprintf(kinds + strlen(kinds), sizeof kinds - strlen(kinds), "%s%s", kinds[0] ? " + " : "", GK[k]);
     double lm = pctf(g.lat, g.nlat, 0.5), lp = pctf(g.lat, g.nlat, 0.95), im = pctf(g.ivl, g.nivl, 0.5), iw = g.nivl ? pctf(g.ivl, g.nivl, 1.0) : 0;
     char line[360];
-    snprintf(line, sizeof line, "%s, %.0f ms: %d frames (%d 3D, %d UI alone, %d with a stale 3D), cadence %.1f / worst %.1f ms, %d vblanks missed, input -> present %.1f / p95 %.1f ms%s, detail changes %d (cut %.1f -> %.1f px), still frames inside %d",
-             kinds[0] ? kinds : "?", g.t_end - g.t0, g.n3d + g.nui, g.n3d, g.nui, g.nstale, im, iw, g.missed, lm, lp, a->sim_hz > 0 ? " (simulated display)" : a->refresh_hz > 1 ? " (estimated)" : " (to the GPU's end)",
-             g.changes, g.cut0, g.cut1, g.nstill);
+    /* NAVFEEL2: the cadence is over the gaps with an input waiting only; a gap without one is the hand's pause (nothing to draw:
+     * nav_cadence), counted apart, not a hitch */
+    snprintf(line, sizeof line, "%s, %.0f ms: %d frames (%d 3D, %d UI alone, %d with a stale 3D), cadence %.1f / worst %.1f ms, %d hitches (%d vblanks missed), %d pauses (longest %.0f ms), input -> present %.1f / p95 %.1f ms%s, detail changes %d (cut %.1f -> %.1f px), still frames inside %d",
+             kinds[0] ? kinds : "?", g.t_end - g.t0, g.n3d + g.nui, g.n3d, g.nui, g.nstale, im, iw, g.nhitch, g.missed, g.npause, g.long_pause, lm, lp,
+             a->sim_hz > 0 ? " (simulated display)" : a->refresh_hz > 1 ? " (estimated)" : " (to the GPU's end)", g.changes, g.cut0, g.cut1, g.nstill);
     slog("gesture: %s", line);
     if (getenv("BIMBLE_DEBUG_FEEL") || a->flog) fprintf(stderr, "feel: gesture: %s\n", line);
     snprintf(glog[nglog % 8], sizeof glog[0], "%s", line), nglog++;
-    gtot.n++, gtot.missed += g.missed, gtot.stale += g.nstale, gtot.still += g.nstill, gtot.lat_sum += lp, gtot.worst_ivl = fmax(gtot.worst_ivl, iw);
+    gtot.n++, gtot.hitches += g.nhitch, gtot.pauses += g.npause, gtot.missed += g.missed, gtot.stale += g.nstale, gtot.still += g.nstill, gtot.lat_sum += lp, gtot.worst_ivl = fmax(gtot.worst_ivl, iw);
     memset(&g, 0, sizeof g);
 }
 /* each frame, after the input: the eased zoom, inertia, the gesture's end */
@@ -285,6 +292,42 @@ static double present_at(App *a, uint64_t seq, double t1) {
     return d;
 }
 
+/* ---------------------------------------------------------------- NAVFEEL2: just in time ---------------------------------------------------------------- */
+static double gpu_ema, cpu_ema, gpu_last, gpu_prev_done;
+/* nav_jit (on): while the view moves and the GPU is the bound, the next frame's input is read when the frame on the GPU is
+ * about to end (its expected end less the CPU's own time and 1 ms), not as soon as it was submitted: the frame waited for it
+ * anyway (frames in flight), and the camera it draws is that much newer. Returns the ms waited. */
+double feel_jit(App *a) {
+    if (!a->moving || !a->pend.f || a->pend.t_seen || !(gpu_ema > 0) || nset_num("nav_jit", 1) == 0) return 0;
+    double t0 = app_now(), until = a->pend.t_submit + gpu_ema - cpu_ema - 1.0;
+    if (until - t0 > 50) until = t0 + 50;
+    for (double now = t0; now < until && !a->pend.t_seen; now = app_now()) {
+        drive_pump(a, now), app_fence_peek(a);
+        double left = until - now;
+        if (left > 1.2) SDL_Delay(1);
+        else SDL_DelayPrecise((Uint64)(left * 1e6));
+    }
+    return app_now() - t0;
+}
+/* NAVFEEL2: a slow frame inside a gesture (more than 2 refreshes from its start to its end, or a hitch), one line in the session
+ * log (at most FRAME_LINES): where its time went */
+static void frame_line(App *a, const Pend *p, double t1, double pres, int hitch) {
+    if (nframe_lines >= FRAME_LINES) return;
+    nframe_lines++;
+    int kb = p->gest ? gkinds[p->gest % 64] : 0, k = 1;
+    while (k < FG_N - 1 && !(kb & 1 << k)) k++;
+    uint64_t un, ub;
+    nv_tiles_upload_totals(&un, &ub);
+    nv_render_stats rs = nv_render_get_stats(a->r);
+    slog("frame %llu (%s%s): input -> present %.1f ms; before its start %.1f ms; display wait / pace / just in time %.1f, logic %.1f, UI %.1f, 3D record %.1f, "
+         "UI record %.1f, the previous frame's fence %.1f, GPU %.1f ms (submit -> end); %llu triangles; tiles resident %+d; %llu uploads (%.1f MB) while on the GPU; "
+         "cut %.1f px, budget %llu triangles; 3D %ux%u px%s",
+         (unsigned long long)p->seq, kb ? GK[k] : "?", hitch ? ", a hitch" : ", slow", p->input_t > 0 ? pres - p->input_t : -1.0,
+         p->input_t > 0 ? p->t0 - p->input_t : 0.0, p->st[1], p->st[0], p->st[2], p->st[3], p->st[4], p->fence_wait, t1 - p->t_submit,
+         (unsigned long long)p->tris, (int)rs.tiles_resident - (int)p->tiles_res, (unsigned long long)(un - p->up_n), (ub - p->up_b) / 1048576.0, p->cut,
+         (unsigned long long)p->tri_live, a->vpw, a->vph, budget_changed ? "; the budget changed at it" : "");
+}
+
 /* ---------------------------------------------------------------- frames: recorded, done ---------------------------------------------------------------- */
 static nv_camera prev3d;
 static int have_prev3d;
@@ -295,11 +338,15 @@ void feel_pend(App *a, Pend *p, int drew3d, double acq_wait) {
     p->camchg = drew3d && (!have_prev3d || memcmp(&prev3d, &a->cam, sizeof a->cam));
     p->stale = !drew3d && a->screen_kind == SCR_MAIN && a->show == SHOW_VIEW && a->r && have_prev3d && memcmp(&prev3d, &a->cam, sizeof a->cam);
     p->mx = a->mouse_x, p->my = a->mouse_y, p->yaw = a->cam.yaw, p->pitch = a->cam.pitch, p->dist = a->cam.dist;
-    p->cut = a->cut_live, p->tri_live = a->tri_live;
+    p->cut = a->cut_live, p->tri_live = a->tri_live, p->t_late = a->t_late;
+    nv_tiles_upload_totals(&p->up_n, &p->up_b);
+    p->tiles_res = a->r ? nv_render_get_stats(a->r).tiles_resident : 0;
     if (drew3d) prev3d = a->cam, have_prev3d = 1;
 }
+static void frame_line(App *a, const Pend *p, double t1, double pres, int hitch);
 void feel_frame_done(App *a, const Pend *p, double t1) {
     double pres = present_at(a, p->seq, t1);
+    int hitch = 0;
     double P = a->refresh_hz > 1 ? 1000.0 / a->refresh_hz : 0;
     double lat = p->input_t > 0 ? pres - p->input_t : -1;
     if (g.ended && p->gest != g.id) g_finish(a);
@@ -308,17 +355,28 @@ void feel_frame_done(App *a, const Pend *p, double t1) {
             g.n3d++, g.nstill += !p->moving;
             if (p->camchg && g.last_present > 0) {
                 double iv = pres - g.last_present;
-                if (g.nivl < 4096) g.ivl[g.nivl++] = (float)iv;
-                /* a vblank missed: one between the last frame shown and this one at which this frame's input had waited a
-                 * refresh already (an input needs about one to be drawn; a slower device's gaps are not misses) */
-                if (P > 0 && p->input_t > 0)
-                    for (double v = g.last_present + P; v < pres - P * 0.5; v += P)
-                        if (v >= p->input_t + P) g.missed++;
+                /* NAVFEEL2: a gap of more than a refresh and a half is a hitch when this frame's input was there before the last
+                 * frame showed (it waited across the gap), else a pause (no input: nothing to draw) */
+                if (P > 0 && iv > 1.5 * P && !(p->input_t > 0 && p->input_t <= g.last_present)) g.npause++, g.long_pause = fmax(g.long_pause, iv);
+                else {
+                    if (g.nivl < 4096) g.ivl[g.nivl++] = (float)iv;
+                    if (P > 0 && iv > 1.5 * P) {
+                        int m = (int)floor(iv / P + 0.5) - 1;
+                        g.nhitch++, g.missed += m > 0 ? m : 0, hitch = 1;
+                    }
+                }
             }
             if (p->camchg) g.last_present = pres;
             if (p->cut != g.cut1 && p->moving) g.cut1 = p->cut;
         } else g.nui++, g.nstale += p->stale;
         if (lat >= 0 && g.nlat < 4096) g.lat[g.nlat++] = (float)lat;
+        if (P > 0 && p->drew3d && (hitch || t1 - p->t0 > 2 * P)) frame_line(a, p, t1, pres, hitch);
+    }
+    budget_changed = 0;
+    gpu_last = t1 - (p->t_submit > gpu_prev_done ? p->t_submit : gpu_prev_done), gpu_prev_done = t1;
+    if (p->drew3d && p->moving && p->t_late > 0) { /* NAVFEEL2 nav_jit's estimates: the GPU's own time, the CPU from the input to the submit */
+        double c = p->t_submit - p->t_late;
+        gpu_ema = gpu_ema > 0 ? gpu_ema * 0.8 + gpu_last * 0.2 : gpu_last, cpu_ema = cpu_ema > 0 ? cpu_ema * 0.8 + c * 0.2 : c;
     }
     if (a->flog && a->out_dir) { /* the driver's run: the timeline, one row a frame */
         if (!tl) {
@@ -377,17 +435,20 @@ int feel_budget(App *a, const Pend *p, double t1, uint64_t drawn) {
         }
     } else nlow = 0;
     if (changed && p->gest == g.id) g.changes++;
+    budget_changed |= changed;
     return 1;
 }
 
 /* ---------------------------------------------------------------- the report's block ---------------------------------------------------------------- */
 void feel_report(App *a, Buf *b) {
     char t[400];
-    snprintf(t, sizeof t, "navigation: nav_cadence %s, nav_late_input %s, nav_hold_ms %.0f, nav_smoothing_ms %.0f, nav_inertia_ms %.0f, budget_window %.0f, frames_in_flight %d, anim_ms %.0f\n",
-             feel_cadence() ? "on" : "off", feel_late() ? "on" : "off", feel_hold_ms(), nset_num("nav_smoothing_ms", 100), nset_num("nav_inertia_ms", 0),
+    snprintf(t, sizeof t, "navigation: nav_cadence %s, nav_jit %s, cube_drag_mode %s, nav_late_input %s, nav_hold_ms %.0f, nav_smoothing_ms %.0f, nav_inertia_ms %.0f, budget_window %.0f, frames_in_flight %d, anim_ms %.0f\n",
+             feel_cadence() ? "on" : "off", nset_num("nav_jit", 1) ? "on" : "off", nset_get("cube_drag_mode") && !strcmp(nset_get("cube_drag_mode"), "\"pointer\"") ? "pointer" : "press",
+             feel_late() ? "on" : "off", feel_hold_ms(), nset_num("nav_smoothing_ms", 100), nset_num("nav_inertia_ms", 0),
              nset_num("budget_window", 6), a->in_flight, nset_num("anim_ms", 300));
     buf_puts(b, t);
-    snprintf(t, sizeof t, "  gestures: %d; vblanks missed %d, frames with a stale 3D %d, still frames inside %d, worst cadence %.1f ms\n", gtot.n, gtot.missed, gtot.stale, gtot.still, gtot.worst_ivl);
+    snprintf(t, sizeof t, "  gestures: %d; hitches %d (vblanks missed %d), pauses %d, frames with a stale 3D %d, still frames inside %d, worst cadence with input waiting %.1f ms; slow frames logged %d\n",
+             gtot.n, gtot.hitches, gtot.missed, gtot.pauses, gtot.stale, gtot.still, gtot.worst_ivl, nframe_lines);
     buf_puts(b, t);
     for (int i = nglog > 8 ? nglog - 8 : 0; i < nglog; i++) buf_puts(b, "  "), buf_puts(b, glog[i % 8]), buf_puts(b, "\n");
 }
