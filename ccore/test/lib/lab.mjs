@@ -61,7 +61,7 @@ async function cdpConnect(wsUrl) {
 
 /** Starts the host, Vite and Chromium; `model`: a .bimble or .json path (copied to a scratch folder);
  *  `gpu`: software|gl|vulkan (lib/chromium.mjs; LAB_GPU by default), also `L.open`'s third argument. */
-export async function lab({ name, model, query = "", chromiumFlags = [], width = 1280, height = 800, gpu = LAB_GPU }) {
+export async function lab({ name, model, query = "", chromiumFlags = [], width = 1280, height = 800, gpu = LAB_GPU, dpr = 1, mobile = false, touch = false }) {
   if (!existsSync(join(UI, "node_modules"))) throw new Error(`no ${UI}/node_modules: run npm ci in web-ui/`);
   const BIN = process.env.HOST_BIN ?? join(CCORE, "out/tcc/bimble-ccore");
   if (!existsSync(BIN)) throw new Error(`no ${BIN}: run ccore/build.sh tcc`);
@@ -116,7 +116,9 @@ export async function lab({ name, model, query = "", chromiumFlags = [], width =
     });
     await S("Runtime.enable");
     await S("Page.enable");
-    await S("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await S("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: dpr, mobile });
+    // (WEBNAV: a phone: touch points and a coarse pointer; fingers through Input.dispatchTouchEvent)
+    if (touch) await S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await S("Page.navigate", { url: L.url(q) });
     await waitFor("the first drawn frame", 60000, () => L.evalJs("!!(window.__bbGl && window.__bbGl.firstFrameMs && window.__bbGl.meshRev !== null)"));
   };

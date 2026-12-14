@@ -59,6 +59,7 @@ const sections: { title: Key; entries: Entry[] }[] = [
     // SIZE2: the performance panel (also the status bar's button and the palette)
     { key: "filemenu.performance", icon: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/>', panel: "performance" },
     { key: "filemenu.settings", icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>', action: "settings" },
+    { key: "filemenu.keys", icon: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h1M11 10h1M15 10h1M8 14h8"/>', dialog: "keys" }, // WEBNAV: the key table
     { key: "filemenu.about", icon: INFO, action: "about" },
   ] },
 ];

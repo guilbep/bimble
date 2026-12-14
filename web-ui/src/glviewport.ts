@@ -97,8 +97,11 @@ import { sectionMatrices, sectionFit, isSection } from "./gl/section"; // SEC1
 import { gridLayer } from "./gl/grids"; // ---- G2: grid axes in plans ---- / ---- end G2 ----
 import { drawSettingOut, type MarkerDrawn } from "./gl/settingout"; // SETOUT: base point, survey point, north
 import { drawRefPlanes, type RefPlaneDrawn } from "./gl/refplanes"; // WAVE1B: reference planes
-import { clipPlanes, depthAlong, dollyStep, EASE_SNAP_LF, EASE_SNAP_MM, easeShare, eyeOf, inertiaStep, INERTIA_STOP_PX_S, INERTIA_WINDOW_MS, KEY_ORBIT_RAD, KEY_PAN_SHARE, onTargetPlane, orbitAbout, ORBIT_RAD_PER_PX, sameCam, skyPoint, walkLook, walkSpeedFor, walkSpeedWheel, walkTick, WALK_BITS, wheelInput, zoomAt, zoomRing, zoomStep, ZOOM_RATE_MAX, ZOOM_STEP_MAX, type OrbitCam } from "./gl/nav";
+import { clipPlanes, depthAlong, dollyStep, EASE_SNAP_LF, EASE_SNAP_MM, easeShare, eyeOf, inertiaStep, INERTIA_STOP_PX_S, INERTIA_WINDOW_MS, ZOOM_RATE_MAX, ZOOM_STEP_MAX, KEY_ORBIT_RAD, KEY_PAN_SHARE, onTargetPlane, orbitAbout, ORBIT_RAD_PER_PX, sameCam, skyPoint, twoFingers, walkLook, walkSpeedFor, walkSpeedWheel, walkTick, WALK_BITS, wheelInput, zoomAt, zoomRing, zoomStep, type OrbitCam } from "./gl/nav";
 import { navCount, navLog, watchNavInputs } from "./gl/navlog";
+import { drawDpr } from "./optimisations"; // WEBNAV: the drawing buffer's ratio capped
+import { LOAD_MARK } from "./openurl"; // WEBNAV: a load that killed the tab
+import { t as tr } from "./i18n"; // WEBNAV: the lost context's notice
 import { frameTimer, type FrameRec } from "./gl/frametime";
 import { sceneTarget } from "./gl/target";
 import { hizBuilder } from "./gl/hiz";
@@ -725,6 +728,10 @@ interface GlStats {
     eased?: number; inertiaFrames?: number; easing?: boolean };
   /** WEBNAV test hook: `steps` notches of device `kind` about canvas (x, y), through the spec's zoom step. */
   zoomNotches?: (steps: number, kind: number, x: number, y: number) => void;
+  /** WEBNAV: loops that kept the drawing buffer while its size was still changing or a finger was on the view. */
+  resizeSettling?: number;
+  /** WEBNAV: WebGL contexts lost and viewports rebuilt after one was restored; a test hook that loses it (restored 300 ms later). */
+  contextLost?: number; contextRestored?: number; loseContext?: () => boolean;
   /** Test hooks (NAV1): the eye (world mm, 3D), an element's box (world mm) by GlobalId (the open model). */
   navEye?: () => number[] | null;
   elementBox?: (id: string) => { min: number[]; max: number[] } | null;
@@ -918,7 +925,9 @@ export interface MeshSource {
 }
 
 /** Draws the host's `/mesh` (or `source`'s) into #bimble with WebGL2. Returns a function that marks the view dirty. */
-export function glViewport(base: string | MeshSource, token = ""): () => void {
+/** WEBNAV: a viewport rebuilt after its WebGL context was lost and restored keeps the camera of each view (null: a first start). */
+export interface ViewportResume { yaw: number; pitch: number; distance: number; target: V3; half: number; viewId: string | null; cams: [string, { yaw: number; pitch: number; distance: number; target: V3; half: number }][] }
+export function glViewport(base: string | MeshSource, token = "", resume: ViewportResume | null = null): () => void {
   const canvas = document.getElementById("bimble");
   const stats: GlStats = { firstFrameMs: null, meshBytes: 0, meshFetchMs: 0, meshRev: null, frames: 0, overlayFrames: 0, picks: 0, error: null,
     toolCalls: 0, ghostTris: 0, hover: null, toolError: null, placed: null,
@@ -929,6 +938,15 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     nav: { picks: 0, zoomPivot: null, zoomFrom: null, orbitPivot: null, orbitFrom: null, fits: 0 }, pointerQueries: 0 };
   window.__bbGl = stats;
   if (!(canvas instanceof HTMLCanvasElement)) return () => undefined;
+  // WEBNAV: this viewport's life (a WebGL context lost and restored rebuilds it: its listeners go with this signal)
+  const lifeCtl = new AbortController(), life = lifeCtl.signal;
+  /** addEventListener for this viewport's life (removed when a lost context rebuilds it). */
+  function on<K extends keyof HTMLElementEventMap>(t: HTMLElement, type: K, fn: (e: HTMLElementEventMap[K]) => void, o?: boolean | AddEventListenerOptions): void;
+  function on<K extends keyof WindowEventMap>(t: Window, type: K, fn: (e: WindowEventMap[K]) => void, o?: boolean | AddEventListenerOptions): void;
+  function on(t: EventTarget, type: string, fn: (e: Event) => void, o?: boolean | AddEventListenerOptions): void;
+  function on(t: EventTarget, type: string, fn: (e: never) => void, o?: boolean | AddEventListenerOptions): void {
+    t.addEventListener(type, fn as EventListener, { ...(typeof o === "boolean" ? { capture: o } : o ?? {}), signal: life });
+  }
   watchNavInputs(canvas); // WEBNAV: the diagnostics' inputs (gl/navlog.ts)
   const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
   if (!gl) {
@@ -1551,7 +1569,6 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   /** WEBNAV walk mode's state (null: orbiting): velocity mm/s, held keys, the frame's time, modifiers, letters suspended, mm walked. */
   let walk: { v: V3; held: number; t: number; shift: boolean; ctrl: boolean; suspended: number; moved: number } | null = null;
   const ortho3d = () => !plan && !walk && pressed("orthographic", false); // (WEBNAV: first person is perspective)
-
   let seenActions: unknown;
   let seenSwitches = ""; // VIEWSHEET: the pressed switches the viewport draws with
   // ---- end Q2 ----
@@ -1673,10 +1690,10 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   };
   let feedbackPending = false, wholeNext = false, wholeAt = 0; // (after such a frame the next one is the whole picture)
   const inputNow = () => { lastInputAt = performance.now(); };
-  canvas.addEventListener("pointermove", (ev) => { if (ev.buttons) inputNow(); }, { capture: true, passive: true });
-  canvas.addEventListener("wheel", inputNow, { capture: true, passive: true });
-  canvas.addEventListener("pointerdown", inputNow, { capture: true, passive: true }); // (VIS2: a press too: no pyramid read-back on its path)
-  window.addEventListener("keydown", inputNow, true);
+  on(canvas, "pointermove", (ev) => { if (ev.buttons) inputNow(); }, { capture: true, passive: true });
+  on(canvas, "wheel", inputNow, { capture: true, passive: true });
+  on(canvas, "pointerdown", inputNow, { capture: true, passive: true }); // (VIS2: a press too: no pyramid read-back on its path)
+  on(window, "keydown", inputNow, true);
   /** The last frame's fence: its time (draw start to the GPU's end, to a loop's resolution) and, for a whole
    *  frame, the triangles a ms a whole picture is drawn at. */
   const pollFence = () => {
@@ -1768,6 +1785,11 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     }
   };
   let fitted = false, fittedByPreview = false;
+  if (resume) { // WEBNAV: rebuilt after a lost context: the cameras kept, no fit
+    ({ yaw, pitch, distance, half } = resume), target = [...resume.target], fitted = true;
+    for (const [id, c] of resume.cams) cams.set(id, { ...c, target: [...c.target] });
+    if (resume.viewId !== null) cams.set(resume.viewId, { yaw, pitch, distance, target: [...target], half });
+  }
 
   const eye = (): V3 => {
     const cp = Math.cos(pitch);
@@ -2341,6 +2363,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // ---- end 3D2 ----
   const load = async (): Promise<void> => {
     loading = true;
+    loadMark(0); // WEBNAV: a tab killed while loading (a phone's memory limit) is told at the next start, not reopened in a loop
     try {
       const t0 = performance.now();
       epoch = await hostEpoch().catch(() => null);
@@ -2398,6 +2421,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       }
       const m = heads.length ? mergeMesh(main, heads, served) : main;
       stats.meshBytes = served, stats.meshBytesServed = (stats.meshBytesServed ?? 0) + served;
+      loadMark(served);
       linkKeys = keys;
       const tu = performance.now();
       // ---- TEST1: the model closed while this answer was on its way: not drawn (the frame loop cleared the view) ----
@@ -3693,7 +3717,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     return [r.left + sh.at[0] + 2, r.top + sh.at[1] - sh.px / 3];
   };
   const drawOverlay = () => {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = drawDpr(); // WEBNAV: as the 3D view's buffer
     const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
     if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
     const ctx = octx;
@@ -4126,6 +4150,13 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     return id === undefined ? null : { id, link: linkOf(k) };
   };
 
+  // ---- WEBNAV: the load's mark (openurl.ts LOAD_MARK): set while a mesh loads, cleared 3 s after its picture is on screen ----
+  let marked = false, markClear: ReturnType<typeof setTimeout> | 0 = 0;
+  const loadMark = (bytes: number) => { marked = true; try { sessionStorage.setItem(LOAD_MARK, JSON.stringify({ at: Date.now(), mb: Math.round(bytes / 1048576), dpr: devicePixelRatio })); } catch { /* none */ } };
+  const loadMarkClear = () => { marked = false; try { sessionStorage.removeItem(LOAD_MARK); } catch { /* none */ } };
+  // (a reload or a navigation during the load is the user's, not a killed tab: the page hears pagehide then, and a tab the
+  // system kills for its memory does not. Without this, a reload within 3 s of a load asked "Open anyway")
+  on(window, "pagehide", loadMarkClear);
   // ---- navigation (ticket NAV1, gl/nav.ts): the pivots of the wheel and of an orbit drag ----
   const camNow = (): OrbitCam & { half: number } => ({ yaw, pitch, distance, target: [...target], half });
   const setCam = (c: OrbitCam) => { yaw = c.yaw; pitch = c.pitch; distance = c.distance; target = c.target; };
@@ -4205,7 +4236,6 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     const v = userSettings.value?.values[key];
     return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : dflt;
   };
-
   const ring = zoomRing();
   /** WEBNAV: the session's zoom lines (each second of zooming, by device: the spec's session log; Copy diagnostics). */
   let zsec: { t0: number; n: number; sum: number; clamped: number; kind: number } = { t0: 0, n: 0, sum: 0, clamped: 0, kind: 0 };
@@ -4368,15 +4398,22 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // frames still being drawn (190 to 815 ms of a click's or an Escape's main thread on 2 cores with a CPU rasteriser: the
   // properties panel opens and closes with the selection). Meanwhile the canvas keeps its size in CSS px (the viewport
   // clips it, or shows its ground beside it), the fill stops (the GPU goes idle sooner) and each loop asks again.
-  let resizePending = false;
+  let resizePending = false, sizeSeen = "", sizeAt = -Infinity;
+  const coarsePointer = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const fitCanvas = (): void => {
-    const dpr = window.devicePixelRatio || 1, box = canvas.parentElement ?? canvas;
+    const dpr = drawDpr(), box = canvas.parentElement ?? canvas; // WEBNAV: capped (render_dpr_max, 2 by default)
     const w = Math.max(1, Math.round(box.clientWidth * dpr)), h = Math.max(1, Math.round(box.clientHeight * dpr));
     if (canvas.width === w && canvas.height === h) {
       if (resizePending) resizePending = false, canvas.style.width = canvas.style.height = "";
       return;
     }
-    if (latestSync && !gpuIdle()) {
+    // WEBNAV (a phone: Safari's bars, a rotation, the bottom sheet): a size that is still changing (within 150 ms) or a finger on
+    // the view keeps the picture (scaled by CSS) and the drawing buffer as it is: one resize when it settles, never one per step
+    const sk = `${w}x${h}`, nowMs = performance.now();
+    if (sk !== sizeSeen) sizeAt = sizeSeen === "" || stats.frames === 0 ? -Infinity : nowMs, sizeSeen = sk; // (the first size at once)
+    const settling = coarsePointer && (nowMs - sizeAt < 150 || touches.size > 0); // (a touch screen only: a desktop's panel resizes at once, decision 75)
+    if ((latestSync && !gpuIdle()) || settling) {
+      if (settling) stats.resizeSettling = (stats.resizeSettling ?? 0) + 1;
       if (!resizePending) {
         resizePending = true, fill = null, fillEdges = false;
         canvas.style.width = `${canvas.width / dpr}px`, canvas.style.height = `${canvas.height / dpr}px`;
@@ -4391,14 +4428,102 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     dirty = true;
     if (mesh) feedbackFrame(); // VIS2: a panel shown by a click resizes the canvas: the feedback first, the whole picture after
   };
-  new ResizeObserver(fitCanvas).observe(canvas);
-  if (canvas.parentElement) new ResizeObserver(fitCanvas).observe(canvas.parentElement);
+  const resizers = [new ResizeObserver(fitCanvas)];
+  resizers[0]!.observe(canvas);
+  if (canvas.parentElement) resizers.push(new ResizeObserver(fitCanvas)), resizers[1]!.observe(canvas.parentElement);
   // ---- end BUG1 ----
 
   /** A press held on the canvas; `orbit`: the pivot of an orbit drag (NAV1), picked when it starts (null: the target). */
   let drag: { pan: boolean; box: boolean; annot?: string; x: number; y: number; x0: number; y0: number; moved: boolean; orbit?: V3 | null;
-    /** WEBNAV: the pan's grabbed depth (mm along the view) */
-    depth?: number } | null = null;
+    /** WEBNAV: the pointer that holds it, a finger's (touch), the pan's grabbed depth (mm), a long press that opened the menu */
+    id?: number; touch?: boolean; depth?: number; longPressed?: boolean } | null = null;
+  // ---- WEBNAV (docs/spec/navigation.md, touch screen): Pointer Events only (no touch events: no double handling), each finger
+  // by its pointer id. One finger: as the mouse's left button (orbit; a plan: pan), a tap after at most TOUCH_CLICK_PX picks, a
+  // second tap within DOUBLE_TAP_MS fits the tapped element (else all), a press held LONG_PRESS_MS within LONG_PRESS_PX opens
+  // the context menu. Two fingers: pan by their midpoint and pinch about it in one gesture (the pivot: the geometry under the
+  // midpoint when they land); a finger lifting or landing re-anchors (no jump); pointercancel (the system took the gesture)
+  // ends the gesture as a lift, never as a tap. ----
+  const TOUCH_CLICK_PX = 10, LONG_PRESS_MS = 500, LONG_PRESS_PX = 8, DOUBLE_TAP_MS = 350, DOUBLE_TAP_PX = 30;
+  const touches = new Map<number, [number, number]>();
+  let two: { ids: [number, number]; mid: [number, number]; span: number; pivot: V3 | null } | null = null;
+  let lastTap: { t: number; x: number; y: number } | null = null, longTimer: ReturnType<typeof setTimeout> | null = null, lastPtrType = "";
+  stats.nav.touch = { pointers: 0, mode: "none", taps: 0, doubleTaps: 0, longPresses: 0, cancels: 0, reanchors: 0 };
+  const T = stats.nav.touch;
+  const toolNow = () => placingNow() || annotatingNow() || measuringNow() || sectionNow();
+  const touchMode = (m: "none" | "one" | "two", why: string) => { if (T.mode !== m) navLog("gesture", `${T.mode} -> ${m} (${why}), fingers ${touches.size}`); T.mode = m, T.pointers = touches.size; };
+  /** Two fingers on the canvas (the first two by their landing): their midpoint and spacing now, the pivot under the midpoint. */
+  const startTwo = (why: string) => {
+    const [a, b] = [...touches.entries()];
+    if (!a || !b) return;
+    if (longTimer) clearTimeout(longTimer), longTimer = null;
+    endEase(), stopInertia();
+    const f = twoFingers(a[1], b[1]), r = canvas.getBoundingClientRect();
+    two = { ids: [a[0], b[0]], mid: f.mid, span: f.span, pivot: plan || !mesh ? null : wheelPivot(f.mid[0] - r.left, f.mid[1] - r.top) };
+    if (drag) drag.moved = true; // (the first finger is no tap any more)
+    stats.nav.zoomPivot = two.pivot ? toWorld(two.pivot) : null;
+    zoomPivot = null, turn = null;
+    touchMode("two", why);
+  };
+  /** The two-finger gesture's move: the grabbed point follows the midpoint, the pinch scales about it. */
+  const moveTwo = () => {
+    const g = two;
+    const a = g ? touches.get(g.ids[0]) : undefined, b = g ? touches.get(g.ids[1]) : undefined;
+    if (!g || !a || !b) return;
+    const f = twoFingers(a, b), r = canvas.getBoundingClientRect();
+    const dx = f.mid[0] - g.mid[0], dy = f.mid[1] - g.mid[1];
+    if (dx || dy) panBy(dx, dy, g.pivot && !plan ? Math.max(1, depthAlong(g.pivot, eye(), fwdNow())) : distance);
+    if (g.span > 1 && f.span > 1 && f.span !== g.span) {
+      // (fingers apart: span grows, the factor < 1 zooms in; direct manipulation: the model follows the fingers, so the
+      // wheel's rate clamps do not apply (no kinetic stream on a touch screen); the distance limits do)
+      const factor = g.span / f.span;
+      if (plan) zoomNow(factor, f.mid[0] - r.left, f.mid[1] - r.top);
+      else setCam(zoomAt(camNow(), factor, g.pivot ?? target));
+      stats.nav.zooms = (stats.nav.zooms ?? 0) + 1, stats.nav.lastKind = 6, stats.nav.lastLf = Math.log(factor);
+      zoomLog(6, Math.log(factor), 0, performance.now());
+    }
+    g.mid = f.mid, g.span = f.span;
+    zoomPivot = null, turn = null, dirty = true;
+  };
+  /** A finger lifted or cancelled: true when the touch gesture took it (the release below then does nothing). */
+  const touchEnd = (e: PointerEvent): boolean => {
+    if (e.pointerType !== "touch") return false;
+    const had = touches.delete(e.pointerId);
+    if (e.type === "pointercancel") T.cancels++, navLog("pointer", `pointercancel id ${e.pointerId} (fingers left ${touches.size})`);
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (two) {
+      if (!two.ids.includes(e.pointerId)) return true;
+      if (touches.size >= 2) { startTwo("a finger lifted, two remain"); T.reanchors++; return true; }
+      two = null;
+      const rest = [...touches.entries()][0];
+      if (rest) { // one finger left: it goes on as a one-finger drag from where it is (no jump, no tap)
+        drag = { pan: false, box: false, x: rest[1][0], y: rest[1][1], x0: rest[1][0], y0: rest[1][1], moved: true, id: rest[0], touch: true };
+        T.reanchors++;
+        touchMode("one", "a finger lifted");
+      } else {
+        if (drag?.orbit !== undefined) stats.nav.orbitPivot = null;
+        drag = null;
+        touchMode("none", e.type === "pointercancel" ? "cancelled" : "lifted");
+      }
+      dirty = true;
+      return true;
+    }
+    if (!drag || drag.id !== e.pointerId) return had; // (another finger, not the drag's)
+    if (longTimer) clearTimeout(longTimer), longTimer = null;
+    touchMode("none", e.type === "pointercancel" ? "cancelled" : "lifted");
+    if (drag.longPressed) { drag = null; return true; } // (the menu is open: the lift does nothing else)
+    const tap = e.type === "pointerup" && !drag.moved && !drag.box && !drag.annot && !toolNow();
+    if (!tap) return false;
+    T.taps++;
+    const now = e.timeStamp, lt = lastTap;
+    if (lt && now - lt.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < DOUBLE_TAP_PX) {
+      lastTap = null, drag = null;
+      T.doubleTaps++;
+      doubleTapFit(e.clientX, e.clientY);
+      return true;
+    }
+    lastTap = { t: now, x: e.clientX, y: e.clientY };
+    return false; // (the release picks: a tap selects)
+  };
   /** One call of the C core's box tool for the pointer at client (x, y). */
   const boxAt = (name: "box_press" | "box_move" | "box_release", cx: number, cy: number) => {
     const r = canvas.getBoundingClientRect();
@@ -4413,12 +4538,36 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     return b;
   };
   let pendingBox: PointerEvent | null = null;
-  canvas.addEventListener("pointerdown", (e) => {
+  on(canvas, "pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
+    lastPtrType = e.pointerType;
     stopInertia(), flingHist = []; // WEBNAV: a press stops a throw
+    if (e.pointerType === "touch") { // WEBNAV: a finger
+      touches.set(e.pointerId, [e.clientX, e.clientY]);
+      T.pointers = touches.size;
+      if (two) return; // (a third finger: ignored)
+      if (touches.size >= 2) {
+        if (drag && (drag.box || drag.annot)) return; // (a held box face or annotation keeps its one finger)
+        startTwo("a second finger");
+        return;
+      }
+      if (drag && (!drag.touch || touches.has(drag.id ?? -1))) return; // (a finger while the mouse drags)
+    } else if (drag && drag.id !== e.pointerId) return; // (another pointer while a drag goes on; the same one again: its release was missed)
     // A left press on a handle of the section box: the box tool holds that face (no orbit).
     const onHandle = e.button === 0 && !e.shiftKey && !placingNow() && !measuringNow() && !plan && clipBox() !== null && boxAt("box_press", e.clientX, e.clientY)?.active === true;
-    drag = { pan: e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey), box: onHandle, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false };
+    drag = { pan: e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey), box: onHandle, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false,
+      id: e.pointerId, touch: e.pointerType === "touch" };
+    if (drag.touch) { // WEBNAV: a long press opens the context menu (iOS fires no contextmenu)
+      touchMode("one", "a finger");
+      const d = drag;
+      longTimer = setTimeout(() => {
+        longTimer = null;
+        if (drag !== d || two || d.moved || d.box || d.annot || toolNow() || Math.hypot(d.x - d.x0, d.y - d.y0) >= LONG_PRESS_PX) return;
+        d.longPressed = true, T.longPresses++;
+        navLog("gesture", "long press: context menu");
+        openMenuAt(d.x, d.y);
+      }, LONG_PRESS_MS);
+    }
     if (onHandle) canvas.style.cursor = "grabbing"; // ISS71
     // A left press on a dimension or a text of the plan: it is held (a click selects it, a drag moves it).
     if (plan && e.button === 0 && !e.shiftKey && !placingNow() && !annotatingNow() && !measuringNow() && !sectionNow()) {
@@ -4427,7 +4576,12 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       if (id) drag.annot = id;
     }
   });
-  canvas.addEventListener("pointermove", (e) => {
+  on(canvas, "pointermove", (e) => {
+    if (e.pointerType === "touch" && touches.has(e.pointerId)) { // WEBNAV: a finger
+      touches.set(e.pointerId, [e.clientX, e.clientY]);
+      if (two) { if (two.ids.includes(e.pointerId)) moveTwo(); return; }
+    }
+    if (drag && drag.id !== undefined && drag.id !== e.pointerId) return; // (not the drag's pointer)
     if (!drag) {
       if (placingNow() || annotatingNow() || measuringNow()) pendingMove = e;
       if (sectionNow() && stats.section.a) { stats.section.hover = worldAt(e.clientX, e.clientY); dirty = true; } // VIEWSHEET
@@ -4438,8 +4592,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       // ---- end ISS71 ----
       return;
     }
+    const clickPx = drag.touch ? TOUCH_CLICK_PX : CLICK_PX; // WEBNAV: a finger's tap moves more than a mouse's click
     if (drag.annot) { // the held annotation follows the pointer (world mm: the orthographic rays' offset)
-      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX) drag.moved = true;
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > clickPx) drag.moved = true;
       if (!drag.moved) return;
       const r = canvas.getBoundingClientRect();
       const a = rayAt(drag.x0 - r.left, drag.y0 - r.top), b = rayAt(e.clientX - r.left, e.clientY - r.top);
@@ -4448,14 +4603,20 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       return;
     }
     if (drag.box) {
-      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX) drag.moved = true;
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > clickPx) drag.moved = true;
       pendingBox = e;
       return;
     }
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    let dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX;
     drag.y = e.clientY;
-    if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > CLICK_PX) drag.moved = true;
+    const far = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0);
+    if (far > clickPx && !drag.moved) {
+      drag.moved = true;
+      // WEBNAV: a finger's drag starts past its tap distance (docs/spec/navigation.md "Touch screen"): the move that crosses it
+      // counts only for what is past it (the mouse keeps its rule: the whole crossing move)
+      if (drag.touch) dx = (e.clientX - drag.x0) * (1 - clickPx / far), dy = (e.clientY - drag.y0) * (1 - clickPx / far);
+    }
     if (!drag.moved || (dx === 0 && dy === 0)) return;
     turn = null; // the hand takes over from a view-cube turn
     endEase(); stopInertia(); // (WEBNAV: and from a zoom still easing: ended exactly)
@@ -4477,6 +4638,8 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     dirty = true;
   });
   const release = (e: PointerEvent) => {
+    if (touchEnd(e)) return; // WEBNAV: a finger the touch gesture took
+    if (drag && drag.id !== undefined && drag.id !== e.pointerId) return; // (not the drag's pointer)
     const d = drag;
     drag = null;
     if (d && d.moved && !d.box && !d.annot && e.type === "pointerup") startInertia(d, performance.now()); // WEBNAV: a throw (nav_inertia_ms)
@@ -4505,16 +4668,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     // ---- ISS71 ---- a right click without a drag: the selection's menu (shell/ContextMenu.vue); the
     // element under the pointer is selected first when it is not (an empty spot keeps the selection).
     if (e.type === "pointerup" && d && !d.moved && e.button === 2 && !placingNow() && !annotatingNow() && !measuringNow()) {
-      const r = canvas.getBoundingClientRect();
-      const k = pick(e.clientX - r.left, e.clientY - r.top);
-      const id = k >= 0 ? mesh?.ids[k] : undefined;
-      if (id && !state.value.selection.includes(id)) {
-        const link = linkOf(k);
-        const err = link !== null ? selectLinked(link, id) : select([id]);
-        if (err) console.warn("gl viewport: select:", err);
-      }
-      stats.menus++;
-      window.dispatchEvent(new CustomEvent("bb-viewport-menu", { detail: { x: e.clientX, y: e.clientY } }));
+      openMenuAt(e.clientX, e.clientY);
       return;
     }
     // ---- end ISS71 ----
@@ -4537,7 +4691,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (sectionNow()) { sectionClick(e.clientX, e.clientY); return; } // VIEWSHEET: the section tool
     if (selAnn) { selAnn = stats.selectedAnnotation = null; dirty = true; } // a click elsewhere: the annotation is let go
     if (d.pan) return;
-    if (plan && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > CLICK_PX) return;
+    if (plan && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > (d.touch ? TOUCH_CLICK_PX : CLICK_PX)) return;
     const r = canvas.getBoundingClientRect();
     { // LNK3D (E): a click on a note's label selects it (and its element, when it has one)
       const ni = noteAt(e.clientX - r.left, e.clientY - r.top);
@@ -4557,6 +4711,32 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     const pickId = op ? op.host : id;
     if (pickId && link !== null && !op) { if (!selectAfterFrame(link, [pickId])) { const err = selectLinked(link, pickId); if (err) console.warn("gl viewport: select:", err); } }
     else if (!selectAfterFrame(null, pickId ? [pickId] : [])) { const err = select(pickId ? [pickId] : []); if (err) console.warn("gl viewport: select:", err); }
+  };
+  /** ISS71: the selection's menu (shell/ContextMenu.vue) at client (x, y); the element under it selected first when it is
+   *  not (an empty spot keeps the selection). A right click, or a finger's long press (WEBNAV). */
+  const openMenuAt = (cx: number, cy: number) => {
+    const r = canvas.getBoundingClientRect();
+    const k = pick(cx - r.left, cy - r.top);
+    const id = k >= 0 ? mesh?.ids[k] : undefined;
+    if (id && !state.value.selection.includes(id)) {
+      const link = linkOf(k);
+      const err = link !== null ? selectLinked(link, id) : select([id]);
+      if (err) console.warn("gl viewport: select:", err);
+    }
+    stats.menus++;
+    window.dispatchEvent(new CustomEvent("bb-viewport-menu", { detail: { x: cx, y: cy } }));
+  };
+  /** WEBNAV: a double tap fits the tapped element (it was picked by the first tap), else all (a plan: the plan). */
+  const doubleTapFit = (cx: number, cy: number) => {
+    turn = null, endEase();
+    const r = canvas.getBoundingClientRect();
+    const k = plan ? -1 : pickClick(cx - r.left, cy - r.top);
+    if (k >= 0 && (mesh?.nv[k] ?? 0)) fitBox(boxes.slice(6 * k, 6 * k + 3) as unknown as V3, boxes.slice(6 * k + 3, 6 * k + 6) as unknown as V3);
+    else if (plan) fitPlan();
+    else fit();
+    stats.nav.fits++;
+    navLog("gesture", `double tap: fit ${k >= 0 ? "the element" : "all"}`);
+    dirty = true;
   };
   /** VIS2: the selection drawn at once (localSel), the host told after that frame (a frame callback after the viewport's,
    *  then a task); the host's own answer replaces it. False with no model drawn (the caller selects at once). */
@@ -4598,9 +4778,9 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     }, 0));
     return true;
   };
-  canvas.addEventListener("pointerup", release);
-  canvas.addEventListener("pointercancel", release);
-  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  on(canvas, "pointerup", release);
+  on(canvas, "pointercancel", release);
+  on(canvas, "contextmenu", (e) => e.preventDefault());
   // ---- KEY1 ---- the keys' viewport part (shell/keys.ts owns the one keydown listener and the order)
   // Esc (lib.rs:3031-3044): the annotate tool, then placing (stops, drops the points), then the
   // measure tool (its first point, then the tool: ticket T1).
@@ -4652,8 +4832,8 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // plane (the range's top), else none; as `coordinates` says it (the model's georeference: survey
   // E/N and height, or x y without one). One query per frame at most, none while the pointer is still.
   let ptrAt: [number, number] | null = null, ptrDone = "";
-  canvas.addEventListener("pointermove", (e) => { const r = canvas.getBoundingClientRect(); ptrAt = [e.clientX - r.left, e.clientY - r.top]; });
-  canvas.addEventListener("pointerleave", () => { ptrAt = null; ptrDone = ""; pointer.value = null; });
+  on(canvas, "pointermove", (e) => { const r = canvas.getBoundingClientRect(); ptrAt = [e.clientX - r.left, e.clientY - r.top]; });
+  on(canvas, "pointerleave", () => { ptrAt = null; ptrDone = ""; pointer.value = null; });
   /** VIS2: the pointer's last readout (pointerFrame: the element under it and the point, from the last picture's element
    *  attachment) when it was made at this pointer position on the picture now on screen; undefined: none (no read made here). */
   let hover: { x: number; y: number; frames: number; h: { el: number; point: V3 } | null } | null = null;
@@ -4720,16 +4900,16 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // iOS they come with the fingers' pointer events, which the touch gesture already takes (no double handling)
   let gScale = 1;
   const gestureXY = (e: Event): [number, number] => { const r = canvas.getBoundingClientRect(), g = e as unknown as { clientX?: number; clientY?: number }; return [(g.clientX ?? r.left + r.width / 2) - r.left, (g.clientY ?? r.top + r.height / 2) - r.top]; };
-  canvas.addEventListener("gesturestart", (e) => { e.preventDefault(); gScale = 1; navCount("gesturestart"); }, { passive: false });
-  canvas.addEventListener("gesturechange", (e) => {
+  on(canvas, "gesturestart", (e) => { e.preventDefault(); gScale = 1; navCount("gesturestart"); }, { passive: false });
+  on(canvas, "gesturechange", (e) => {
     e.preventDefault();
     const sc = (e as unknown as { scale?: number }).scale ?? 1;
-    if (!(sc > 0.01 && sc < 100)) return;
+    if (touches.size || !(sc > 0.01 && sc < 100)) return;
     const [x, y] = gestureXY(e);
     zoomNotches(Math.log(sc / gScale) / 0.1, 4, x, y);
     gScale = sc;
   }, { passive: false });
-  canvas.addEventListener("gestureend", (e) => e.preventDefault(), { passive: false });
+  on(canvas, "gestureend", (e) => e.preventDefault(), { passive: false });
   /** The camera fitted to a box (scene mm), its angles kept (lib.rs fit_selection; the app's nav_fit_selection). */
   const fitBox = (lo: ArrayLike<number>, hi: ArrayLike<number>) => {
     const c: V3 = [((lo[0] ?? 0) + (hi[0] ?? 0)) / 2, ((lo[1] ?? 0) + (hi[1] ?? 0)) / 2, ((lo[2] ?? 0) + (hi[2] ?? 0)) / 2];
@@ -4803,7 +4983,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     if (/^[a-z]$/.test(k) && !e.ctrlKey && !e.metaKey) { w.suspended++; walkStatus(); return true; } // (a letter shortcut: suspended)
     return false;
   };
-  window.addEventListener("blur", () => { if (walk) walk.held = 0, walk.shift = walk.ctrl = false; });
+  on(window, "blur", () => { if (walk) walk.held = 0, walk.shift = walk.ctrl = false; }, { signal: life });
   // ---- WEBNAV: the navigation keys (shell/keys.ts NAV_EFFECTS; the app's nav_key) ----
   viewportKeys.nav = (eff) => {
     if (!mesh) return false;
@@ -4838,10 +5018,11 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     fit();
     dirty = true;
   };
-  canvas.addEventListener("wheel", (e) => { e.preventDefault(); wheel(e); }, { passive: false });
+  on(canvas, "wheel", (e) => { e.preventDefault(); wheel(e); }, { passive: false });
   // NAV1, lib.rs handle_view_input: a double-click fits all (a plan: the plan), except while a tool takes the clicks.
-  canvas.addEventListener("dblclick", (e) => {
+  on(canvas, "dblclick", (e) => {
     if (e.button !== 0 || placingNow() || annotatingNow() || measuringNow()) return;
+    if (lastPtrType === "touch") return; // WEBNAV: a finger's double tap is the touch gesture's (touchEnd), never twice
     const r = canvas.getBoundingClientRect();
     if (plan && annotationAt(e.clientX - r.left, e.clientY - r.top)) return;
     endEase(), stopInertia(); // (a zoom still easing would undo the fit at its end: ended first, as Fit all does)
@@ -4866,6 +5047,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     fitAll: () => { endEase(), stopInertia(); turn = null; if (plan) fitPlan(); else fit(); dirty = true; },
     fitSel: () => { fitSelection(); },
     walk: () => { setWalk(!walk); },
+    dragMode: () => (userSettings.value?.values.cube_drag_mode === "pointer" ? "pointer" : "press"), // WEBNAV: the shared setting
     wheel,
   });
   stats.viewCube = cube.stats;
@@ -5202,6 +5384,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
   // ---- end LNK3D (D) ----
   let seenAnnot: AnnotateState | null = null;
   const loop = () => {
+    if (life.aborted) return; // WEBNAV: this viewport was rebuilt (a lost WebGL context)
     if (openViews.value !== seenViews) { // a tab, a view or the model changed: the view shown
       seenViews = openViews.value;
       if (ease || fling) endEase(), stopInertia(); // (WEBNAV: an eased zoom ended exactly before the view changes)
@@ -5359,6 +5542,7 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
       overlayDirty = false; // draw() draws the overlay too
       draw();
       stats.drawn = { frame: stats.frames, rev: mesh?.rev ?? null, w: canvas.width, h: canvas.height }; // BUG1
+      if (marked && mesh && !loading && !markClear) markClear = setTimeout(() => { markClear = 0; if (!loading) loadMarkClear(); }, 3000); // (WEBNAV: alive 3 s after the picture)
     } else if (overlayDirty) { // MEAS1: the overlay alone
       overlayDirty = false;
       drawOverlay();
@@ -5369,5 +5553,31 @@ export function glViewport(base: string | MeshSource, token = ""): () => void {
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  return () => { dirty = true; };
+  // ---- WEBNAV: the WebGL context lost (iOS drops a background tab's; a GPU reset): the browser is asked to give it back
+  // (preventDefault), a notice replaces the blank canvas, and once restored this viewport is rebuilt on the same canvas (every
+  // buffer, program and texture is gone with the context): the mesh asked again, each view's camera kept ----
+  let next: (() => void) | null = null;
+  const lostNote = document.createElement("p");
+  lostNote.dataset.bb = "gl-lost";
+  lostNote.setAttribute("role", "status");
+  lostNote.style.cssText = "position:absolute;inset:0;display:none;place-items:center;margin:0;font-size:15px;color:var(--bb-stone, #5C574D);pointer-events:none;text-align:center;padding:16px";
+  canvas.parentElement?.append(lostNote);
+  on(canvas, "webglcontextlost", (e) => {
+    e.preventDefault();
+    stats.contextLost = (stats.contextLost ?? 0) + 1;
+    lostNote.textContent = tr("status.glLost"), lostNote.style.display = "grid";
+    drag = null, two = null, touches.clear(), walk = null, ease = null, fling = null;
+  });
+  on(canvas, "webglcontextrestored", () => {
+    navLog("context", "rebuilding the 3D view");
+    const keep: ViewportResume = { yaw, pitch, distance, target: [...target], half, viewId, cams: [...cams.entries()] };
+    lifeCtl.abort();
+    for (const r of resizers) r.disconnect();
+    overlay.remove(), lostNote.remove(), cube.destroy();
+    next = glViewport(base, token, keep);
+    const s2 = window.__bbGl;
+    if (s2) s2.contextRestored = (stats.contextRestored ?? 0) + 1, s2.contextLost = stats.contextLost ?? 0;
+  });
+  stats.loseContext = () => { const x = gl.getExtension("WEBGL_lose_context"); if (!x) return false; x.loseContext(); setTimeout(() => x.restoreContext(), 300); return true; };
+  return () => { if (next) next(); else dirty = true; };
 }

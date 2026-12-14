@@ -29,7 +29,9 @@
       } catch { /* the app shows its own card */ }
     })();
   </script>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- WEBNAV: maximum-scale=1 stops iOS zooming the page when a field under 16 px takes focus (the page then stays zoomed;
+       iOS still lets the user pinch the page) -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Bimble lab</title>
 </head>
 <body>

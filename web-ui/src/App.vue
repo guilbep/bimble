@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { startError, startStep, screenRoutes, state, collab } from "./bimble";
 import { t } from "./i18n";
+import { lastLoadDied, openAnyway } from "./openurl"; // WEBNAV: a load that killed the tab
 import QuickBar from "./shell/QuickBar.vue";
 import TabsBar from "./shell/TabsBar.vue";
 import Ribbon from "./shell/Ribbon.vue";
@@ -93,6 +94,8 @@ onMounted(() => { installKeys(); void applyDeepLink(); });
             <SmallFloat v-if="small" />
             <p v-if="startStep && !startError" class="start-step" role="status" data-bb="start-step">{{ t(`shellstate.step.${startStep}`) }}…</p><!-- PERF2 -->
             <p v-if="startError" class="start-error" role="alert">{{ t('app.startError', { msg: startError }) }}</p>
+            <p v-if="lastLoadDied" class="start-error" role="alert" data-bb="load-died">{{ t('openurl.died', { mb: lastLoadDied.mb }) }}
+              <button class="btn s" type="button" data-bb="load-died-open" @click="openAnyway">{{ t('openurl.openAnyway') }}</button></p><!-- WEBNAV -->
           </div>
           <aside v-if="currentPanel && panels[currentPanel]" class="bb-right" data-bb="right-panel" :aria-label="panelLabel">
             <NotAvailable v-if="panelNa" v-bind="panelNa" compact /><!-- FAKE1 -->
@@ -115,6 +118,10 @@ onMounted(() => { installKeys(); void applyDeepLink(); });
 
 <style>
 html, body { margin: 0; height: 100%; }
+/* WEBNAV (a touch screen): the page never scrolls, bounces or pulls to refresh under a gesture; a double tap on the shell's
+   controls does not zoom the page (pinch zoom of the page stays for the bands' text) */
+html, body { overscroll-behavior: none; }
+.bb-app { touch-action: manipulation; }
 body { background: var(--bb-cream); }
 /* Dialog and menu framing (DESIGN-SPEC § Components): a dialog component's root takes one of these. */
 .bb-dialog { display: flex; flex-direction: column; gap: 14px; padding: 24px; border-radius: 16px; background: var(--bb-cream); }
@@ -137,7 +144,11 @@ body { background: var(--bb-cream); }
 .bb-app.small.wide { grid-template: "bar top" auto "bar work" 1fr / auto 1fr; }
 .bb-app.small .bb-work { grid-area: work; min-width: 0; }
 .bb-app.small .bb-page { padding: 12px; }
-#bimble { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#bimble { position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  /* WEBNAV: every finger on the 3D view is the view's (orbit, pan, pinch: glviewport.ts), never the browser's scroll or zoom;
+     a long press opens the view's menu, never the text selection or iOS's callout */
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.bb-vp { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* Error: ink text on an ochre band, with the word "Error". */
 .start-step { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: var(--bb-size-body, 15px); color: var(--bb-stone); pointer-events: none; }
 .start-error { position: absolute; inset: auto var(--bb-space-4) var(--bb-space-4); margin: 0; padding: var(--bb-space-2) var(--bb-space-3); background: var(--bb-error); color: var(--bb-ink); }
