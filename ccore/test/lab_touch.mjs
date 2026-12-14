@@ -166,8 +166,11 @@ async function main() {
       const h1 = h0 * 1.8, s0 = await toScreen(pv), pd = [];
       for (let k = 1; k <= 8; k++) {
         await T("touchMove", [[mid[0] - h1 + 5 * k, mid[1] + 3 * k, 1], [mid[0] + h1 + 5 * k, mid[1] + 3 * k, 2]]);
-        await sleep(16);
-        pd.push(px(await toScreen(pv), [s0[0] + 5 * k, s0[1] + 3 * k]));
+        // (the move's frame read once it is there: after 16 ms a two-core runner had not drawn it yet, and the point
+        // read one move behind, 5.83 px; a point that never comes within 2 px still fails the check below)
+        const want = [s0[0] + 5 * k, s0[1] + 3 * k];
+        await waitFor("the pan move's frame", 1000, async () => px(await toScreen(pv), want) <= 2).catch(() => {});
+        pd.push(px(await toScreen(pv), want));
       }
       check("two fingers: a pan by (40, 24) px moves the grabbed point with the fingers (2 px)", Math.max(...pd) <= 2, `off by ${pd.map((v) => v.toFixed(2)).join(" ")}`);
       // ---- a finger lifted: no jump ----
