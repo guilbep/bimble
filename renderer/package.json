@@ -1,0 +1,23 @@
+{
+  "name": "bimble-renderer",
+  "version": "0.1.0",
+  "description": "A web component that shows a building model (a .bimbleview file converted from IFC) in 3D: WebGL2, no wasm, about 12 kB gzipped.",
+  "license": "MIT",
+  "author": "Guilbert Pierre",
+  "repository": { "type": "git", "url": "git+https://github.com/guilbep/bimble.git", "directory": "renderer" },
+  "homepage": "https://bimble.ch",
+  "keywords": ["ifc", "bim", "viewer", "web-component", "custom-element", "webgl2", "bimbleview"],
+  "type": "module",
+  "sideEffects": true,
+  "main": "./dist/bimble-renderer.js",
+  "module": "./dist/bimble-renderer.js",
+  "types": "./dist/types/renderer/src/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/types/renderer/src/index.d.ts", "default": "./dist/bimble-renderer.js" }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "node build.mjs --check",
+    "prepublishOnly": "node build.mjs --check"
+  }
+}
