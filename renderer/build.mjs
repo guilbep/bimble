@@ -36,6 +36,7 @@ export async function build() {
   if (converter) {
     copyFileSync(wasm, join(out, "bimble-convert.wasm"));
     copyFileSync(resolve(HERE, "../ccore/tools/convert_wasm.mjs"), join(out, "convert.mjs"));
+    copyFileSync(resolve(HERE, "../ccore/THIRD-PARTY.txt"), join(out, "THIRD-PARTY.txt")); // the notices of the code in the wasm
   }
   const js = readFileSync(join(out, "bimble-renderer.js"));
   return { file: join(out, "bimble-renderer.js"), bytes: js.length, gzip: gzipSync(js, { level: 9 }).length, converter };
